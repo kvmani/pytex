@@ -5,6 +5,22 @@ current enough that work can resume after an interrupted agent session without r
 history. Governed by the cardinal rule in `AGENTS.md`: ledger plus commit-and-push to `main`
 after every substantial increment.
 
+## Agent instructions: single AGENTS.md, owner's cardinal rules — COMPLETE (2026-11-23)
+
+- AGENTS.md is the single instruction file for Codex, Claude and Gemini; the `CLAUDE.md` pointer
+  (which takes precedence over AGENTS.md in Claude Code) was removed; `.gemini/settings.json` points
+  Gemini CLI at AGENTS.md. `references/AGENTS.md` is unchanged.
+- Added the owner's cardinal rules (fetch first, `main` only, this ledger, targeted tests, manual
+  CI) and the platform-governance link. Project mandate, every non-negotiable rule, the CI section,
+  engineering priorities and anti-goals stay in AGENTS.md; Expected Repository Shape, Working
+  Process and the Documentation And Executable-Examples Standard moved verbatim to
+  `docs/development/working_process.md`. The 18-document "read first" list became a read-on-demand
+  map with every document kept. AGENTS.md: 330 → 217 lines (22 → 16 KB).
+- Test scope reconciled with the owner's rule: per commit `ruff`, `mypy` and targeted tests; the
+  full base lane before a release or on request (AGENTS.md CI section, working process, testing
+  strategy, CONTRIBUTING.md, whose "Pull Request Expectations" became "Change Expectations").
+- Verification: see the commit message.
+
 ## Variant identification from a measured parent/child pair, derived step by step — COMPLETE (2026-10-29)
 
 **Objective (user request).** In the Variants panel, a user enters the measured Euler angles of

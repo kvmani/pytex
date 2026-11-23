@@ -1,36 +1,10 @@
 # AGENTS.md
 
-This file defines how automation agents and human contributors must work in the PyTex repository.
+This file defines how automation agents (Codex, Claude, Gemini, …) and human contributors must
+work in the PyTex repository; it is the only root agent-instruction file (`references/AGENTS.md`
+adds rules for work that uses the reference corpus).
 
 PyTex is not a throwaway prototype. It is being built as a long-horizon scientific software library for crystallographic texture and diffraction, with equal support for research and teaching.
-
-## Primary References
-
-Read these first when working on the repository:
-
-- `mission.md`
-- `specifications.md`
-- `docs/roadmap/critical_review_and_development_guide.md` (the governing development guide:
-  current priorities, quality bars, and the explainable-results doctrine)
-- `docs/architecture/orientation_relationship_analysis_foundation.md` (the OR-analysis flagship
-  program)
-- `docs/README.md`
-- `docs/architecture/overview.md`
-- `docs/architecture/canonical_data_model.md`
-- `docs/testing/strategy.md`
-- `docs/testing/mtex_parity_matrix.md`
-- `docs/testing/vesta_parity_matrix.md`
-- `docs/standards/engineering_governance.md`
-- `docs/standards/notation_and_conventions.md`
-- `docs/standards/documentation_architecture.md`
-- `docs/standards/executable_examples.md`
-- `docs/standards/scientific_notes_and_figures.md`
-- `docs/standards/visualization_style_guide.md`
-- `docs/standards/terminology_and_symbol_registry.md`
-- `docs/standards/development_principles.md`
-- `docs/standards/data_contracts_and_manifests.md`
-
-If implementation choices conflict with these documents, stop and reconcile the conflict before continuing.
 
 ## Project Mandate
 
@@ -41,6 +15,47 @@ If implementation choices conflict with these documents, stop and reconcile the 
 - Keep research-grade rigor and teaching-grade clarity in the same repo.
 - Use external libraries through adapters where practical, but do not leak their raw domain semantics into PyTex public APIs.
 
+## Cardinal rules (owner-mandated, every repository)
+
+1. **Fetch before you change anything.** Start every task with
+   `git fetch origin && git pull --rebase --autostash origin main`. Several people and agents push
+   to this repository; never build on a stale checkout.
+2. **Work on `main` only.** Commit and push directly to `main` unless the owner names another
+   branch for the task. No feature branches or pull requests by default. Fetch again before
+   pushing; if the push is rejected, `git pull --rebase origin main`, rerun the affected tests,
+   then push. Never force-push or rewrite published history.
+3. **Keep the progress ledger current:** [`docs/development/active_task_progress.md`](docs/development/active_task_progress.md). Before coding, add (or claim)
+   the task entry: goal, plan, who is working on it, date. After each meaningful step record what
+   was done, the commit, test evidence, decisions, blockers and the next step. Commit the ledger
+   with the work it describes. A new session must be able to resume from the ledger and git
+   history alone, without the chat that started the work.
+4. **Targeted tests for ordinary changes.** Run only the tests that cover what you touched (see
+   [Tests](#tests)). Run the full suite only when preparing a release or when the owner asks.
+5. **CI runs only on request.** GitHub Actions workflows start by `workflow_dispatch` only;
+   tag-triggered release workflows are the single exception. Never add push, pull-request or
+   schedule triggers, and never start a workflow unless the owner asks.
+6. **Be honest.** Never report a check as passed unless you ran it and saw it pass; record skipped
+   checks and the reason. Never weaken, skip or delete a test to make it pass.
+7. **Keep git clean.** Commit sources and canonical assets only: no secrets, real personal data,
+   virtual environments, caches, logs or build output.
+
+The cardinal rules decide *how work is done* (sync, branch, ledger, test scope, CI). The project
+rules in this file decide *what this repository must achieve and protect*; nothing generic here
+relaxes them. If a project rule and a cardinal rule genuinely conflict, stop and ask the owner.
+
+## Platform membership
+
+This repository is a member of the Office Scientific Tools platform and follows the
+[Platform Vision and Engineering Governance](https://github.com/kvmani/ml_server/blob/main/docs/PLATFORM_VISION_AND_GOVERNANCE.md)
+(`kvmani/ml_server`, `docs/PLATFORM_VISION_AND_GOVERNANCE.md`). Local rules in this file stay
+authoritative for this repository's scientific, testing, safety and documentation requirements;
+where a local rule is stricter, it applies. In practice: stay independently deployable (no
+dependency on `ml_server`), keep the health endpoint and the reported version truthful, stage
+explicit paths when committing so unrelated work is never swept in, and record a goal that spans
+several repositories in a coordinating ledger under `ml_server/docs/development/` as well.
+Read the governance document when a task touches a shared contract (health, version, catalog,
+feedback, URLs), a release, or another repository.
+
 ## Non-Negotiable Rules
 
 - **Cardinal rule — the repository holds sources and canonical assets only.**
@@ -48,16 +63,16 @@ If implementation choices conflict with these documents, stop and reconcile the 
   asset that documentation, tests, manifests, or pinned baselines actually reference. Build output,
   caches, notebook outputs, local inspection renders, scratch files, and generated reports are
   excluded in `.gitignore` before or alongside the change that creates them. See
-  [Repository content](#repository-content-sources-and-canonical-assets-only) for the full test and
+  [Repository content](docs/development/working_process.md#repository-content-sources-and-canonical-assets-only) for the full test and
   the enforcement.
 - **Cardinal rule — every goal is resumable and every substantial step is landed on `main`.**
   No task may exist only in an agent's head or in an uncommitted worktree. Concretely, for every
   goal or multi-step task: maintain the progress ledger described under
-  [Durable progress and resumability](#durable-progress-and-resumability), and `git commit` and
+  [Durable progress and resumability](docs/development/working_process.md#durable-progress-and-resumability), and `git commit` and
   `git push` to `main` after each substantial increment — not only at the end. An interruption at
   any moment must leave the repository in a state a later session can resume from by reading the
   ledger and the git history alone. This rule outranks tidiness preferences such as saving up a
-  single large commit. See [Commit and push cadence](#commit-and-push-cadence).
+  single large commit. See [Commit and push cadence](docs/development/working_process.md#commit-and-push-cadence).
 - Sphinx is the primary browsable and searchable documentation surface.
 - MyST Markdown under `docs/site/theory/` is the canonical source for major scientific notes, so
   every derivation renders on the Sphinx site and a PDF comes from `sphinx -b latexpdf`. There is
@@ -131,8 +146,10 @@ and `docs/testing/strategy.md` together.
 CI is also **started by hand only**, by the maintainer's decision (2026-10-29): `ci.yml` is
 triggered by `workflow_dispatch` alone, and no push, pull request or schedule may start it. Run it
 from the repository's Actions tab ("Run workflow") when a change needs the hosted gate, and always
-before tagging a release. The local base lane (`ruff`, `mypy`, `pytest`) remains the per-commit
-obligation. The release workflow (`release.yml`) runs when a `v*` tag is pushed, because pushing a
+before tagging a release. Per commit, run `ruff`, `mypy` and the
+targeted tests for what changed (see [Tests](#tests)); the full local base lane (`ruff`, `mypy`,
+`pytest`) runs before a release or when the maintainer asks.
+The release workflow (`release.yml`) runs when a `v*` tag is pushed, because pushing a
 tag is itself the deliberate manual act of releasing, or when it is started by hand on `main` with
 the `version` to release; it then checks the version literal and the CHANGELOG section, creates
 the tag on that commit and publishes the Release. The second form is how an agent in a cloud
@@ -149,178 +166,25 @@ session releases on the maintainer's request, since it can start a workflow but 
 
 Speed matters, but only after semantics are explicit and scientifically defensible.
 
-## Expected Repository Shape
+## Tests
 
-- `src/pytex/core/`: canonical data model, conventions, and low-level transformations
-- `src/pytex/texture/`: PF, IPF, ODF, fibers, and texture-domain behavior
-- `src/pytex/ebsd/`: crystal maps, grain workflows, and EBSD-specific semantics
-- `src/pytex/diffraction/`: diffraction geometry, stereonets, and simulation-facing models
-- `src/pytex/adapters/`: optional bridges to ORIX, KikuchiPy, PyEBSDIndex, pymatgen, diffsims
-- `src/pytex/experimental/`: unstable research methods
-- `docs/site/`: Sphinx-facing concepts, tutorials, worked examples, workflows, and curated API docs
-- `docs/site/examples/`: generated executable-worked-example gallery (do not hand-edit)
-- `docs/site/theory/`: canonical scientific notes (theory, algorithms, validation)
-- `docs/figures/`: canonical SVG figures
-- `worked_examples/`: source of truth for executable worked examples (framework, registry, examples)
+```bash
+python -m pip install -e '.[dev,docs]'
+python scripts/check_repo_integrity.py           # any added, moved or generated file
+ruff check <paths> && mypy src                   # every commit
+python -m pytest tests/unit/test_<area>*.py      # targeted: the tests for what you changed
+python scripts/generate_worked_examples.py       # a worked example or its surface changed
+python -m pytest                                 # full base lane: release or on request
+npm run test:browser                             # browser lane: workbench UI changes, release
+```
 
-## Working Process
-
-### Durable progress and resumability
-
-- For every substantial multi-step task, keep a repository-local running progress note that records
-  the objective, decisions, completed work, verification results, current worktree state, and exact
-  next actions.
-- Update the note throughout the task, especially before long-running verification, commits,
-  pushes, or any likely interruption point, so another agent or a later session can resume without
-  reconstructing context from chat history.
-- Treat resumability as a primary working principle: leave the repository in an intelligible state,
-  distinguish completed work from planned work, and record blockers or unverified assumptions
-  explicitly.
-- Use `docs/development/active_task_progress.md` for the current task unless a more specific tracked
-  handoff document already exists. Archive or reset it only after the task is fully verified and its
-  durable outcomes have been incorporated into canonical documentation.
-
-### Repository content: sources and canonical assets only
-
-Apply one test before staging any file:
-
-> Can a command in this repository regenerate it? If yes, it is committed **only** if some
-> documentation page, test, manifest, or pinned regression baseline refers to it by name.
-
-Everything else stays out of history. History is permanent: an artifact committed once is carried
-by every clone forever, even after deletion, so the moment to exclude it is before the first commit,
-not after someone notices the repository is slow.
-
-**Committed** — the sources, plus generated files that are genuinely product surface:
-
-- source, tests, documentation, standards, schemas, and worked-example sources
-- canonical documentation figures in `docs/figures/`, including generated ones such as the
-  reference-frame, algorithm, and class-model SVGs, because pages reference them by name and tests
-  compare them byte-for-byte
-- generated galleries and fixtures that tests or manifests name, such as `docs/site/examples/` and
-  the tracked parity fixture inputs
-- small pinned regression baselines that a test loads
-
-**Never committed** — regenerable output, machine-local state, and working scratch:
-
-- build output: `docs/_build/`, `docs/site/_build/`, `dist/`, `build/`, `*.egg-info/`, doctrees
-- caches: `__pycache__/`, `*.pyc`, `.pytest_cache/`, `.mypy_cache/`, `.ruff_cache/`, `.jupyter_cache/`,
-  `.hypothesis/`, coverage data
-- **notebook outputs and execution counts.** `.ipynb` files are hand-authored and committed with
-  every cell cleared; the Sphinx build executes them, which is a stronger guarantee than a stored
-  result. Enforced by `tests/unit/test_notebooks.py`. See the notebook rule under
-  [Documentation And Executable-Examples Standard](#documentation-and-executable-examples-standard).
-- local inspection and demo renders: `output/`, `outputs/`, `inspection_outputs/`,
-  `reports/inspection/`, scratch HTML preview pages
-- run artifacts: logs, `*.tmp`, `*.bak`, benchmark scratch results, editor and OS files
-- reference PDFs. `references/*.pdf` is a local working library; cite by DOI in
-  `references/reference_index.md` instead.
-
-Two obligations follow, and they are part of the implementation task, not cleanup afterwards:
-
-1. Add the `.gitignore` entry **before or in** the commit that first produces the artifact.
-2. Stage by explicit path, never `git add -A` or `git add <dir>`, so an unignored stray cannot ride
-   along unnoticed. See [Commit and push cadence](#commit-and-push-cadence).
-
-`scripts/check_repo_integrity.py` fails on tracked files matching the excluded categories, and
-`tests/unit/test_repo_integrity.py` runs it in the base lane, so this rule is checked rather than
-remembered.
-
-### Commit and push cadence
-
-- Commit and push to `main` after each substantial increment of a task, not once at the end. A
-  substantial increment is any self-consistent unit that leaves the suite green: a new public
-  surface with its tests, a completed refactor, a documentation or contract update, a bug fix.
-- Before each such commit, update the progress ledger in the same commit, so the ledger and the
-  code never disagree about what is done.
-- Every commit must leave the repository green on the base lane (`ruff`, `mypy`, `pytest`). A
-  commit that knowingly breaks the suite is a defect; if work must be checkpointed mid-flight,
-  land it behind a test that documents the current partial state rather than a failing one.
-- Stage by explicit path. Never `git add -A` or `git add <dir>`: the working tree routinely holds
-  unrelated work in progress, and sweeping it into an unrelated commit destroys the resumability
-  this section exists to guarantee.
-- Push after committing. An unpushed commit is not durable progress — a lost machine loses the
-  work, and no other session can resume from it.
-- When a task ends or is abandoned, say so explicitly in the ledger and commit that statement, so
-  the next session does not have to infer intent from a silent worktree.
-
-### Before coding
-
-- Read the closest authoritative docs for the affected subsystem.
-- Confirm whether the task changes:
-  - scientific semantics
-  - public APIs
-  - documentation standards
-  - validation or test obligations
-  - figure or notation requirements
-- Prefer expanding the shared core model over encoding one-off conversions locally.
-
-### During coding
-
-- Keep public types explicit and strongly named.
-- Prefer immutable metadata objects and contiguous NumPy-backed arrays for vectorized data.
-- Write numerical routines as highly vectorized array operations (NumPy `einsum`/broadcasting, SciPy batch primitives); avoid Python per-element loops on the hot path. SciPy is a core dependency for linear algebra, optimization, spatial queries, and special functions. See `docs/standards/development_principles.md` principle 9a.
-- Add tests with implementation, not afterward.
-- For any stable public numerical surface, add or update an executable worked example in
-  `worked_examples/`, regenerate the gallery with `python scripts/generate_worked_examples.py`, and
-  keep `tests/unit/test_worked_examples.py` green. The example's expected value must have independent
-  provenance (analytic identity or cited standard), never a copied prior program output.
-- Update docs when behavior, conventions, or surface area changes — including `docs/README.md`
-  (the index must stay complete) and any foundation document whose claims the change affects;
-  stale foundational claims are treated as defects.
-- Give new stable report objects a `describe()` method per the explainable-results doctrine, and
-  keep JSON contracts and `describe()` in lockstep.
-- Add or update cross-links when a page relies on terms, conventions, or workflows defined elsewhere in the docs.
-- Add local module indexes or README files when a subsystem grows enough to need them.
-- Treat repository artifact hygiene as part of the implementation task, per the cardinal rule in
-  [Repository content](#repository-content-sources-and-canonical-assets-only): exclude generated
-  outputs, local inspection assets, caches, build products, screenshots, notebook checkpoints, and
-  benchmark scratch files in `.gitignore` before or alongside the change that creates them, and
-  commit a generated file only when documentation, tests, manifests, validation workflows, or a
-  pinned baseline refers to it by name.
-- Runtime plotting validation must prefer structural and semantic assertions over repo-tracked SVG byte baselines. Canonical SVG tracking is reserved for documentation figures in `docs/figures/`, not for routine runtime-regression fixtures.
-
-### When touching algorithms
-
-- Document the theory path in `docs/site/theory/`.
-- Record assumptions, normalization rules, and failure modes.
-- Record normative and informative citations in the corresponding workflow page and theory note.
-- Update `docs/testing/mtex_parity_matrix.md` if the algorithm overlaps MTEX functionality.
-- Add benchmark fixtures or explicit placeholders if the benchmark cannot land yet.
-- Add a computed worked example that demonstrates the algorithm on a case with a known answer.
-
-## Documentation And Executable-Examples Standard
-
-PyTex documentation is held to a teaching-and-research standard in which every documented surface
-answers four questions and, for numerical surfaces, proves the fourth:
-
-1. What does it do (theory, mathematics, and algorithm)?
-2. When and where is it used (scenarios, workflows, and the modules/methods involved)?
-3. What are the expected inputs and outputs?
-4. Does it actually produce the expected output? Demonstrate with an executable worked example whose
-   value is computed live from the code and compared with a cited reference value.
-
-The mechanics are fixed centrally:
-
-- Executable worked examples live in `worked_examples/`, are rendered into `docs/site/examples/` by
-  `scripts/generate_worked_examples.py`, and are validated by `tests/unit/test_worked_examples.py`.
-- Theory and derivations remain in `docs/site/theory/`; interactive narratives remain in the notebook
-  tutorials; canonical geometry remains in `docs/figures/` SVGs. Worked examples are the verifiable
-  numerical bridge between them, not a replacement.
-- **Notebooks are hand-authored and committed without outputs.** There is no generator and no
-  execution step: `.ipynb` files under `docs/site/tutorials/notebooks/` are edited directly, like
-  any other source file, and every code cell must be committed with its outputs and execution
-  count cleared. Outputs are the record of one run on one machine — they make review impossible
-  (a one-line change arrives as a wall of changed base64) and add nothing reviewable. The Sphinx
-  site executes notebooks itself (`nb_execution_mode = "cache"`, `nb_execution_raise_on_error`),
-  so a notebook that no longer runs fails the docs build, which is a stronger guarantee than a
-  stored output. `tests/unit/test_notebooks.py` rejects any committed output, execution count, or
-  run-specific metadata.
-- Nomenclature is governed by `docs/standards/terminology_and_symbol_registry.md`; symbols must be
-  registered before use across prose, math, figures, notebooks, worked examples, and docstrings.
-- The docstring contract in `docs/standards/documentation_architecture.md` (purpose, when-to-use,
-  parameters, returns, cross-references) applies to stable public surfaces; the `angle_*` helpers in
-  `pytex.core.miller` are the reference exemplar.
+Unit tests are named after the subsystem they cover (`tests/unit/test_app_*.py` for the workbench
+service layer, `test_xrd_*`, `test_or_*`, `test_kikuchi_*`, `test_tem_*`, `test_fib_*`,
+`test_texture_*`, `test_plotting_*`, …); start with those matching the modules you touched, plus
+`tests/unit/test_documentation_policy.py`, `test_ci_policy.py` and `test_repo_integrity.py` for
+changes to governing docs, workflows or repository layout, and `tests/unit/test_worked_examples.py`
+for anything with a worked example in `worked_examples/`. `tests/parity/` and `tests/integration/`
+cover MTEX/VESTA parity and cross-module workflows when an algorithm they exercise changes.
 
 ## Anti-Goals
 
@@ -328,3 +192,26 @@ The mechanics are fixed centrally:
 - Do not bury frame conventions in comments or hidden helper code.
 - Do not create silent import-time coupling to heavy optional scientific stacks.
 - Do not claim scientific equivalence to MTEX, ORIX, KikuchiPy, or other tools without tests or validation notes.
+
+## Map — read on demand
+
+Read the closest authoritative document for the task, not all of them. If implementation choices
+conflict with these documents, stop and reconcile the conflict before continuing.
+
+| Need | Read |
+| --- | --- |
+| Mission and scope | `mission.md`, `specifications.md` |
+| Current priorities, quality bars, explainable-results doctrine | `docs/roadmap/critical_review_and_development_guide.md` |
+| OR-analysis flagship program | `docs/architecture/orientation_relationship_analysis_foundation.md` |
+| Documentation index | `docs/README.md` |
+| Architecture and canonical data model | `docs/architecture/overview.md`, `docs/architecture/canonical_data_model.md` |
+| Repository shape, progress ledger, repository content, commit cadence, before/during coding, touching algorithms, documentation and executable-examples standard | [docs/development/working_process.md](docs/development/working_process.md) |
+| Testing strategy and parity matrices | `docs/testing/strategy.md`, `docs/testing/mtex_parity_matrix.md`, `docs/testing/vesta_parity_matrix.md` |
+| Governance and development principles | `docs/standards/engineering_governance.md`, `docs/standards/development_principles.md` |
+| Notation, terminology and symbols | `docs/standards/notation_and_conventions.md`, `docs/standards/terminology_and_symbol_registry.md` |
+| Documentation architecture, docstring contract | `docs/standards/documentation_architecture.md` |
+| Executable worked examples | `docs/standards/executable_examples.md` |
+| Scientific notes, figures, visualization style | `docs/standards/scientific_notes_and_figures.md`, `docs/standards/visualization_style_guide.md` |
+| Data contracts and manifests | `docs/standards/data_contracts_and_manifests.md` |
+| Reference corpus rules | `references/AGENTS.md` |
+| Current work and history | `docs/development/active_task_progress.md` |

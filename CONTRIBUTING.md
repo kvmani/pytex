@@ -31,7 +31,13 @@ ruff check .
 mypy src
 ```
 
-## Pull Request Expectations
+Run the tests for what you changed on every commit and the full `pytest` before a release
+(`AGENTS.md`, "Tests").
+
+## Change Expectations
+
+Work lands directly on `main` as small, verified commits (see `AGENTS.md`); pull requests are used
+only when the maintainer asks for one. Each change's commit message and progress-ledger entry:
 
 - explain the scientific or architectural motivation
 - list documentation updates
