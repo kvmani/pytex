@@ -590,10 +590,10 @@ def is_numeric_table(node: Mapping[str, Any]) -> bool:
 
     def walk(current: Mapping[str, Any]) -> None:
         if current.get("tag") in {"mphantom", "msup"}:
-            # A phantom pads a column; a power of ten (× 10⁻⁵) is part of its number.
+            # A phantom pads a column; a power of ten (x 10⁻⁵) is part of its number.
             return
         if current.get("tag") in _LEAVES:
-            # An elision mark or the × of a power of ten is not an entry.
+            # An elision mark or the x of a power of ten is not an entry.
             if not (current.get("tag") == "mo" and current.get("text") in _NUMERIC_MARKS):
                 leaves.append(current)
         for child in current.get("children", ()):

@@ -102,6 +102,10 @@ def test_absolute_electron_structure_factor_agrees(hkl: tuple[int, int, int]) ->
 
     from pytex.diffraction.scattering import electron_structure_factor_angstrom
 
-    damped = abs(electron_structure_factor_angstrom(_phase(B_ISO), np.array([hkl]), beam_energy_kev=200.0)[0])
-    bare = abs(electron_structure_factor_angstrom(_phase(0.0), np.array([hkl]), beam_energy_kev=200.0)[0])
+    damped = abs(
+        electron_structure_factor_angstrom(_phase(B_ISO), np.array([hkl]), beam_energy_kev=200.0)[0]
+    )
+    bare = abs(
+        electron_structure_factor_angstrom(_phase(0.0), np.array([hkl]), beam_energy_kev=200.0)[0]
+    )
     assert damped / bare == pytest.approx(_expected(hkl), rel=1e-12)
