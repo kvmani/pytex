@@ -872,3 +872,36 @@ class TestHexagonalIndexConverter:
             input_notation="three", three_index=(1, 0, 0), four_index=(1, 1, -2, 0)
         )
         assert first["data"]["four_index"] == second["data"]["four_index"]
+
+
+class TestStructureFactorAbsences:
+    """Glide, screw and basis absences, not only the centring ones (ITA Vol. A, 2.2.13)."""
+
+    @staticmethod
+    def _absent(builtin: str) -> dict[str, str]:
+        from pytex.app import REGISTRY
+
+        result = REGISTRY.call(
+            "calc.d_spacings", {"phase": {"builtin": builtin}, "allowed_only": False}
+        )
+        return {
+            row["family"]: row["absence"] for row in result["table"]["rows"] if not row["allowed"]
+        }
+
+    def test_silicon_loses_200_and_222_to_the_diamond_basis(self) -> None:
+        absent = self._absent("si_diamond")
+        assert absent["{200}"] == "structure factor"
+        assert absent["{222}"] == "structure factor"
+        assert absent["{100}"] == "centring"
+        assert "{111}" not in absent and "{220}" not in absent
+
+    def test_hcp_loses_odd_basal_orders_to_the_screw_axis(self) -> None:
+        absent = self._absent("ti_hcp")
+        assert absent["{0001}"] == "structure factor"
+        assert absent["{0003}"] == "structure factor"
+        assert "{0002}" not in absent and "{1 0 -1 0}" not in absent
+
+    def test_nickel_keeps_every_fcc_family(self) -> None:
+        absent = self._absent("ni_fcc")
+        assert set(absent.values()) == {"centring"}
+        assert "{200}" not in absent and "{222}" not in absent

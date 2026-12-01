@@ -38,9 +38,11 @@ designated branch), not `main`.
 | 2b | `xrd_derivation.lattice_derivation`: five steps for Cohen and average determinations (pseudo-Voigt profile model with Kα₂ partner and the fitted values of the highest-angle peak → Bragg's law, u(d)/d = cot θ u(θ), per-reflection a for cubic → weighted least squares in sin²θ with the reduced quadratic form, f(θ), the design matrix, W, and p ± u(p) → a = 1/√a*² (cubic) or G* → G = (G*)⁻¹ → a, b, c → Δ2θ and χ²ν). The system is rebuilt from the reflections and must reproduce the determined cell (tested for cubic Cohen/average/cot θ and hexagonal Ti). `results.reader_text`: exponent literals in result prose (`4.3e-06`) are serialized as `4.3 × 10⁻⁶` on every surface. | `pytest tests/unit/test_app_xrd_derivation.py` passed |
 | 3a | **Bug (accuracy):** Debye–Waller factor in `diffraction/xrd.py`, `kinematic.py`, `physics.py`, `saed.py` used exp(−B g²/16π²), the 2π-convention form, on PyTex's crystallographic \|g\| = 1/d — the exponent was 4π² too small, so CIF B values barely damped intensities. Now exp(−B g²/4) = exp(−B sin²θ/λ²), matching `scattering.py` and Rietveld. No built-in phase carries B, so default outputs are unchanged. Unused constant removed from `cbed.py`. | `pytest tests/unit/test_diffraction_debye_waller.py` (18) passed; the wider diffraction suites and `tests/unit/test_app_*.py` were still running at commit time |
 
-**Found, not yet fixed.** `calc.d_spacings` marks families allowed by lattice centring only, so Si {200}, {222} and hcp {0001}, {0003} show as allowed (documented limitation; fix: structure-factor extinction).
+| 3b | **Bug (teaching accuracy):** `calc.d_spacings` applied lattice centring only, listing Si {200}, {222} and hcp {0001}, {0003}, {2-1-11} as allowed. With atom sites, families whose kinematic F(hkl) (f = Z) vanishes are now marked absent, with an "Absent by" column (centring / structure factor). | `pytest tests/unit/test_app_calculator.py` passed (incl. 3 new) |
 
-**Next.** Finish the wider test runs; d-spacing extinction; residual-stress derivation; continue the sweep.
+**Auto-resume.** A scheduled task (`trig_01PKqp3dRhcgZPokGLKUuXE6`, every 5 h) wakes this session to continue from this ledger; delete it when the sweep is marked COMPLETE.
+
+**Next.** Confirm the wider test runs; residual-stress derivation; continue the sweep (calculator angles, texture/Kearns, EBSD/OR services).
 
 ## Agent instructions: single AGENTS.md, owner's cardinal rules — COMPLETE (2026-11-23)
 

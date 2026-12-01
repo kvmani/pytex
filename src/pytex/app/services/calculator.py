@@ -1491,9 +1491,11 @@ def _zone_axis(request: dict[str, Any]) -> dict[str, Any]:
         "reports the spacing, the reciprocal-lattice magnitude 1/d, and the multiplicity of "
         "each family.\n\n"
         "When the phase carries a space-group symbol, the centring letter is applied and "
-        "systematically absent families are marked. Centring absences are the integral "
-        "conditions only — glide and screw absences depend on the full space group and are not "
-        "applied, so a family marked allowed here may still be extinct in a real pattern."
+        "systematically absent families are marked. When it also carries atom positions, the "
+        "structure factor F(hkl) = Σ f exp[2πi(hx + ky + lz)] is evaluated as well, so the "
+        "absences glide planes, screw axes and the atomic basis produce — silicon's {200} "
+        "and {222}, the basal {0001} of an hcp metal — are marked too, with the rule that "
+        "removed each family."
     ),
     parameters=(
         phase_parameter(),
@@ -1519,8 +1521,9 @@ def _zone_axis(request: dict[str, Any]) -> dict[str, Any]:
             name="allowed_only",
             label="Hide systematically absent families",
             help_text=(
-                "Applies the centring condition of the space group. Has no effect when the "
-                "phase carries no space-group symbol."
+                "Hides families removed by the centring condition of the space group or, when "
+                "atom positions are known, by a vanishing structure factor (glide, screw or "
+                "basis). Has no effect on a phase with neither."
             ),
             default=True,
         ),
@@ -1546,6 +1549,7 @@ def _d_spacings(request: dict[str, Any]) -> dict[str, Any]:
     candidates = candidates[keep]
     spacings = spacings[keep]
     condition = ReflectionCondition.from_phase(phase) if spec.space_group_symbol else None
+    has_sites = bool(phase.unit_cell is not None and phase.unit_cell.sites)
     if not candidates.size:
         raise InvalidInputError(
             f"No reflection within |h|, |k|, |l| ≤ {max_index} has d ≥ {min_d:g} Å.",
@@ -1563,7 +1567,9 @@ def _d_spacings(request: dict[str, Any]) -> dict[str, Any]:
         if family_key in seen:
             continue
         row = tuple(int(value) for value in indices)
-        allowed = bool(condition.is_allowed(row)) if condition is not None else True
+        centring_ok = bool(condition.is_allowed(row)) if condition is not None else True
+        allowed = centring_ok
+        absence = "" if centring_ok else "centring"
         seen[family_key] = {
             "family": family_label(family_key, spec=spec, family="plane"),
             "h": family_key[0],
@@ -1576,30 +1582,45 @@ def _d_spacings(request: dict[str, Any]) -> dict[str, Any]:
             # is twice the antipodal orbit size reported by the family operation.
             "multiplicity": 2 * int(orbit),
             "allowed": allowed,
+            "absence": absence,
         }
+    if has_sites:
+        _mark_structure_absences(phase, seen)
     rows = sorted(seen.values(), key=lambda entry: -float(entry["d_angstrom"]))
     absent = [row for row in rows if not row["allowed"]]
-    if allowed_only and condition is not None:
+    filtering = condition is not None or has_sites
+    if allowed_only and filtering:
         rows = [row for row in rows if row["allowed"]]
     notes: list[str] = []
-    if condition is None:
+    if not filtering:
         notes.append(
-            "No space group was given, so no systematic absences were applied and every "
-            "family is listed as allowed."
+            "No space group and no atom positions were given, so no systematic absences were "
+            "applied and every family is listed as allowed."
         )
     else:
-        notes.append(
-            f"Centring letter {condition.centering!r} applied; glide and screw absences are "
-            "not included."
-        )
+        if condition is not None:
+            notes.append(f"Centring letter {condition.centering!r} applied.")
+        if has_sites:
+            notes.append(
+                "Structure-factor absences applied: a family whose kinematic F(hkl), with "
+                "f = Z for every atom, vanishes is extinct by the glide, screw or atomic basis "
+                "even where the centring allows it. Such a family can still appear weakly in a "
+                "real pattern through bonding or multiple scattering — silicon's {222} is the "
+                "classic case."
+            )
+        else:
+            notes.append(
+                "The phase carries no atom positions, so glide and screw absences could not be "
+                "evaluated; a family marked allowed may still be extinct."
+            )
     result = AppResult(
         title=f"d-spacings of {spec.name}",
         summary=(
             f"{len(rows)} reflection families with |h|, |k|, |l| ≤ {max_index} and "
             f"d ≥ {min_d:g} Å"
             + (
-                f", after removing {len(absent)} families forbidden by the centring condition."
-                if condition is not None and allowed_only
+                f", after removing {len(absent)} systematically absent families."
+                if filtering and allowed_only
                 else "."
             )
             + " Multiplicity is the powder convention — both senses of each family member — so "
@@ -1624,6 +1645,14 @@ def _d_spacings(request: dict[str, Any]) -> dict[str, Any]:
                     ),
                 ),
                 Column("allowed", "Allowed"),
+                Column(
+                    "absence",
+                    "Absent by",
+                    help_text=(
+                        "Which rule removes the family: the lattice centring, or a vanishing "
+                        "structure factor (glide plane, screw axis or atomic basis)."
+                    ),
+                ),
             ),
             rows=tuple(rows),
             caption=f"Reflection families of {spec.name}.",
@@ -1643,6 +1672,31 @@ def _d_spacings(request: dict[str, Any]) -> dict[str, Any]:
         citations=(_CITATION_ITA, _CITATION_CULLITY),
     )
     return result.to_json()
+
+
+def _mark_structure_absences(phase: Any, families: dict[tuple[int, ...], dict[str, Any]]) -> None:
+    """Mark families whose kinematic structure factor vanishes.
+
+    Uses ``f = Z`` for every atom, so an absence found here is one the symmetry
+    and the basis force (a glide, a screw, identical atoms cancelling), not an
+    accident of form-factor values. Relative to the strongest family, |F|² below
+    10⁻⁸ counts as zero: floating-point cancellation leaves ~10⁻²⁸.
+    """
+
+    from pytex.diffraction.xrd import _structure_factors_xray
+
+    keys = list(families)
+    if not keys:
+        return
+    amplitude = np.abs(_structure_factors_xray(phase, np.asarray(keys, dtype=float))) ** 2
+    scale = float(np.max(amplitude)) if amplitude.size else 0.0
+    if scale <= 0.0:
+        return
+    for key, value in zip(keys, amplitude, strict=True):
+        entry = families[key]
+        if entry["allowed"] and float(value) / scale < 1.0e-8:
+            entry["allowed"] = False
+            entry["absence"] = "structure factor"
 
 
 # --------------------------------------------------------------------------
