@@ -582,8 +582,10 @@ test('every XRD analysis view runs and reports what it found', async ({ page }) 
   ).toBeVisible({ timeout: STAGE_TIMEOUT_MS });
   await expect(status).toContainText('MPa', { timeout: STAGE_TIMEOUT_MS });
   await expect(status).toContainText('χ²');
-  await expect(stages).toHaveCount(10, { timeout: STAGE_TIMEOUT_MS });
+  // Ten report stages plus the four typeset steps of the sin²ψ derivation.
+  await expect(stages).toHaveCount(14, { timeout: STAGE_TIMEOUT_MS });
   await expect(stages.first()).toHaveAttribute('data-stage', 'stress_tensor');
+  await expect(stages.nth(2)).toHaveAttribute('data-stage', 'derivation-strain');
   await expect(page.locator('#stage .result-figure[data-figure="d_vs_sin2psi"] img'))
     .toBeVisible({ timeout: STAGE_TIMEOUT_MS });
 
