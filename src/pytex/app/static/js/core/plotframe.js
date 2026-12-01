@@ -33,7 +33,7 @@
  * because only the panel knows its own projection; everything else is here.
  */
 
-import { clear, el, formatNumber } from './dom.js';
+import { clear, el, formatNumber, readerText } from './dom.js';
 import { exportMenu, fileStem, serializeFigure } from './imageexport.js';
 
 /**
@@ -562,7 +562,7 @@ export function plotFrame({
     },
 
     setStatus(text) {
-      status.textContent = text ?? '';
+      status.textContent = readerText(text ?? '');
     },
 
     /**

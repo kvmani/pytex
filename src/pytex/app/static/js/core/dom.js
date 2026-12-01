@@ -144,7 +144,7 @@ const BARRED_RUN = /(?:[0-9A-Za-z]\u0305)+/g;
  * @returns {(string|HTMLElement)[]} Strings and spans, ready for `append`.
  */
 export function richText(text) {
-  const source = String(text ?? '');
+  const source = readerText(text);
   if (!source.includes(OVERLINE)) return [source];
   const nodes = [];
   let index = 0;
@@ -162,6 +162,25 @@ const SUPERSCRIPT = {
   '0': '⁰', '1': '¹', '2': '²', '3': '³', '4': '⁴', '5': '⁵', '6': '⁶', '7': '⁷', '8': '⁸', '9': '⁹',
   '-': '⁻', '+': '',
 };
+
+const EXPONENT_NUMBER = /(?<![\w.#])(\d+(?:\.\d+)?)[eE]([-+]?)(\d+)(?![\w.])/g;
+
+/**
+ * Prose with every exponent literal written as a power of ten: `4.3e-6` reads
+ * `4.3 × 10⁻⁶`. Mirrors `reader_text` in `pytex.app.results`, which does the
+ * same for text written in Python; this covers what a panel writes itself.
+ *
+ * @param {string} text
+ * @returns {string}
+ */
+export function readerText(text) {
+  return String(text ?? '').replace(EXPONENT_NUMBER, (match, mantissa, sign, digits) => {
+    const exponent = Number(digits);
+    if (exponent === 0 && sign !== '-') return mantissa;
+    const power = `${sign === '-' ? '⁻' : ''}${[...String(exponent)].map((d) => SUPERSCRIPT[d]).join('')}`;
+    return mantissa === '1' ? `10${power}` : `${mantissa} × 10${power}`;
+  });
+}
 
 /**
  * A number for a reader: as `formatNumber`, but a power of ten is written as

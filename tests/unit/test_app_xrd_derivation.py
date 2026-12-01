@@ -257,8 +257,8 @@ class TestStressDerivation:
             float(part.split("±")[0].replace("−", "-"))
             for part in principal["In-plane principal stresses σI, σII"].split(",")
         )
-        assert shown["σ_I"] == pytest.approx(high, abs=0.06)
-        assert shown["σ_II"] == pytest.approx(low, abs=0.06)
+        assert shown["σI"] == pytest.approx(high, abs=0.06)
+        assert shown["σII"] == pytest.approx(low, abs=0.06)
 
 
 def test_a_built_up_fraction_in_a_registered_symbol_parses() -> None:

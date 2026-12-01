@@ -1,4 +1,4 @@
-# ruff: noqa: RUF001, RUF002
+# ruff: noqa: RUF001
 """Step-by-step derivation of a sin²ψ residual-stress evaluation.
 
 What it does
@@ -9,7 +9,7 @@ What it does
 
 How the numbers are kept honest
     Every value is read from :class:`ResidualStressResult` or recomputed from
-    its fields by the formula shown (σ_φ from a slope, the principal stresses
+    its fields by the formula shown (σφ from a slope, the principal stresses
     from the tensor); the tests hold each to the analysis.
 """
 
@@ -23,6 +23,14 @@ from pytex.app.derivation import Equations, degrees, quantity, sig, stage
 from pytex.app.results import Column, ResultMetric, ResultStage, ResultTable
 
 __all__ = ["stress_derivation"]
+
+_MODEL_NAMES = {
+    "kroener": "Kröner",
+    "reuss": "Reuss",
+    "voigt": "Voigt",
+    "hill": "Hill",
+    "isotropic": "isotropic",
+}
 
 #: TPa⁻¹ to MPa⁻¹.
 _PER_TPA_TO_PER_MPA = 1.0e-6
@@ -85,7 +93,10 @@ def stress_derivation(*, result: Any, reflection_label: str) -> tuple[ResultStag
         ),
         "=",
         sig((d_k - d0_value) / d0_value, 4),
-        lead=f"For the measurement at φ = {line0.phi_deg:g}°, ψ = {psi_k:g}°:",
+        lead=(
+            f"For the measurement at φ = {line0.phi_deg:g}°, "
+            f"ψ = {psi_k:g}°:".replace("-", "\u2212")
+        ),
         note="A strain of 10⁻³ is a shift of 0.1 % in d: the reason residual stress needs "
         "peak positions to thousandths of a degree.",
     )
@@ -98,7 +109,7 @@ def stress_derivation(*, result: Any, reflection_label: str) -> tuple[ResultStag
             eq,
             explanation=(
                 "An error in d₀ shifts every strain by the same amount. In the biaxial "
-                "evaluation it moves only the S₁ term, which is why the slope, and so σ_φ, is "
+                "evaluation it moves only the S₁ term, which is why the slope, and so σφ, is "
                 "insensitive to it while σ₃₃ would not be."
             ),
         )
@@ -130,7 +141,7 @@ def stress_derivation(*, result: Any, reflection_label: str) -> tuple[ResultStag
         "+",
         _s("sigma_22"),
         _fn_sq("sin", phi),
-        lead="where σ_φ is the normal stress along the azimuth φ in the surface,",
+        lead="where σφ is the normal stress along the azimuth φ in the surface,",
     )
     eq.add(
         s1,
@@ -141,7 +152,7 @@ def stress_derivation(*, result: Any, reflection_label: str) -> tuple[ResultStag
         half_s2,
         "=",
         quantity(dec.half_s2_per_tpa, "TPa⁻¹", 5),
-        lead=f"For {reflection_label} ({dec.model} model):",
+        lead=f"For {reflection_label} ({_MODEL_NAMES.get(dec.model, dec.model)} model):",
         note="1 TPa⁻¹ = 10⁻⁶ MPa⁻¹. The constants belong to this reflection: a different "
         "reflection of the same material sees a different stiffness.",
     )
@@ -149,7 +160,7 @@ def stress_derivation(*, result: Any, reflection_label: str) -> tuple[ResultStag
         stage(
             "derivation-model",
             "Step 2. From strain to stress: the sin²ψ law",
-            "Strain is linear in sin²ψ, and the slope is proportional to σ_φ. Nothing else in "
+            "Strain is linear in sin²ψ, and the slope is proportional to σφ. Nothing else in "
             "the equation depends on ψ.",
             eq,
             explanation=(
@@ -211,7 +222,7 @@ def stress_derivation(*, result: Any, reflection_label: str) -> tuple[ResultStag
             "derivation-lines",
             "Step 3. One line per azimuth, one stress per line",
             "; ".join(
-                f"φ = {line.phi_deg:g}°: σ_φ = {line.sigma_phi_mpa:.0f} ± "
+                f"φ = {line.phi_deg:g}°: σφ = {line.sigma_phi_mpa:.0f} ± "
                 f"{line.sigma_phi_uncertainty_mpa:.0f} MPa"
                 for line in regressions
             )
@@ -222,8 +233,8 @@ def stress_derivation(*, result: Any, reflection_label: str) -> tuple[ResultStag
                     Column("phi", "φ", "°", numeric=True, digits=1),
                     Column("intercept", "Intercept c", "Å", numeric=True, digits=6),
                     Column("slope", "Slope m", "Å", numeric=True, digits=6),
-                    Column("sigma_phi", "σ_φ = m/(d₀ ½S₂)", "MPa", numeric=True, digits=1),
-                    Column("u", "u(σ_φ)", "MPa", numeric=True, digits=1),
+                    Column("sigma_phi", "σφ = m/(d₀ ½S₂)", "MPa", numeric=True, digits=1),
+                    Column("u", "u(σφ)", "MPa", numeric=True, digits=1),
                     Column("chi", "χ²ν", numeric=True, digits=2),
                 ),
                 rows=tuple(
@@ -240,7 +251,7 @@ def stress_derivation(*, result: Any, reflection_label: str) -> tuple[ResultStag
                 caption="The fitted line at every azimuth and the stress it implies.",
             ),
             explanation=(
-                "u(σ_φ) here is the statistical part only. The quoted tensor also carries the "
+                "u(σφ) here is the statistical part only. The quoted tensor also carries the "
                 "uncertainty of d₀ and of the elastic constants, which usually dominate."
             ),
         )
@@ -310,13 +321,13 @@ def stress_derivation(*, result: Any, reflection_label: str) -> tuple[ResultStag
             ),
             "=",
             degrees(angle, 4),
-            lead="and σ_I lies at an angle α from S1:",
+            lead="and σI lies at an angle α from S1:",
         )
         stages.append(
             stage(
                 "derivation-tensor",
                 "Step 4. The stress tensor and its principal stresses",
-                f"σ_I = {mean + radius:.0f} MPa and σ_II = {mean - radius:.0f} MPa, σ_I at "
+                f"σI = {mean + radius:.0f} MPa and σII = {mean - radius:.0f} MPa, σI at "
                 f"{angle:.0f}° from S1. Negative is compressive.",
                 eq,
                 explanation=(
@@ -325,9 +336,9 @@ def stress_derivation(*, result: Any, reflection_label: str) -> tuple[ResultStag
                     "result highlights."
                 ),
                 metrics=(
-                    ResultMetric("σ_I", mean + radius, "MPa"),
-                    ResultMetric("σ_II", mean - radius, "MPa"),
-                    ResultMetric("Angle of σ_I from S1", angle, "°"),
+                    ResultMetric("σI", mean + radius, "MPa"),
+                    ResultMetric("σII", mean - radius, "MPa"),
+                    ResultMetric("Angle of σI from S1", angle, "°"),
                 ),
             )
         )
