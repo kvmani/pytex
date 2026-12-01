@@ -36,6 +36,10 @@ _TRUE = {"sigma_11": -350.0, "sigma_22": -150.0, "sigma_12": 60.0}
 _STAGES = (
     "stress_tensor",
     "uncertainty_budget",
+    "derivation-strain",
+    "derivation-model",
+    "derivation-lines",
+    "derivation-tensor",
     "measurement",
     "peak_positions",
     "sin2psi_lines",

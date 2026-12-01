@@ -19,6 +19,7 @@ from typing import Any, cast
 
 import numpy as np
 
+from pytex.app.derivation import after_result
 from pytex.app.errors import InvalidInputError
 from pytex.app.phases import phase_from_request
 from pytex.app.radiation import radiation_from_request, radiation_parameters
@@ -42,6 +43,7 @@ from pytex.app.results import (
     ResultTable,
 )
 from pytex.app.services.calculator import phase_parameter, plane_label
+from pytex.app.services.xrd_stress_derivation import stress_derivation
 from pytex.app.services.xrd_stress_report import (
     COMPONENT_LABELS,
     budget_figure,
@@ -1216,7 +1218,7 @@ def _build_result(
         )
     )
 
-    stages = _stages(
+    stages = after_result(_stages(
         request=request,
         spec=spec,
         label=label,
@@ -1231,7 +1233,7 @@ def _build_result(
         reflection=reflection,
         cubic=cubic,
         phase=phase,
-    )
+    ), stress_derivation(result=result, reflection_label=label))
 
     notes: list[str] = []
     if measurement is not None and measurement.synthetic and true_stress is not None:

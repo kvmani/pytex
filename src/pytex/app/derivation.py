@@ -38,6 +38,7 @@ from pytex.app.results import ResultEquation, ResultMetric, ResultStage, ResultT
 
 __all__ = [
     "Equations",
+    "after_result",
     "column_matrix",
     "degrees",
     "quantity",
@@ -200,3 +201,13 @@ def column_matrix(
         shown.append([mm.mo("⋮") for _ in range(width)])
         shown.extend([sig(entry, figures) for entry in row_] for row_ in values[-tail:])
     return mm.matrix_of(shown)
+
+
+def after_result(
+    stages: Sequence[ResultStage], derivation: Sequence[ResultStage]
+) -> tuple[ResultStage, ...]:
+    """Insert a derivation where a report is read: after the result, before the evidence."""
+
+    head = [item for item in stages if item.section == "result"]
+    tail = [item for item in stages if item.section != "result"]
+    return (*head, *derivation, *tail)

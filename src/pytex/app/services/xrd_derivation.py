@@ -458,6 +458,11 @@ def size_strain_derivation(
                 ),
                 caption="The Williamson-Hall coordinates of every reflection.",
             ),
+            explanation=(
+                "These are the points of the Williamson-Hall plot. A point well off the trend "
+                "of the others is a reflection whose width was mismeasured or is broadened by "
+                "something other than size and uniform strain (stacking faults, anisotropy)."
+            ),
         )
     )
 
@@ -1125,6 +1130,10 @@ def lattice_derivation(
                 ),
                 caption="Spacing and its relative uncertainty for every reflection.",
             ),
+            explanation=(
+                "The last column shows why high-angle reflections dominate the cell: the same "
+                "angular uncertainty is a smaller spacing uncertainty there, by cot θ."
+            ),
         )
     )
 
@@ -1170,6 +1179,10 @@ def lattice_derivation(
                 "Step 3. One parameter per reflection, averaged",
                 "Each reflection gives its own a*²; their mean is the estimate.",
                 eq,
+                explanation=(
+                    "Averaging removes random scatter but not a bias shared by every "
+                    "reflection; compare with the Cohen result to see how large that bias is."
+                ),
             )
         )
         parameters = np.array([mean])
@@ -1301,6 +1314,11 @@ def lattice_derivation(
                 f"{n} reflections, {design.shape[1]} unknowns, {dof} degrees of freedom; "
                 f"χ²ν = {chi2:.3g}.",
                 eq,
+                explanation=(
+                    "The solution vector is the whole answer: the cell lives in the reciprocal "
+                    "metric parameters, the systematic error in D. A D whose uncertainty is as "
+                    "large as D itself was not needed by the data."
+                ),
                 metrics=tuple(
                     ResultMetric(
                         name.replace("*^2", "*²"),
@@ -1402,6 +1420,11 @@ def lattice_derivation(
             )
             + ".",
             eq,
+            explanation=(
+                "Going through the metric tensor rather than a formula per crystal system means "
+                "one inversion serves every system; the angles of a cubic, tetragonal or "
+                "hexagonal cell come out at their symmetry values to rounding."
+            ),
             metrics=(
                 ResultMetric("a", float(cell[0]), "Å"),
                 *(

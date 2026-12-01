@@ -40,9 +40,11 @@ designated branch), not `main`.
 
 | 3b | **Bug (teaching accuracy):** `calc.d_spacings` applied lattice centring only, listing Si {200}, {222} and hcp {0001}, {0003}, {2-1-11} as allowed. With atom sites, families whose kinematic F(hkl) (f = Z) vanishes are now marked absent, with an "Absent by" column (centring / structure factor). | `pytest tests/unit/test_app_calculator.py` passed (incl. 3 new) |
 
+| 2c | `xrd_stress_derivation.stress_derivation`: four steps (ε = (d − d₀)/d₀ substituted; the biaxial sin²ψ law with S₁, ½S₂ and σ_φ = σ₁₁cos²φ + σ₁₂sin2φ + σ₂₂sin²φ; one line per azimuth with σ_φ = m/(d₀·½S₂) substituted and tabulated; the in-plane tensor matrix and its principal stresses and angle). `derivation.after_result` places a derivation after the result stages (reading order). `mathml.from_mathtext` parses `\frac` (the registered ½S₂). Every derivation stage carries a "How to read this". Stage-order expectations updated in `test_app_result_stages.py`, `test_app_xrd_stress.py` and the browser spec (lattice: 14 stages, 6 sections). | `pytest tests/unit/test_app_xrd_derivation.py test_app_result_stages.py test_app_xrd_stress.py test_app_mathml.py test_app_xrd.py test_app_xrd_lattice_report.py` passed. Earlier full `tests/unit/test_app_*.py` run (before 2c): one failure, the stage-order test fixed here. Diffraction suites (kinematic, SAED, XRD, Rietveld, Kikuchi, CBED) after the Debye–Waller fix: passed. Browser lane not yet run. |
+
 **Auto-resume.** A scheduled task (`trig_01PKqp3dRhcgZPokGLKUuXE6`, every 5 h) wakes this session to continue from this ledger; delete it when the sweep is marked COMPLETE.
 
-**Next.** Confirm the wider test runs; residual-stress derivation; continue the sweep (calculator angles, texture/Kearns, EBSD/OR services).
+**Next.** Run the browser lane for XRD/Variants; continue the sweep (texture/Kearns, EBSD/OR services). Calculator angles, hexagonal conversions and zone axes checked against hand calculations: correct.
 
 ## Agent instructions: single AGENTS.md, owner's cardinal rules — COMPLETE (2026-11-23)
 

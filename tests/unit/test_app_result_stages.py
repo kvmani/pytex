@@ -77,6 +77,11 @@ class TestLatticeStages:
         keys = [stage["key"] for stage in cohen["stages"]]
         assert keys == [
             "cell",
+            "derivation-peak-fit",
+            "derivation-bragg",
+            "derivation-system",
+            "derivation-cell",
+            "derivation-residuals",
             "scan",
             "peaks",
             "assignment",
@@ -89,6 +94,7 @@ class TestLatticeStages:
         sections = [stage["section"] for stage in cohen["stages"]]
         assert sections == [
             "result",
+            *["derivation"] * 5,
             "evidence",
             "evidence",
             "evidence",
@@ -167,7 +173,7 @@ class TestLatticeStages:
         with zipfile.ZipFile(io.BytesIO(result_to_xlsx(cohen))) as archive:
             workbook = archive.read("xl/workbook.xml").decode("utf-8")
         assert 'name="Stages"' in workbook
-        assert 'name="Stage 4 assignment"' in workbook
+        assert 'name="Stage 9 assignment"' in workbook
 
 
 _IDENTIFY = "xrd.phase_identification"

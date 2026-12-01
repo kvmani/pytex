@@ -421,6 +421,9 @@ class _Parser:
             name = token[1:]
             if name in _FONT_COMMANDS:
                 return _single(self.group(_FONT_COMMANDS[name]))
+            if name in {"frac", "tfrac"}:
+                numerator = _single(self.group(font))
+                return frac(numerator, _single(self.group(font)))
             if name in _ACCENTS:
                 return {
                     "tag": "mover",

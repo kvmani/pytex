@@ -15,6 +15,7 @@ from typing import Any, Literal, cast
 
 import numpy as np
 
+from pytex.app.derivation import after_result
 from pytex.app.errors import InvalidInputError
 from pytex.app.logbook import APP_LOG
 from pytex.app.mathml import MINUS
@@ -2539,7 +2540,8 @@ def _lattice_parameters(request: dict[str, Any]) -> dict[str, Any]:
         },
         notes=tuple(notes),
         citations=(_CITATION_CULLITY_CH11, _CITATION_COHEN_LS, _CITATION_NELSON_RILEY_FN),
-        stages=_lattice_stages(
+        stages=after_result(
+            _lattice_stages(
             request=request,
             measured=measured,
             generated=generated,
@@ -2556,8 +2558,8 @@ def _lattice_parameters(request: dict[str, Any]) -> dict[str, Any]:
             sigma_mdeg=sigma_mdeg,
             normalized=normalized,
             extrapolation_plot=extrapolation_plot,
-        )
-        + lattice_derivation(
+            ),
+            lattice_derivation(
             result=result,
             indexing=indexing,
             radiation=radiation,
@@ -2569,6 +2571,7 @@ def _lattice_parameters(request: dict[str, Any]) -> dict[str, Any]:
             display_indices=[
                 _powder_indices(indices, spec=spec) for indices in result.miller_indices
             ],
+            ),
         ),
     )
     return result_payload.to_json()

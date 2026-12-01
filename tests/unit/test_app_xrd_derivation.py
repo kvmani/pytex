@@ -222,3 +222,47 @@ class TestReaderText:
 
     def test_the_lattice_summary_has_no_exponent_literals(self, cohen: dict) -> None:
         assert not re.search(r"\d[eE][-+]?\d", cohen["summary"])
+
+
+@pytest.fixture(scope="module")
+def stress() -> dict:
+    return REGISTRY.call("xrd.residual_stress", {})
+
+
+class TestStressDerivation:
+    def test_four_steps_right_after_the_result(self, stress: dict) -> None:
+        sections = [stage.get("section") for stage in stress["stages"]]
+        first = sections.index("derivation")
+        assert all(section == "result" for section in sections[:first])
+        steps = _derivation(stress)
+        assert [step["title"].split(".")[0] for step in steps] == [
+            f"Step {index}" for index in range(1, 5)
+        ]
+        assert all(step["explanation"] for step in steps)
+
+    def test_sigma_phi_is_the_slope_over_d0_half_s2(self, stress: dict) -> None:
+        lines = next(step for step in _derivation(stress) if step["key"] == "derivation-lines")
+        half_s2 = _metrics(
+            next(step for step in _derivation(stress) if step["key"] == "derivation-model")
+        )["½S₂"]
+        d0 = stress["data"]["d0_angstrom"]
+        for row in lines["table"]["rows"]:
+            assert row["sigma_phi"] == pytest.approx(row["slope"] / (d0 * half_s2 * 1e-6), rel=1e-9)
+
+    def test_principal_stresses_agree_with_the_tensor_fit(self, stress: dict) -> None:
+        tensor = next(step for step in _derivation(stress) if step["key"] == "derivation-tensor")
+        shown = _metrics(tensor)
+        principal = {h["label"]: h["value"] for h in stress["highlights"]}
+        high, low = (
+            float(part.split("±")[0].replace("−", "-"))
+            for part in principal["In-plane principal stresses σI, σII"].split(",")
+        )
+        assert shown["σ_I"] == pytest.approx(high, abs=0.06)
+        assert shown["σ_II"] == pytest.approx(low, abs=0.06)
+
+
+def test_a_built_up_fraction_in_a_registered_symbol_parses() -> None:
+    node = mm.symbol("dec_half_s2")
+    assert node["tag"] == "mrow"
+    assert node["children"][0]["tag"] == "mfrac"
+    assert mm.to_latex(node).startswith(r"\frac{1}{2}")

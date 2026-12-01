@@ -538,14 +538,17 @@ test('every XRD analysis view runs and reports what it found', async ({ page }) 
     page.locator('#stage svg[aria-label="Lattice parameter extrapolated against the '
       + 'systematic-error function"]'),
   ).toBeVisible();
-  // The report reads result, evidence, diagnostics, method, audit: the cell
-  // first, and every step that produced it after, so a wrong answer can be
-  // traced to the stage where it went wrong without wading through it first.
+  // The report reads result, derivation, evidence, diagnostics, method, audit:
+  // the cell first, then how it was calculated (five typeset steps), then every
+  // step that produced it, so a wrong answer can be traced to the stage where it
+  // went wrong without wading through it first.
   const stages = page.locator('#stage .stages details.stage');
-  await expect(stages).toHaveCount(9);
+  await expect(stages).toHaveCount(14);
   await expect(stages.first()).toHaveAttribute('data-stage', 'cell');
+  await expect(stages.nth(1)).toHaveAttribute('data-stage', 'derivation-peak-fit');
   await expect(stages.last()).toHaveAttribute('data-stage', 'passes');
-  await expect(page.locator('#stage .report-section')).toHaveCount(5);
+  await expect(page.locator('#stage .report-section')).toHaveCount(6);
+  await expect(page.locator('#stage .report-section--derivation math').first()).toBeAttached();
   await expect(page.locator('#stage .highlights')).toContainText('Lattice-fit reduced χ²');
   await expect(page.locator('#stage .result-figure[data-figure="normalized_residuals"] img'))
     .toBeVisible();
