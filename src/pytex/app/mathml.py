@@ -550,7 +550,10 @@ def to_markup(node: Mapping[str, Any]) -> str:
     if is_bracket_matrix(node):
         table = node["children"][1]
         inner = "".join(to_markup(child) for child in table.get("children", ()))
-        return f'<mtable class="{BRACKET_MATRIX_CLASS}">{inner}</mtable>'
+        classes = BRACKET_MATRIX_CLASS
+        if not is_numeric_table(table):
+            classes += f" {SYMBOLIC_MATRIX_CLASS}"
+        return f'<mtable class="{classes}">{inner}</mtable>'
     inner = "".join(to_markup(child) for child in node.get("children", ()))
     return f"<{opening}>{inner}</{tag}>"
 
@@ -563,6 +566,33 @@ def to_markup(node: Mapping[str, Any]) -> str:
 #: HTML report draw a bracketed matrix that way. The tree keeps the brackets as
 #: operators, which is what the LaTeX form and a screen reader need.
 BRACKET_MATRIX_CLASS = "math-bmatrix"
+
+
+#: Class added to a bracketed matrix whose entries are expressions rather than
+#: numbers (``cos ω``, ``-sin ω``, ``0``): those are centred, as a printed
+#: matrix sets them, while a numeric matrix aligns its columns on the right.
+SYMBOLIC_MATRIX_CLASS = "math-symbolic"
+
+
+def is_numeric_table(node: Mapping[str, Any]) -> bool:
+    """Whether every visible leaf of a table is a number (``mn``).
+
+    A phantom minus, which only pads a column, is ignored. Mirrors
+    ``isNumericTable`` in ``js/core/mathml.js``.
+    """
+
+    leaves: list[Mapping[str, Any]] = []
+
+    def walk(current: Mapping[str, Any]) -> None:
+        if current.get("tag") == "mphantom":
+            return
+        if current.get("tag") in _LEAVES:
+            leaves.append(current)
+        for child in current.get("children", ()):
+            walk(child)
+
+    walk(node)
+    return bool(leaves) and all(leaf.get("tag") == "mn" for leaf in leaves)
 
 
 def is_bracket_matrix(node: Mapping[str, Any]) -> bool:

@@ -1,4 +1,17 @@
 /*
+ * STIX Two Math (SIL Open Font License 1.1, static/fonts/STIX-Two-Math-OFL.txt),
+ * bundled so typeset equations do not depend on what fonts a machine happens to
+ * have. Served from the application itself: the workbench runs offline.
+ */
+@font-face {
+  font-family: "PyTex Math";
+  src: url("fonts/stix-two-math.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+/*
  * PyTex Workbench styling.
  *
  * Two rules drive the whole layout.
@@ -46,6 +59,11 @@
 
   --font-ui: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
   --font-mono: ui-monospace, "Cascadia Mono", "SF Mono", Menlo, Consolas, monospace;
+  /* The bundled math face comes first, so an equation is set the same on every
+     machine: a matrix's brackets, a fraction's bar and a subscript's drop all
+     come from the font's OpenType MATH table, and a desktop without one
+     (most Linux installations) falls back to a text serif that has none. */
+  --font-math: "PyTex Math", "STIX Two Math", "Cambria Math", "Latin Modern Math", math;
 }
 
 :root[data-theme="dark"] {
@@ -4763,15 +4781,24 @@ dl.detail dd {
 }
 
 .equation math {
-  font-family: "STIX Two Math", "Cambria Math", "Latin Modern Math", math;
-  font-size: 1.12em;
+  font-family: var(--font-math);
+  font-size: 1.15em;
   color: var(--ink);
   margin: 0;
 }
 
+/* A matrix reads as columns of numbers: each row gets air above and below so
+   the eye can follow it across, and numeric columns align on the right, where
+   the decimal points of equal-width figures fall in one line. */
 .equation mtd {
-  padding: 0.1em 0.5em;
+  padding: 0.22em 0.55em;
   text-align: right;
+  font-variant-numeric: tabular-nums lining-nums;
+}
+
+/* Symbolic entries (cos ω, −sin ω, 0) are centred, as a printed matrix sets them. */
+.equation mtable.math-symbolic mtd {
+  text-align: center;
 }
 
 /* Square brackets drawn as borders, so they span the matrix with any font. */
@@ -4787,14 +4814,32 @@ dl.detail dd {
 }
 
 .math-font--bold { font-weight: 700; }
-.math-font--sans { font-family: var(--font-ui); }
+.math-font--sans { font-family: var(--font-ui); font-size: 0.88em; }
 .math-font--bold-italic { font-weight: 700; font-style: italic; }
 
+/* Each label travels with its own value: the pair is one grid item, so a
+   narrow card never puts a label in one column and its value in the next. */
 .stage__metrics {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
-  gap: 0.25rem 1rem;
+  grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr));
+  gap: 0.35rem 1.25rem;
   margin: 0;
+}
+
+.stage__metrics > div,
+.highlights > div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.75rem;
+  min-width: 0;
+  padding: 0.15rem 0;
+  border-bottom: 1px dotted var(--line);
+}
+
+.stage__metrics > div > dd,
+.highlights > div > dd {
+  text-align: right;
 }
 
 .stage__metrics dt {
@@ -4803,7 +4848,7 @@ dl.detail dd {
 }
 
 .stage__metrics dd {
-  margin: 0 0 0.35rem;
+  margin: 0;
   font-variant-numeric: tabular-nums;
   font-weight: 600;
 }
@@ -4881,7 +4926,7 @@ dl.detail dd {
 
 .highlights {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr));
   gap: 0.25rem 1rem;
   margin: 0.75rem 0 0;
   padding: 0.75rem 1rem;
@@ -4896,7 +4941,7 @@ dl.detail dd {
 }
 
 .highlights dd {
-  margin: 0 0 0.35rem;
+  margin: 0;
   font-variant-numeric: tabular-nums;
   font-weight: 650;
 }
@@ -4970,4 +5015,23 @@ dl.detail dd {
 
 .report-section--result {
   border-top: 3px solid var(--accent);
+}
+
+/*
+ * A negative Miller index is written with a bar over its digits, which text
+ * carries as U+0305 COMBINING OVERLINE. Most interface fonts draw that mark
+ * off-centre or over the wrong digit, so `richText` (core/dom.js) turns each
+ * barred run into a span and the bar is drawn here, over exactly those digits,
+ * in any font. The character itself stays in the copied text.
+ */
+.ovl {
+  text-decoration: overline;
+  text-decoration-thickness: 0.07em;
+  text-underline-offset: 0;
+  text-decoration-skip-ink: none;
+}
+
+/* A power of ten in a number: 6.84 × 10⁻⁵, never 6.84e-5. */
+.num-exp {
+  white-space: nowrap;
 }

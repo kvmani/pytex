@@ -13,7 +13,7 @@
  * second evaluation is a second chance to differ from them.
  */
 
-import { clear, el, formatNumber, markdown } from './dom.js';
+import { clear, displayNumber, el, markdown, richText, withUnits } from './dom.js';
 import { PRINT_DPI, exportMenu, fileStem } from './imageexport.js';
 import { equationBlock } from './mathml.js';
 
@@ -55,12 +55,12 @@ export function renderResult(container, result, { extra = [], teaches = null } =
         reportButtons(result),
       ]),
       el('div.card__body', {}, [
-        el('p.summary', { text: result.summary }),
+        el('p.summary', {}, richText(result.summary)),
         result.highlights?.length ? highlightsList(result.highlights) : null,
         result.warnings?.length ? warningsList(result.warnings) : null,
         teaches ? el('p.teaches', {}, [el('strong', { text: 'What to notice: ' }), teaches]) : null,
         result.notes?.length
-          ? el('ul.notes', {}, result.notes.map((note) => el('li', { text: note })))
+          ? el('ul.notes', {}, result.notes.map((note) => el('li', {}, richText(note))))
           : null,
         result.citations?.length
           ? el('p.citations', { text: `Sources: ${result.citations.join('; ')}` })
@@ -109,18 +109,22 @@ function reportButtons(result) {
 
 /** The answer and the few numbers that decide how far to trust it. */
 function highlightsList(highlights) {
-  return el('dl.highlights', {}, highlights.flatMap((metric) => {
-    const value = typeof metric.value === 'number'
-      ? formatNumber(metric.value)
-      : formatCell(metric.value);
-    return [
-      el('dt', { text: metric.label, title: metric.help ?? null }),
-      el('dd', {
-        text: metric.units ? `${value} ${metric.units}` : value,
-        title: metric.help ?? null,
-      }),
-    ];
-  }));
+  return el('dl.highlights', {}, highlights.map((metric) => metricPair(metric)));
+}
+
+/**
+ * One label and its value, kept together in one `div` so a grid can never put
+ * a label in one column and its value in the next (HTML allows `div` groups
+ * inside `dl` for exactly this).
+ */
+function metricPair(metric) {
+  const value = typeof metric.value === 'number'
+    ? displayNumber(metric.value)
+    : formatCell(metric.value);
+  return el('div', {}, [
+    el('dt', { title: metric.help ?? null }, richText(metric.label)),
+    el('dd', { title: metric.help ?? null }, richText(withUnits(value, metric.units))),
+  ]);
 }
 
 function warningsList(warnings) {
@@ -130,7 +134,7 @@ function warningsList(warnings) {
         ? 'Check this before using the result'
         : `Check these ${warnings.length} points before using the result`,
     }),
-    el('ul', {}, warnings.map((warning) => el('li', { text: warning }))),
+    el('ul', {}, warnings.map((warning) => el('li', {}, richText(warning)))),
   ]);
 }
 
@@ -166,11 +170,11 @@ export function figureCard(figure) {
     ]),
     image,
     el('figcaption.result-figure__caption', {}, [
-      figure.caption ? el('p', { text: figure.caption }) : null,
+      figure.caption ? el('p', {}, richText(figure.caption)) : null,
       figure.interpretation
         ? el('p.result-figure__reading', {}, [
             el('strong', { text: 'What it shows: ' }),
-            figure.interpretation,
+            ...richText(figure.interpretation),
           ])
         : null,
     ]),
@@ -241,19 +245,11 @@ function stagesCard(stages) {
 
 function stageSection(stage, open) {
   const metrics = stage.metrics?.length
-    ? el('dl.stage__metrics', {}, stage.metrics.flatMap((metric) => {
-        const value = typeof metric.value === 'number'
-          ? formatNumber(metric.value)
-          : formatCell(metric.value);
-        return [
-          el('dt', { text: metric.label, title: metric.help ?? null }),
-          el('dd', { text: metric.units ? `${value} ${metric.units}` : value }),
-        ];
-      }))
+    ? el('dl.stage__metrics', {}, stage.metrics.map((metric) => metricPair(metric)))
     : null;
   const table = stage.table?.rows?.length
     ? el('div.stage__table', {}, [
-        stage.table.caption ? el('p.card__subtitle', { text: stage.table.caption }) : null,
+        stage.table.caption ? el('p.card__subtitle', {}, richText(stage.table.caption)) : null,
         el('div.table-wrap', {}, [buildTable(stage.table.columns, stage.table.rows)]),
       ])
     : null;
@@ -269,7 +265,7 @@ function stageSection(stage, open) {
         el('span.stage__title', { text: stage.title }),
       ]),
       el('div.stage__body', {}, [
-        el('p.stage__text', { text: stage.summary }),
+        el('p.stage__text', {}, richText(stage.summary)),
         stage.equations?.length
           ? el('div.stage__equations', {}, stage.equations.map((equation) => equationBlock(equation)))
           : null,
@@ -281,7 +277,7 @@ function stageSection(stage, open) {
         stage.explanation
           ? el('p.stage__explanation', {}, [
               el('strong', { text: 'How to read this: ' }),
-              stage.explanation,
+              ...richText(stage.explanation),
             ])
           : null,
       ]),
@@ -359,9 +355,9 @@ function buildTable(columns, rows) {
           const value = row[column.key];
           const text =
             column.numeric || typeof value === 'number'
-              ? formatNumber(value, column.digits)
+              ? displayNumber(value, column.digits)
               : formatCell(value);
-          return el('td', { class: column.numeric ? 'numeric' : null, text });
+          return el('td', { class: column.numeric ? 'numeric' : null }, richText(text));
         }),
       ),
     ),
@@ -381,9 +377,9 @@ export function describe(result) {
   if (result.highlights?.length) {
     parts.push('', ...result.highlights.map((metric) => {
       const value = typeof metric.value === 'number'
-        ? formatNumber(metric.value)
+        ? displayNumber(metric.value)
         : formatCell(metric.value);
-      return `${metric.label}: ${value}${metric.units ? ` ${metric.units}` : ''}`;
+      return `${metric.label}: ${withUnits(value, metric.units)}`;
     }));
   }
   if (result.warnings?.length) {

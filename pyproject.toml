@@ -151,6 +151,10 @@ where = ["src"]
   "static/*.css",
   "static/js/*.js",
   "static/js/**/*.js",
+  # The bundled math font (STIX Two Math, SIL OFL 1.1) and its licence: equations
+  # and matrices need an OpenType MATH table to typeset, and an air-gapped Linux
+  # desktop usually has none installed.
+  "static/fonts/*",
   # The built documentation, rendered by `python scripts/build_docs_bundle.py`
   # before the distribution is built. Without it an installed PyTex serves a
   # 404 from /docs/, because the only other places `docs_root()` looks are

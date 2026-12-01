@@ -17,6 +17,7 @@ import numpy as np
 
 from pytex.app.errors import InvalidInputError
 from pytex.app.logbook import APP_LOG
+from pytex.app.mathml import MINUS
 from pytex.app.phases import phase_from_request
 from pytex.app.radiation import MONOCHROMATIC, radiation_from_request, radiation_parameters
 from pytex.app.registry import (
@@ -77,6 +78,7 @@ from pytex.diffraction.xrd_instrument import (
     calibrate_instrument_broadening,
     deconvolve_instrument_width,
     scherrer_size_nm,
+    signed_term,
     williamson_hall,
 )
 from pytex.diffraction.xrd_lattice_parameter import (
@@ -1486,8 +1488,8 @@ def _size_strain(request: dict[str, Any]) -> dict[str, Any]:
             f"{analysis.microstrain:.4g} ({100.0 * analysis.microstrain:.3g}%) from "
             f"{analysis.reflection_count} reflections, R\u00b2 = {analysis.r_squared:.5f}. "
             f"The instrument contributes FWHM\u00b2 = {instrument.caglioti_u:.6g} "
-            f"tan\u00b2\u03b8 + {instrument.caglioti_v:.6g} tan\u03b8 + "
-            f"{instrument.caglioti_w:.6g} deg\u00b2."
+            f"tan\u00b2\u03b8{signed_term(instrument.caglioti_v, minus=MINUS)} tan\u03b8"
+            f"{signed_term(instrument.caglioti_w, minus=MINUS)} deg\u00b2."
         ),
         table=ResultTable(
             columns=_SIZE_STRAIN_COLUMNS,

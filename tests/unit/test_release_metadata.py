@@ -353,3 +353,22 @@ def test_the_documentation_bundle_is_not_committed() -> None:
         "The generated documentation bundle must not be committed; found "
         f"{tracked.stdout.splitlines()[:3]}"
     )
+
+
+def test_the_bundled_math_font_is_shipped_with_its_licence() -> None:
+    """Typeset equations depend on the bundled math font; it must be in the wheel.
+
+    The stylesheet names ``PyTex Math`` first so a matrix's brackets and a
+    fraction's bar come from an OpenType MATH table on every machine. A dropped
+    glob would leave an installed workbench falling back to a text serif on any
+    desktop without a math font -- which is how most Linux desktops ship.
+    """
+
+    payload = tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))
+    globs = payload["tool"]["setuptools"]["package-data"]["pytex.app"]
+    assert "static/fonts/*" in globs
+    fonts = PYPROJECT.parent / "src" / "pytex" / "app" / "static" / "fonts"
+    assert (fonts / "stix-two-math.woff2").is_file()
+    assert "SIL OPEN FONT LICENSE" in (fonts / "STIX-Two-Math-OFL.txt").read_text(encoding="utf-8")
+    stylesheet = (fonts.parent / "app.css").read_text(encoding="utf-8")
+    assert 'url("fonts/stix-two-math.woff2")' in stylesheet

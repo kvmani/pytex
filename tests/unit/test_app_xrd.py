@@ -210,6 +210,24 @@ def test_size_and_strain_defaults_reproduce_their_stated_answer() -> None:
     assert result["data"]["r_squared"] > 0.999
 
 
+def test_a_negative_caglioti_coefficient_is_written_with_a_minus_not_plus_minus() -> None:
+    """The default standard fits V < 0; the summary must not print ``+ -0.0021``."""
+
+    result = REGISTRY.call("xrd.size_strain", {})
+    assert result["data"]["caglioti_v"] < 0.0
+    assert "+ -" not in result["summary"]
+    assert "\u2212 " in result["summary"]
+    assert "+ -" not in result["data"]["instrument_describe"]
+
+
+def test_signed_term_writes_the_sign_as_the_operator() -> None:
+    from pytex.diffraction.xrd_instrument import signed_term
+
+    assert signed_term(0.5) == " + 0.5"
+    assert signed_term(-0.5) == " - 0.5"
+    assert signed_term(-0.25, ".2f", minus="\u2212") == " \u2212 0.25"
+
+
 def test_a_specimen_sharper_than_the_instrument_is_refused() -> None:
     with pytest.raises(InvalidInputError) as caught:
         REGISTRY.call(

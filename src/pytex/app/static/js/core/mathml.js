@@ -17,6 +17,8 @@
  * stylesheet defines, which also keeps them consistent with the HTML report.
  */
 
+import { richText } from './dom.js';
+
 const MATHML_NS = 'http://www.w3.org/1998/Math/MathML';
 
 const TAGS = new Set([
@@ -52,6 +54,10 @@ export function mathNode(node) {
     // one line high beside a three-line matrix. Mirrors `to_markup` in Python.
     const table = mathNode(node.children[1]);
     table?.classList.add('math-bmatrix');
+    // A matrix of numbers aligns its columns on the right, where equal-width
+    // figures put the decimal points in one line; a matrix of expressions
+    // (cos ω, −sin ω, 0) is centred, as a printed matrix sets it.
+    if (!isNumericTable(node.children[1])) table?.classList.add('math-symbolic');
     return table;
   }
   const element = document.createElementNS(MATHML_NS, node.tag);
@@ -71,6 +77,19 @@ export function mathNode(node) {
     if (built) element.append(built);
   }
   return element;
+}
+
+/** Whether every cell of a table is a number (possibly behind a phantom minus). */
+function isNumericTable(table) {
+  const leaves = [];
+  const walk = (node) => {
+    if (!node) return;
+    if (node.tag === 'mphantom') return;
+    if (LEAVES.has(node.tag)) leaves.push(node);
+    for (const child of node.children ?? []) walk(child);
+  };
+  walk(table);
+  return leaves.length > 0 && leaves.every((leaf) => leaf.tag === 'mn');
 }
 
 /** A table between stretchy square brackets: `[`, mtable, `]`. */
@@ -97,7 +116,7 @@ export function equationBlock(equation) {
   if (equation.lead) {
     const lead = document.createElement('p');
     lead.className = 'equation__lead';
-    lead.textContent = equation.lead;
+    lead.append(...richText(equation.lead));
     block.append(lead);
   }
   const line = document.createElement('div');
@@ -117,7 +136,7 @@ export function equationBlock(equation) {
   if (equation.note) {
     const note = document.createElement('p');
     note.className = 'equation__note';
-    note.textContent = equation.note;
+    note.append(...richText(equation.note));
     block.append(note);
   }
   return block;

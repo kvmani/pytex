@@ -112,15 +112,90 @@ function inline(text) {
   const pattern = /(\*\*[^*]+\*\*|\*[^*]+\*|`[^`]+`)/g;
   let index = 0;
   for (const match of text.matchAll(pattern)) {
-    if (match.index > index) nodes.push(text.slice(index, match.index));
+    if (match.index > index) nodes.push(...richText(text.slice(index, match.index)));
     const token = match[0];
-    if (token.startsWith('**')) nodes.push(el('strong', { text: token.slice(2, -2) }));
+    if (token.startsWith('**')) nodes.push(el('strong', {}, richText(token.slice(2, -2))));
     else if (token.startsWith('`')) nodes.push(el('code', { text: token.slice(1, -1) }));
-    else nodes.push(el('em', { text: token.slice(1, -1) }));
+    else nodes.push(el('em', {}, richText(token.slice(1, -1))));
     index = match.index + token.length;
   }
-  if (index < text.length) nodes.push(text.slice(index));
+  if (index < text.length) nodes.push(...richText(text.slice(index)));
   return nodes;
+}
+
+/** U+0305 COMBINING OVERLINE, as `pytex.core.notation` writes a negative index. */
+const OVERLINE = '\u0305';
+const BARRED_RUN = /(?:[0-9A-Za-z]\u0305)+/g;
+
+/**
+ * Text with every overbarred index drawn reliably.
+ *
+ * `pytex.core.notation` writes a negative Miller index as digits each followed
+ * by U+0305 COMBINING OVERLINE — the only way plain text can carry the bar. How
+ * well a font places that mark varies: interface fonts commonly draw it
+ * half a digit to the right, so [1̄11] reads as a bar between two digits. Each
+ * barred run becomes a `span.ovl` holding the bare digits, and the stylesheet
+ * draws the bar over exactly those digits in any font. The overline character
+ * is kept in the span's `data-text` and in its accessible label, so a screen
+ * reader still announces a barred index and nothing is lost on copy through
+ * the export, which is written from the result rather than from the page.
+ *
+ * @param {string} text
+ * @returns {(string|HTMLElement)[]} Strings and spans, ready for `append`.
+ */
+export function richText(text) {
+  const source = String(text ?? '');
+  if (!source.includes(OVERLINE)) return [source];
+  const nodes = [];
+  let index = 0;
+  for (const match of source.matchAll(BARRED_RUN)) {
+    if (match.index > index) nodes.push(source.slice(index, match.index));
+    const digits = match[0].replaceAll(OVERLINE, '');
+    nodes.push(el('span.ovl', { text: digits, title: `bar ${digits}`, dataset: { text: match[0] } }));
+    index = match.index + match[0].length;
+  }
+  if (index < source.length) nodes.push(source.slice(index));
+  return nodes;
+}
+
+const SUPERSCRIPT = {
+  '0': '⁰', '1': '¹', '2': '²', '3': '³', '4': '⁴', '5': '⁵', '6': '⁶', '7': '⁷', '8': '⁸', '9': '⁹',
+  '-': '⁻', '+': '',
+};
+
+/**
+ * A number for a reader: as `formatNumber`, but a power of ten is written as
+ * one, `6.8368 × 10⁻⁵` rather than the programmer's `6.8368e-5`.
+ *
+ * Kept apart from `formatNumber` on purpose: that one also fills input boxes,
+ * whose value must parse back as a number. This one is for results only.
+ *
+ * @param {*} value
+ * @param {number} [digits]
+ * @returns {string}
+ */
+export function displayNumber(value, digits) {
+  const text = formatNumber(value, digits);
+  const match = /^(-?[0-9.]+)e([+-]?)([0-9]+)$/.exec(text);
+  if (!match) return text;
+  const [, mantissa, sign, exponent] = match;
+  const power = `${sign === '-' ? '⁻' : ''}${[...exponent].map((digit) => SUPERSCRIPT[digit]).join('')}`;
+  const cleaned = mantissa.includes('.') ? mantissa.replace(/\.?0+$/, '') : mantissa;
+  return cleaned === '1' ? `10${power}` : `${cleaned} × 10${power}`;
+}
+
+/**
+ * A value with its unit, spaced as SI writes it: a space before a unit symbol,
+ * none before the plane-angle signs °, ′ and ″, and none before %.
+ *
+ * @param {string} value - Already formatted.
+ * @param {string|null|undefined} units
+ * @returns {string}
+ */
+export function withUnits(value, units) {
+  if (!units) return value;
+  if (value === '—') return value;
+  return /^[°′″%]/.test(units) ? `${value}${units}` : `${value} ${units}`;
 }
 
 /**

@@ -237,13 +237,26 @@ class InstrumentBroadening:
         )
         return (
             f"Instrument resolution function '{self.name}'. Gaussian FWHM^2 = "
-            f"{self.caglioti_u:.6g} tan^2(theta) + {self.caglioti_v:.6g} tan(theta) + "
-            f"{self.caglioti_w:.6g} deg^2 ({_CITATION_CAGLIOTI}); Lorentzian FWHM = "
-            f"{self.lorentzian_x:.6g} tan(theta) + {self.lorentzian_y:.6g} / cos(theta) deg, "
+            f"{self.caglioti_u:.6g} tan^2(theta){signed_term(self.caglioti_v)} tan(theta)"
+            f"{signed_term(self.caglioti_w)} deg^2 ({_CITATION_CAGLIOTI}); Lorentzian FWHM = "
+            f"{self.lorentzian_x:.6g} tan(theta){signed_term(self.lorentzian_y)} / cos(theta) deg, "
             f"combined as a pseudo-Voigt by {_CITATION_TCH} Zero shift = "
             f"{self.zero_shift_deg:.6g} deg 2*theta. Implied widths -- {quoted}. This is the width "
             "the diffractometer contributes; any width measured beyond it belongs to the specimen."
         )
+
+
+def signed_term(value: float, spec: str = ".6g", *, minus: str = "-") -> str:
+    """A polynomial term with its sign as the operator: ``" + 0.5"`` or ``" - 0.5"``.
+
+    Writing ``a + {b}`` with a negative ``b`` prints ``a + -0.5``, which reads as
+    a typing error in a report. ``minus`` lets a typeset surface pass the true
+    minus sign (U+2212).
+    """
+
+    number = float(value)
+    magnitude = format(abs(number), spec)
+    return f" {minus} {magnitude}" if number < 0 else f" + {magnitude}"
 
 
 @dataclass(frozen=True, slots=True)
@@ -723,5 +736,6 @@ __all__ = [
     "calibrate_instrument_broadening",
     "deconvolve_instrument_width",
     "scherrer_size_nm",
+    "signed_term",
     "williamson_hall",
 ]

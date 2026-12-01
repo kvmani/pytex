@@ -3,7 +3,7 @@
 import { call } from '../core/api.js';
 import { explainer } from '../core/explainer.js';
 import { buildForm } from '../core/controls.js';
-import { el, formatNumber, svg } from '../core/dom.js';
+import { displayNumber, el, formatNumber, svg } from '../core/dom.js';
 import { plotFrame } from '../core/plotframe.js';
 import { renderResult } from '../core/result.js';
 import { symbolText } from '../core/symbols.js';
@@ -417,10 +417,10 @@ export function mount(context) {
       ? `R_wp = ${formatNumber(data.weighted_profile_r, 4)} on the subtracted profile`
       : (data.extrapolation === 'none'
         ? 'no systematic term refined'
-        : `D = ${data.drift_coefficient.toExponential(2)} (${data.extrapolation})`);
+        : `D = ${displayNumber(data.drift_coefficient, undefined)} (${data.extrapolation})`);
     frame.setStatus(
       `a = ${formatNumber(data.a, 6)} ± ${formatNumber(data.a_standard_uncertainty, 6)} Å · `
-      + `σ/a = ${data.relative_uncertainty.toExponential(1)} · ${drift} · `
+      + `σ/a = ${displayNumber(data.relative_uncertainty)} · ${drift} · `
       + `χ²ᵥ = ${formatNumber(data.reduced_chi_squared, 3)}`,
     );
   }
@@ -1287,22 +1287,34 @@ function renderWilliamsonHall(data) {
   // The abscissa starts at zero because the intercept *is* the answer: a plot
   // cropped to the data would hide the quantity being read off it.
   const maxX = Math.max(...data.abscissa) * 1.08;
-  const maxY = Math.max(...data.ordinate, data.intercept) * 1.15;
+  // The ordinate is read on a common power of ten, stated once in the axis
+  // label (β cos θ / 10⁻³ rad), so every tick is a short plain number rather
+  // than "9.57e-3". The range keeps zero in view, and extends below it when a
+  // fit has an unphysical negative intercept, so that case is seen, not hidden.
+  const top = Math.max(...data.ordinate, data.intercept, 0);
+  const bottom = Math.min(...data.ordinate, data.intercept, 0);
+  const power = top > 0 ? Math.floor(Math.log10(top)) : 0;
+  const scale = 10 ** power;
+  const yStep = niceStep((top - bottom) / scale * 1.1, 5);
+  const minY = Math.floor(bottom / scale / yStep) * yStep * scale;
+  const maxY = Math.ceil((top / scale) * 1.1 / yStep) * yStep * scale;
   const xAt = (value) => MARGIN.left + (value / maxX) * plotWidth;
-  const yAt = (value) => MARGIN.top + (1 - value / maxY) * plotHeight;
+  const yAt = (value) => MARGIN.top + (1 - (value - minY) / (maxY - minY)) * plotHeight;
 
-  for (let step = 0; step <= 4; step += 1) {
-    const value = (maxY * step) / 4;
+  for (let tick = minY / scale; tick <= maxY / scale + 1e-9; tick += yStep) {
+    const value = tick * scale;
     const y = yAt(value);
+    const isZero = Math.abs(tick) < yStep * 1e-6;
     root.append(
       svg('line', {
         x1: MARGIN.left, y1: y, x2: WIDTH - MARGIN.right, y2: y,
-        stroke: 'currentColor', 'stroke-opacity': step === 0 ? 0.5 : 0.1,
-        'stroke-width': step === 0 ? 1 : 0.6,
+        stroke: 'currentColor', 'stroke-opacity': isZero ? 0.5 : 0.1,
+        'stroke-width': isZero ? 1 : 0.6,
       }),
       svg('text', {
         x: MARGIN.left - 12, y: y + 4, 'text-anchor': 'end', 'font-size': 12,
-        fill: 'currentColor', 'fill-opacity': 0.6, text: value.toExponential(2),
+        fill: 'currentColor', 'fill-opacity': 0.6,
+        text: isZero ? '0' : formatNumber(Number(tick.toFixed(6))),
       }),
     );
   }
@@ -1329,7 +1341,7 @@ function renderWilliamsonHall(data) {
       x: 19, y: MARGIN.top + plotHeight / 2, 'text-anchor': 'middle',
       'font-size': 14, fill: 'currentColor',
       transform: `rotate(-90 19 ${MARGIN.top + plotHeight / 2})`,
-      text: 'β cos θ (rad)',
+      text: power === 0 ? 'β cos θ / rad' : `β cos θ / 10${superscript(power)} rad`,
     }),
     svg('line', {
       x1: xAt(0), y1: yAt(data.intercept),
@@ -1565,6 +1577,12 @@ function inverseIntensity(value, mode) {
   if (mode === 'sqrt') return safe * safe;
   if (mode === 'log') return ((10 ** (2 * safe)) - 1) / 99;
   return safe;
+}
+
+/** An integer as Unicode superscript digits, with a true superscript minus. */
+function superscript(value) {
+  const digits = { '-': '⁻', 0: '⁰', 1: '¹', 2: '²', 3: '³', 4: '⁴', 5: '⁵', 6: '⁶', 7: '⁷', 8: '⁸', 9: '⁹' };
+  return [...String(value)].map((character) => digits[character] ?? character).join('');
 }
 
 function niceStep(range, targetTicks) {

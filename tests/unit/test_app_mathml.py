@@ -98,6 +98,19 @@ class TestAlignment:
         assert ">[<" not in markup
 
 
+    def test_a_numeric_matrix_is_not_marked_symbolic(self) -> None:
+        markup = mm.to_markup(mm.equation(mm.matrix([[1.0, -2.0], [0.5, 4.0]])))
+        assert 'class="math-bmatrix"' in markup
+        assert "math-symbolic" not in markup
+
+    def test_a_matrix_of_expressions_is_marked_symbolic(self) -> None:
+        cos = mm.function("cos", mm.symbol("omega"))
+        node = mm.matrix_of([[cos, mm.mn("0")], [mm.mn("0"), "1"]])
+        markup = mm.to_markup(mm.equation(node))
+        assert 'class="math-bmatrix math-symbolic"' in markup
+        assert mm.is_numeric_table(node["children"][1]) is False
+
+
 class TestNotation:
     def test_the_unicode_style_overbars_negative_indices(self) -> None:
         from pytex.core.notation import format_miller_indices
@@ -160,3 +173,21 @@ class TestExports:
 
     def test_the_workbook_records_the_equation(self) -> None:
         assert result_to_xlsx(_result().to_json())[:2] == b"PK"
+
+
+class TestOverbarsInTheHtmlReport:
+    def test_a_barred_index_is_drawn_by_the_stylesheet(self) -> None:
+        result = AppResult(title="T", summary="The plane (1\u030510) is parallel to (0001).")
+        page = result_to_html(result.to_json()).decode()
+        assert '(<span class="ovl">1</span>10)' in page
+        assert "\u0305" not in page.split("<body>", 1)[1]
+
+    def test_a_multi_digit_barred_index_is_one_span(self) -> None:
+        result = AppResult(title="T", summary="[1\u03052\u03050]")
+        page = result_to_html(result.to_json()).decode()
+        assert '[<span class="ovl">12</span>0]' in page
+
+    def test_markup_in_text_is_still_escaped(self) -> None:
+        result = AppResult(title="T", summary="<script>(1\u030510)</script>")
+        page = result_to_html(result.to_json()).decode()
+        assert "<script>" not in page.split("<body>", 1)[1]

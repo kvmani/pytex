@@ -5,6 +5,36 @@ current enough that work can resume after an interrupted agent session without r
 history. Governed by the cardinal rule in `AGENTS.md`: ledger plus commit-and-push to `main`
 after every substantial increment.
 
+## Research-and-teaching sweep: math rendering, derivations, bug fixes — IN PROGRESS (2026-12-01)
+
+**Objective (owner request).** Sweep the repository for real bugs (usage and accuracy of
+calculations); make results report their intermediate steps in the browser as typeset,
+mathematically sound derivations (equations, symbols, matrices, substituted values) so a
+researcher can cross-check and a student can follow; fix symbols and matrices that render badly
+in the browser, consistently everywhere.
+
+**Who / where.** Claude (cloud session), branch `claude/wonderful-fermat-1utr0n` (the session's
+designated branch), not `main`.
+
+**Plan.**
+
+1. Rendering, everywhere a result is shown: bundle an OpenType MATH font; matrix spacing and
+   alignment; overbarred indices drawn reliably in prose, tables and reports; label/value pairs
+   that cannot split across grid columns; powers of ten written as powers of ten; SI spacing of
+   units; plot ticks on a stated power of ten.
+2. Derivations (MathML, numbered equations, values substituted) for XRD size/strain
+   (Caglioti → deconvolution → Williamson–Hall → Scherrer), XRD lattice parameters (peak
+   fit → Bragg → cell → extrapolation), and sin²ψ residual stress; a shared derivation helper.
+3. Bug sweep of core numerics and services, each fix with a regression test.
+
+**Done.**
+
+| Step | Outcome | Evidence |
+| --- | --- | --- |
+| 1 | `static/fonts/stix-two-math.woff2` (STIX Two Math, SIL OFL 1.1, licence alongside) served as `PyTex Math` and first in `--font-math`; numeric matrices right-aligned with row air, symbolic matrices centred (`math-symbolic`, mirrored in `mathml.to_markup`); `richText` (dom.js) and `_html_text` (export.py) draw U+0305 overbars with CSS; metrics and highlights grouped in `div` pairs; `displayNumber` (×10ⁿ) and `withUnits` (no space before °); Williamson–Hall ticks on a common power of ten. Bug: size/strain summary printed `+ -0.0021 tanθ` — `signed_term` in `xrd_instrument`. | `pytest tests/unit/test_app_mathml.py test_release_metadata.py test_app_export.py test_app_result_stages.py test_app_variant_identification.py test_app_xrd.py test_app_server.py test_documentation_policy.py test_app_manifest.py test_repo_integrity.py` passed; screenshots checked in Chromium |
+
+**Next.** Step 2 — derivation stages for XRD size/strain.
+
 ## Agent instructions: single AGENTS.md, owner's cardinal rules — COMPLETE (2026-11-23)
 
 - AGENTS.md is the single instruction file for Codex, Claude and Gemini; the `CLAUDE.md` pointer

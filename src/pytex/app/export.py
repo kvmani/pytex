@@ -34,6 +34,7 @@ import csv
 import html
 import io
 import json
+import re
 import zipfile
 from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime
@@ -375,7 +376,9 @@ figcaption strong { color: #111827; }
 .equation math { font-size: 1.08rem; overflow-x: auto; }
 .equation__tag { font-family: "Source Serif 4", Georgia, serif; color: #374151; }
 math { font-family: "STIX Two Math", "Cambria Math", "Latin Modern Math", math; }
-mtd { padding: 0.12em 0.45em; text-align: right; }
+mtd { padding: 0.2em 0.5em; text-align: right; font-variant-numeric: tabular-nums; }
+mtable.math-symbolic mtd { text-align: center; }
+.ovl { text-decoration: overline; text-decoration-skip-ink: none; }
 mtable.math-bmatrix { border: solid currentColor; border-width: 0 1.2px; padding: 0 0.15em;
   background: linear-gradient(currentColor, currentColor) top left / 0.32em 1.2px no-repeat,
     linear-gradient(currentColor, currentColor) bottom left / 0.32em 1.2px no-repeat,
@@ -388,6 +391,26 @@ mtable.math-bmatrix { border: solid currentColor; border-width: 0 1.2px; padding
   a { color: inherit; text-decoration: none; }
 }
 """
+
+
+#: A run of characters each followed by U+0305 COMBINING OVERLINE: how
+#: :mod:`pytex.core.notation` writes a negative index in plain text.
+_BARRED_RUN = re.compile("(?:[0-9A-Za-z]\u0305)+")
+
+
+def _html_text(value: Any) -> str:
+    """Escape text for HTML, drawing each overbarred index with CSS.
+
+    Fonts place U+0305 unreliably (often over the next digit), so a barred run
+    is written as a span whose bar the stylesheet draws over exactly its
+    digits. Mirrors ``richText`` in ``js/core/dom.js``.
+    """
+
+    escaped = html.escape(str(value if value is not None else ""))
+    return _BARRED_RUN.sub(
+        lambda match: f'<span class="ovl">{match.group(0).replace(chr(0x305), "")}</span>',
+        escaped,
+    )
 
 
 def result_to_html(result: Mapping[str, Any]) -> bytes:
@@ -408,7 +431,7 @@ def result_to_html(result: Mapping[str, Any]) -> bytes:
     """
 
     def text(value: Any) -> str:
-        return html.escape(str(value if value is not None else ""))
+        return _html_text(value)
 
     def figure_block(figure: Mapping[str, Any]) -> list[str]:
         title = text(figure.get("title") or figure.get("key") or "Figure")
