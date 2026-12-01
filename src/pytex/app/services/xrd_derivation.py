@@ -24,7 +24,7 @@ How the numbers are kept honest
 from __future__ import annotations
 
 import math
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 
@@ -41,7 +41,7 @@ from pytex.app.derivation import (
 )
 from pytex.app.results import Column, ResultMetric, ResultStage, ResultTable
 
-__all__ = ["size_strain_derivation"]
+__all__ = ["lattice_derivation", "size_strain_derivation"]
 
 
 def _s(name: str) -> mm.Node:
@@ -760,3 +760,732 @@ def _hat(node: mm.Node) -> mm.Node:
         "attrs": {"accent": "true"},
         "children": [node, mm.mo("ˆ", stretchy="false")],
     }
+
+
+# -- lattice parameters --------------------------------------------------------------
+
+#: The free reciprocal-metric parameters of each crystal system, as mathtext.
+_PARAMETER_MATHTEXT = {
+    "a*^2": r"a^{*2}",
+    "b*^2": r"b^{*2}",
+    "c*^2": r"c^{*2}",
+}
+
+_PARAMETER_PRODUCTS = {
+    "a*b*cos(gamma*)": ("a", "b", "gamma"),
+    "a*c*cos(beta*)": ("a", "c", "beta"),
+    "b*c*cos(alpha*)": ("b", "c", "alpha"),
+}
+
+#: The quadratic form h^T G* h, reduced by each system's constraints.
+_QUADRATIC_FORMS = {
+    "cubic": r"(h^2+k^2+l^2)\,a^{*2}",
+    "tetragonal": r"(h^2+k^2)\,a^{*2}+l^2\,c^{*2}",
+    "hexagonal": r"(h^2+hk+k^2)\,a^{*2}+l^2\,c^{*2}",
+    "trigonal": r"(h^2+hk+k^2)\,a^{*2}+l^2\,c^{*2}",
+    "orthorhombic": r"h^2\,a^{*2}+k^2\,b^{*2}+l^2\,c^{*2}",
+}
+
+#: f(θ) of each extrapolation, as the derivation writes it.
+_EXTRAPOLATION_NAMES = {
+    "nelson_riley": "Nelson–Riley",
+    "bradley_jay": "Bradley–Jay",
+    "cos_squared_over_sin": "cos²θ/sin θ",
+    "cot_theta": "cot θ",
+}
+
+
+def _parameter_node(name: str) -> mm.Node:
+    """``a*²``, ``a*c* cos β*``: a free parameter of the reciprocal metric."""
+
+    if name in _PARAMETER_MATHTEXT:
+        return mm.from_mathtext(_PARAMETER_MATHTEXT[name])
+    if name == "D":
+        return mm.mi("D")
+    if name in _PARAMETER_PRODUCTS:
+        first, second, angle = _PARAMETER_PRODUCTS[name]
+        star = mm.mo("*")
+        return mm.row(
+            mm.sup(mm.mi(first), star),
+            mm.sup(mm.mi(second), star),
+            _fn("cos", mm.sup(mm.from_mathtext("\\" + angle), star)),
+        )
+    return mm.mtext(name)
+
+
+def _extrapolation_function(function: str) -> mm.Node:
+    """The right-hand side of ``f(θ) = …`` for the chosen extrapolation."""
+
+    theta = _theta()
+    cos2 = _fn_sq("cos", theta)
+    if function == "nelson_riley":
+        return mm.row(
+            mm.frac(mm.mn("1"), mm.mn("2")),
+            mm.fenced(
+                mm.row(
+                    mm.frac(cos2, _fn("sin", theta)),
+                    "+",
+                    mm.frac(cos2, theta),
+                )
+            ),
+        )
+    if function == "bradley_jay":
+        return cos2
+    if function == "cos_squared_over_sin":
+        return mm.frac(cos2, _fn("sin", theta))
+    if function == "cot_theta":
+        return _fn("cot", theta)
+    return mm.mn("0")
+
+
+def lattice_derivation(
+    *,
+    result: Any,
+    indexing: Any,
+    radiation: Any,
+    system: str,
+    labels: list[str],
+    display_indices: list[tuple[int, int, int]] | None = None,
+) -> tuple[ResultStage, ...]:
+    """The derivation of a Cohen or averaged lattice-parameter determination.
+
+    Five steps: one fitted peak profile written out in full, Bragg's law from
+    that position to a spacing, the weighted least-squares system in sin²θ (or
+    the per-reflection average), the cell from the solved reciprocal metric, and
+    the residuals that judge the fit. Every matrix and vector is rebuilt here
+    from the reflections the determination used and must reproduce its cell;
+    the tests hold it to that. Returns nothing for a whole-pattern (Le Bail)
+    determination, which measures no individual peak.
+    """
+
+    from pytex.diffraction.xrd_lattice_parameter import (
+        _cell_from_reciprocal_tensor,
+        _constraint_matrix,
+        _quadratic_rows,
+        _reciprocal_tensor,
+        extrapolation_values,
+    )
+
+    if indexing is None or result.method not in {"cohen", "average"}:
+        return ()
+    by_angle = {round(float(item.peak.two_theta_deg), 9): item for item in indexing.reflections}
+    found = [by_angle.get(round(float(angle), 9)) for angle in result.two_theta_deg]
+    if any(item is None for item in found):
+        return ()
+    items: list[Any] = [item for item in found if item is not None]
+
+    eq = Equations()
+    stages: list[ResultStage] = []
+    theta = _theta()
+    lam = _s("wavelength")
+    two_theta_sym = _s("two_theta")
+
+    def bold(letter: str) -> mm.Node:
+        return mm.mi(letter, font="bold")
+
+    wavelength = float(radiation.wavelength_angstrom)
+    angles = np.asarray(result.two_theta_deg, dtype=float)
+    sigmas = np.asarray([item.peak.two_theta_standard_uncertainty_deg for item in items])
+    indices = np.asarray(result.miller_indices, dtype=float)
+    n = int(angles.size)
+
+    # -- Step 1: one peak, fitted ------------------------------------------------------
+    worked = int(np.argmax(angles))
+    peak = items[worked].peak
+    hkl = tuple(int(value) for value in (display_indices or result.miller_indices)[worked])
+    x = mm.mi("x")
+    centre = mm.sub(two_theta_sym, mm.mn("0"))
+    width = mm.mi("H")
+    eta = mm.mi("η")
+    offset = mm.frac(_sq(mm.fenced(mm.row(x, mm.mo(mm.MINUS), centre))), _sq(width))
+    reduced = mm.row(mm.mn("4"), offset)
+    eq.add(
+        mm.row(mm.mi("I"), mm.fenced(x)),
+        "=",
+        mm.sub(mm.mi("b"), mm.mn("0")),
+        "+",
+        mm.sub(mm.mi("b"), mm.mn("1")),
+        mm.fenced(mm.row(x, mm.mo(mm.MINUS), centre)),
+        "+",
+        mm.sub(mm.mi("I"), mm.mn("0")),
+        mm.fenced(
+            mm.row(
+                eta,
+                mm.mi("L", font="upright"),
+                "+",
+                mm.fenced(mm.row(mm.mn("1"), mm.mo(mm.MINUS), eta)),
+                mm.mi("G", font="upright"),
+            ),
+            "[",
+            "]",
+        ),
+        lead=(
+            "Each peak is fitted in its own window by a sloping background plus a pseudo-Voigt: "
+            "a mixture, in proportion η, of a Lorentzian and a Gaussian of the same full width H "
+            "at half maximum, centred at 2θ₀. With x the scan angle 2θ,"
+        ),
+    )
+    eq.add(
+        mm.mi("G", font="upright"),
+        "=",
+        mm.function(
+            "exp",
+            mm.row(mm.mo(mm.MINUS), mm.mn("4"), mm.function("ln", mm.mn("2")), mm.mo("⋅"), offset),
+        ),
+        mm.mo(","),
+        mm.space(1.0),
+        mm.mi("L", font="upright"),
+        "=",
+        mm.frac(mm.mn("1"), mm.row(mm.mn("1"), "+", reduced)),
+        lead="Both shapes are normalized to one at the centre:",
+        note="So I₀ is the peak height above the background, and G and L both fall to ½ at "
+        "x − 2θ₀ = ±H/2.",
+    )
+    ratio = None
+    partner = None
+    if peak.doublet_modelled and radiation.kalpha2_wavelength_angstrom:
+        ratio = float(radiation.kalpha2_wavelength_angstrom) / wavelength
+        partner = 2.0 * math.degrees(
+            math.asin(min(1.0, ratio * math.sin(math.radians(0.5 * peak.two_theta_deg))))
+        )
+        eq.add(
+            mm.sub(two_theta_sym, mm.mn("0,2")),
+            "=",
+            mm.mn("2"),
+            mm.function(
+                "arcsin",
+                mm.row(
+                    mm.frac(mm.sub(lam, mm.mn("2")), mm.sub(lam, mm.mn("1"))),
+                    _fn("sin", mm.sub(theta, mm.mn("0"))),
+                ),
+            ),
+            "=",
+            mm.mn("2"),
+            mm.function(
+                "arcsin",
+                mm.row(sig(ratio, 7), mm.mo("×"), _fn("sin", degrees(0.5 * peak.two_theta_deg, 7))),
+            ),
+            "=",
+            degrees(partner, 7),
+            lead=(
+                "The Kα₂ line diffracts from the same planes, so it is not fitted freely: a "
+                f"second profile of height {radiation.kalpha2_relative_intensity:g} I₀ sits "
+                f"where Bragg's law puts it. For the {labels[worked]} peak worked here,"
+            ),
+        )
+    eq.add(
+        centre,
+        "=",
+        degrees(peak.two_theta_deg, 7),
+        "±",
+        mm.row(mm.number(peak.two_theta_standard_uncertainty_deg, 5), mm.mo("°")),
+        mm.mo(","),
+        mm.space(0.6),
+        width,
+        "=",
+        degrees(peak.fwhm_deg, 5),
+        mm.mo(","),
+        mm.space(0.6),
+        eta,
+        "=",
+        sig(peak.eta, 4),
+        mm.mo(","),
+        mm.space(0.6),
+        mm.sub(mm.mi("I"), mm.mn("0")),
+        "=",
+        sig(peak.height, 5),
+        lead=(
+            f"Least squares over the {peak.point_count} points of the window "
+            f"{peak.window_deg[0]:.3f}–{peak.window_deg[1]:.3f}° gives, for {labels[worked]}:"
+        ),
+        note=(
+            f"Reduced χ² of the window {peak.reduced_chi_squared:.3g}. The ± is the position's "
+            "standard uncertainty from the fit covariance, scaled by that χ²; it is the weight "
+            "this reflection gets below."
+        ),
+    )
+    stages.append(
+        stage(
+            "derivation-peak-fit",
+            "Step 1. A peak position from its profile",
+            f"Every one of the {n} reflections was fitted this way; the highest-angle one, "
+            f"{labels[worked]}, is written out because it carries the most weight in the cell.",
+            eq,
+            table=ResultTable(
+                columns=(
+                    Column("hkl", "hkl"),
+                    Column("two_theta", "Fitted 2θ₀", "°", numeric=True, digits=5),
+                    Column("sigma", "u(2θ₀)", "m°", numeric=True, digits=2),
+                    Column("fwhm", "FWHM", "°", numeric=True, digits=4),
+                    Column("eta", "η", numeric=True, digits=3),
+                    Column("chi", "χ²ν of the window", numeric=True, digits=2),
+                ),
+                rows=tuple(
+                    {
+                        "hkl": labels[i],
+                        "two_theta": float(angles[i]),
+                        "sigma": 1000.0 * float(sigmas[i]),
+                        "fwhm": float(items[i].peak.fwhm_deg),
+                        "eta": float(items[i].peak.eta),
+                        "chi": float(items[i].peak.reduced_chi_squared),
+                    }
+                    for i in range(n)
+                ),
+                caption="The fitted profile of every reflection used for the cell.",
+            ),
+            explanation=(
+                "The position, not the height or width, is what a lattice parameter needs. A "
+                "window χ²ν far above one means the profile shape or the background is wrong "
+                "for that peak, and its position is less certain than its ± claims."
+            ),
+        )
+    )
+
+    # -- Step 2: Bragg's law ------------------------------------------------------------
+    theta_w = 0.5 * float(angles[worked])
+    d_w = wavelength / (2.0 * math.sin(math.radians(theta_w)))
+    u_theta = math.radians(0.5 * float(sigmas[worked]))
+    u_d = d_w * u_theta / math.tan(math.radians(theta_w))
+    eq.add(
+        _s("d_spacing"),
+        "=",
+        mm.frac(lam, mm.row(mm.mn("2"), _fn("sin", theta))),
+        lead="Bragg's law turns a position into a plane spacing,",
+    )
+    eq.add(
+        mm.sub(_s("d_spacing"), mm.miller(hkl)),
+        "=",
+        mm.frac(
+            quantity(wavelength, "Å", 7),
+            mm.row(mm.mn("2"), mm.mo("×"), _fn("sin", degrees(theta_w, 7))),
+        ),
+        "=",
+        quantity(d_w, "Å", 7),
+        lead=f"which for {labels[worked]} is",
+    )
+    eq.add(
+        mm.frac(mm.row(mm.mi("u"), mm.fenced(_s("d_spacing"))), _s("d_spacing")),
+        "=",
+        _fn("cot", theta),
+        mm.space(0.17),
+        mm.row(mm.mi("u"), mm.fenced(theta)),
+        "=",
+        _fn("cot", degrees(theta_w, 6)),
+        mm.mo("×"),
+        sig(u_theta, 3),
+        "=",
+        sig(u_d / d_w, 3),
+        lead=(
+            "Differentiating it shows why high angles matter: an angular uncertainty becomes a "
+            "relative spacing uncertainty multiplied by cot θ, which vanishes at θ = 90°,"
+        ),
+        note="u(θ) is half of u(2θ), in radians.",
+    )
+    if system == "cubic":
+        sums = indices[:, 0] ** 2 + indices[:, 1] ** 2 + indices[:, 2] ** 2
+        eq.add(
+            mm.sub(mm.mi("a"), mm.miller(hkl)),
+            "=",
+            _s("d_spacing"),
+            _sqrt(mm.from_mathtext("h^2+k^2+l^2")),
+            "=",
+            quantity(d_w, "Å", 7),
+            mm.mo("×"),
+            _sqrt(mm.mn(str(int(sums[worked])))),
+            "=",
+            quantity(d_w * math.sqrt(float(sums[worked])), "Å", 7),
+            lead="For a cubic cell each reflection alone implies a lattice parameter:",
+            note="These per-reflection values drift with angle when a systematic error is "
+            "present; the next step removes that drift instead of averaging over it.",
+        )
+    spacings = wavelength / (2.0 * np.sin(np.deg2rad(0.5 * angles)))
+    stages.append(
+        stage(
+            "derivation-bragg",
+            "Step 2. From position to plane spacing (Bragg's law)",
+            f"λ = {wavelength:.6f} Å (Kα₁). Each fitted position gives one spacing.",
+            eq,
+            table=ResultTable(
+                columns=(
+                    Column("hkl", "hkl"),
+                    Column("two_theta", "2θ", "°", numeric=True, digits=5),
+                    Column("d", "d", "Å", numeric=True, digits=6),
+                    Column("rel", "u(d)/d", numeric=True),
+                ),
+                rows=tuple(
+                    {
+                        "hkl": labels[i],
+                        "two_theta": float(angles[i]),
+                        "d": float(spacings[i]),
+                        "rel": float(
+                            math.radians(0.5 * sigmas[i]) / math.tan(math.radians(0.5 * angles[i]))
+                        ),
+                    }
+                    for i in range(n)
+                ),
+                caption="Spacing and its relative uncertainty for every reflection.",
+            ),
+        )
+    )
+
+    # -- Step 3: the least-squares system ---------------------------------------------------
+    names, constraint = _constraint_matrix(system)
+    quadratic = _quadratic_rows(indices) @ constraint
+    observed = np.square(np.sin(np.deg2rad(0.5 * angles)))
+    sigma_s2 = np.maximum(0.5 * np.abs(np.sin(np.deg2rad(angles))) * np.deg2rad(sigmas), 1.0e-12)
+    sin2 = _fn_sq("sin", theta)
+    gstar = mm.sup(mm.mi("G", font="bold"), mm.mo("*"))
+    h_vec = mm.mi("h", font="bold")
+    if result.method == "average":
+        per = observed / (0.25 * wavelength**2 * quadratic[:, 0])
+        mean = float(np.mean(per))
+        eq.add(
+            mm.sup(mm.mi("a"), mm.row(mm.mo("*"), mm.mn("2"))),
+            "=",
+            mm.frac(
+                mm.row(mm.mn("4"), sin2),
+                mm.row(_sq(lam), mm.fenced(mm.from_mathtext("h^2+k^2+l^2"))),
+            ),
+            lead=(
+                "The average method solves each reflection on its own for the one free "
+                "parameter of a cubic cell, a*² = 1/a²,"
+            ),
+        )
+        eq.add(
+            mm.from_mathtext(r"\langle a^{*2} \rangle"),
+            "=",
+            mm.frac(mm.mn("1"), mm.mi("n")),
+            _sum(mm.sup(mm.sub(mm.mi("a"), mm.mi("i")), mm.row(mm.mo("*"), mm.mn("2")))),
+            "=",
+            sig(mean, 8),
+            mm.space(0.17),
+            mm.sup(mm.mi("Å", font="upright"), mm.row(mm.mo(mm.MINUS), mm.mn("2"))),
+            lead=f"and takes the mean over the n = {n} reflections:",
+            note="No systematic error is modelled: a bias shared by every reflection survives "
+            "the averaging untouched.",
+        )
+        stages.append(
+            stage(
+                "derivation-system",
+                "Step 3. One parameter per reflection, averaged",
+                "Each reflection gives its own a*²; their mean is the estimate.",
+                eq,
+            )
+        )
+        parameters = np.array([mean])
+        covariance = np.array([[float(np.std(per, ddof=1)) ** 2 / n if n > 1 else float("nan")]])
+    else:
+        extrapolation = str(result.extrapolation)
+        columns = [0.25 * wavelength**2 * quadratic]
+        if extrapolation != "none":
+            drift_column = observed * extrapolation_values(
+                angles, function=cast(Any, extrapolation)
+            )
+            columns.append(drift_column[:, None])
+        design = np.column_stack(columns)
+        weights = 1.0 / sigma_s2
+        solution, *_ = np.linalg.lstsq(design * weights[:, None], observed * weights, rcond=None)
+        residual = observed - design @ solution
+        dof = max(n - design.shape[1], 1)
+        chi2 = float(np.sum(np.square(residual / sigma_s2)) / dof)
+        normal = (design * weights[:, None]).T @ (design * weights[:, None])
+        full_covariance = np.linalg.inv(normal) * chi2
+        free_names = [*names, *(["D"] if extrapolation != "none" else [])]
+        form = _QUADRATIC_FORMS.get(system)
+        drift_terms: list[mm.Node | str] = (
+            ["+", mm.mi("D"), sin2, mm.mi("f"), mm.fenced(theta)] if extrapolation != "none" else []
+        )
+        general = mm.row(
+            sin2,
+            "=",
+            mm.frac(_sq(lam), mm.mn("4")),
+            transpose(h_vec),
+            gstar,
+            h_vec,
+            *drift_terms,
+        )
+        eq.add(
+            general,
+            lead=(
+                "Squaring Bragg's law makes the cell a linear unknown. With G* the reciprocal "
+                "metric tensor and h = (h, k, l),"
+            )
+            + (
+                f" and a systematic-error term D sin²θ f(θ) for the "
+                f"{_EXTRAPOLATION_NAMES.get(extrapolation, extrapolation)} extrapolation,"
+                if extrapolation != "none"
+                else ""
+            ),
+            note=(
+                "f(θ) vanishes at θ = 90°, where the geometric aberrations do; refining D "
+                "removes the systematic error instead of averaging over it."
+                if extrapolation != "none"
+                else "No systematic-error term: any aberration is absorbed into the cell."
+            ),
+        )
+        if form is not None:
+            eq.add(
+                transpose(h_vec),
+                gstar,
+                h_vec,
+                "=",
+                mm.from_mathtext(form),
+                lead=f"The {system} symmetry reduces the quadratic form to",
+            )
+        if extrapolation != "none":
+            eq.add(
+                mm.mi("f"),
+                mm.fenced(theta),
+                "=",
+                _extrapolation_function(extrapolation),
+                lead="with",
+            )
+        parameter_vector = mm.matrix_of([[_parameter_node(name)] for name in free_names])
+        tag_system = eq.add(
+            column_matrix(design.tolist(), figures=6),
+            parameter_vector,
+            "=",
+            column_matrix([[value] for value in observed], figures=7),
+            lead=(
+                f"One row per reflection gives the system Xp = y (n = {n} equations, "
+                f"{design.shape[1]} unknowns); the columns of X are λ²/4 times the "
+                "quadratic-form coefficients"
+                + (" and sin²θ f(θ)" if extrapolation != "none" else "")
+                + ":"
+            ),
+        )
+        eq.add(
+            mm.mi("p", font="bold"),
+            "=",
+            mm.sup(
+                mm.fenced(mm.row(transpose(bold("X")), bold("W"), bold("X"))),
+                mm.row(mm.mo(mm.MINUS), mm.mn("1")),
+            ),
+            transpose(bold("X")),
+            bold("W"),
+            bold("y"),
+            mm.mo(","),
+            mm.space(0.6),
+            mm.sub(mm.mi("W"), mm.row(mm.mi("i"), mm.mi("i"))),
+            "=",
+            mm.frac(mm.mn("1"), _sq(mm.sub(mm.mi("σ"), mm.mi("i")))),
+            mm.mo(","),
+            mm.space(0.6),
+            mm.sub(mm.mi("σ"), mm.mi("i")),
+            "=",
+            mm.frac(mm.mn("1"), mm.mn("2")),
+            _fn("sin", mm.row(mm.mn("2"), mm.sub(theta, mm.mi("i")))),
+            mm.space(0.17),
+            mm.row(mm.mi("u"), mm.fenced(mm.sub(two_theta_sym, mm.mi("i")))),
+            lead=(
+                f"Each equation of Eq. ({tag_system}) is weighted by the inverse variance of its "
+                "sin²θ, propagated from the peak's fitted position uncertainty:"
+            ),
+            note="High-angle reflections, with the smallest σ, dominate — as they should.",
+        )
+        eq.add(
+            parameter_vector,
+            "=",
+            mm.matrix_of(
+                [
+                    [mm.row(sig(solution[j], 7), "±", sig(math.sqrt(full_covariance[j, j]), 2))]
+                    for j in range(len(free_names))
+                ]
+            ),
+            lead="Solving gives, with standard uncertainties from (XᵀWX)⁻¹ scaled by χ²ν,",
+        )
+        stages.append(
+            stage(
+                "derivation-system",
+                "Step 3. The cell as a weighted least-squares problem",
+                f"{n} reflections, {design.shape[1]} unknowns, {dof} degrees of freedom; "
+                f"χ²ν = {chi2:.3g}.",
+                eq,
+                metrics=tuple(
+                    ResultMetric(
+                        name.replace("*^2", "*²"),
+                        float(solution[j]),
+                        "Å⁻²" if name.endswith("*^2") else None,
+                    )
+                    for j, name in enumerate(free_names)
+                ),
+            )
+        )
+        parameters = solution[: len(names)]
+        covariance = full_covariance[: len(names), : len(names)]
+
+    # -- Step 4: the cell ---------------------------------------------------------------
+    components = constraint @ parameters
+    reciprocal = _reciprocal_tensor(components)
+    direct = np.linalg.inv(reciprocal)
+    cell = _cell_from_reciprocal_tensor(components)
+    if system == "cubic":
+        p = float(parameters[0])
+        a_value = 1.0 / math.sqrt(p)
+        u_p = math.sqrt(max(float(covariance[0, 0]), 0.0))
+        eq.add(
+            mm.mi("a"),
+            "=",
+            mm.frac(mm.mn("1"), _sqrt(mm.from_mathtext("a^{*2}"))),
+            "=",
+            mm.frac(mm.mn("1"), _sqrt(sig(p, 8))),
+            "=",
+            quantity(a_value, "Å", 8),
+            lead="For a cubic cell G* = a*² I, so",
+        )
+        eq.add(
+            mm.row(mm.mi("u"), mm.fenced(mm.mi("a"))),
+            "=",
+            mm.frac(mm.mi("a"), mm.mn("2")),
+            mm.frac(
+                mm.row(mm.mi("u"), mm.fenced(mm.from_mathtext("a^{*2}"))),
+                mm.from_mathtext("a^{*2}"),
+            ),
+            "=",
+            quantity(0.5 * a_value * u_p / p, "Å", 2),
+            lead="and its uncertainty propagates as",
+        )
+    else:
+        eq.add(
+            gstar,
+            "=",
+            mm.matrix(reciprocal, digits=7),
+            lead="The solved parameters fill the reciprocal metric tensor,",
+        )
+        eq.add(
+            mm.mi("G", font="bold"),
+            "=",
+            mm.sup(gstar, mm.row(mm.mo(mm.MINUS), mm.mn("1"))),
+            "=",
+            mm.matrix(direct, digits=5),
+            lead="whose inverse is the direct metric tensor, from which the cell reads off:",
+        )
+        eq.add(
+            mm.mi("a"),
+            "=",
+            _sqrt(mm.sub(mm.mi("G"), mm.mn("11"))),
+            "=",
+            quantity(cell[0], "Å", 7),
+            mm.mo(","),
+            mm.space(0.6),
+            mm.mi("b"),
+            "=",
+            _sqrt(mm.sub(mm.mi("G"), mm.mn("22"))),
+            "=",
+            quantity(cell[1], "Å", 7),
+            mm.mo(","),
+            mm.space(0.6),
+            mm.mi("c"),
+            "=",
+            _sqrt(mm.sub(mm.mi("G"), mm.mn("33"))),
+            "=",
+            quantity(cell[2], "Å", 7),
+            note="cos α = G₂₃/(bc), cos β = G₁₃/(ac), cos γ = G₁₂/(ab).",
+        )
+    stages.append(
+        stage(
+            "derivation-cell",
+            "Step 4. From the reciprocal metric to the cell",
+            "The determined cell: "
+            + (
+                f"a = {cell[0]:.6f} Å"
+                if system == "cubic"
+                else ", ".join(
+                    f"{label} = {value:.6f} Å"
+                    for label, value in zip(("a", "b", "c"), cell[:3], strict=True)
+                )
+            )
+            + (
+                ""
+                if system == "cubic"
+                else f"; α = {cell[3]:.4f}°, β = {cell[4]:.4f}°, γ = {cell[5]:.4f}°"
+            )
+            + ".",
+            eq,
+            metrics=(
+                ResultMetric("a", float(cell[0]), "Å"),
+                *(
+                    ()
+                    if system == "cubic"
+                    else (
+                        ResultMetric("b", float(cell[1]), "Å"),
+                        ResultMetric("c", float(cell[2]), "Å"),
+                    )
+                ),
+            ),
+        )
+    )
+
+    # -- Step 5: residuals -------------------------------------------------------------------
+    residual_deg = np.asarray(result.residual_two_theta_deg, dtype=float)
+    eq.add(
+        mm.row(mm.mi("Δ"), mm.fenced(mm.sub(two_theta_sym, mm.mi("i")))),
+        "=",
+        mm.frac(
+            mm.row(mm.mn("2"), mm.mi("Δ"), mm.fenced(mm.sub(sin2, mm.mi("i")))),
+            _fn("sin", mm.row(mm.mn("2"), mm.sub(theta, mm.mi("i")))),
+        ),
+        lead=(
+            "Each reflection's misfit in sin²θ is converted back to an angle, which is what a "
+            "diffractometer measures:"
+        ),
+    )
+    if result.method != "average":
+        eq.add(
+            mm.sub(mm.sup(mm.mi("χ"), mm.mn("2")), mm.mi("ν")),
+            "=",
+            mm.frac(mm.mn("1"), mm.row(mm.mi("n"), mm.mo(mm.MINUS), mm.mi("m"))),
+            _sum(
+                _sq(
+                    mm.fenced(
+                        mm.frac(
+                            mm.row(
+                                mm.sub(mm.mi("y"), mm.mi("i")),
+                                mm.mo(mm.MINUS),
+                                mm.sub(mm.fenced(mm.row(bold("X"), bold("p"))), mm.mi("i")),
+                            ),
+                            mm.sub(mm.mi("σ"), mm.mi("i")),
+                        )
+                    )
+                )
+            ),
+            "=",
+            sig(float(result.reduced_chi_squared), 4),
+            lead="and the residuals, in units of their own uncertainties, give",
+            note="χ²ν ≈ 1: the positions agree with the cell to within their stated "
+            "uncertainties. Much larger: something the model lacks (a second phase, strain, an "
+            "unmodelled aberration) or optimistic peak uncertainties.",
+        )
+    stages.append(
+        stage(
+            "derivation-residuals",
+            "Step 5. How well the cell reproduces every position",
+            f"Largest misfit {1000.0 * float(np.max(np.abs(residual_deg))):.2f} m°.",
+            eq,
+            table=ResultTable(
+                columns=(
+                    Column("hkl", "hkl"),
+                    Column("residual", "Δ2θ", "m°", numeric=True, digits=2),
+                    Column("sigma", "u(2θ)", "m°", numeric=True, digits=2),
+                    Column("ratio", "Δ2θ / u(2θ)", numeric=True, digits=2),
+                ),
+                rows=tuple(
+                    {
+                        "hkl": labels[i],
+                        "residual": 1000.0 * float(residual_deg[i]),
+                        "sigma": 1000.0 * float(sigmas[i]),
+                        "ratio": float(residual_deg[i] / sigmas[i]),
+                    }
+                    for i in range(n)
+                ),
+                caption="Observed minus calculated position, and the same in standard "
+                "uncertainties.",
+            ),
+            explanation=(
+                "Residuals that trend with angle mean the extrapolation function does not match "
+                "the aberration actually present; try another, or refine the systematic term "
+                "that does."
+            ),
+        )
+    )
+    return tuple(stages)

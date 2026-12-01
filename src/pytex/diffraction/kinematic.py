@@ -61,7 +61,9 @@ IntensityModelName = Literal["electron_atomic_number", "unit"]
 
 _BASIS_ORTHONORMALITY_ATOL = 1e-9
 _BASIS_ZONE_ALIGNMENT_ATOL = 1e-9
-_DEBYE_WALLER_DENOMINATOR = 16.0 * np.pi * np.pi
+#: exp(-B s^2) with s = sin(theta)/lambda = |g|/2 for the crystallographic
+#: reciprocal lattice (|g| = 1/d) used throughout: exp(-B |g|^2 / 4).
+_DEBYE_WALLER_DENOMINATOR = 4.0
 
 
 def electron_wavelength_angstrom(beam_energy_kev: float) -> float:

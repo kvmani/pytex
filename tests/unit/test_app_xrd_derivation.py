@@ -138,3 +138,87 @@ class TestNumbers:
         assert [eq.tag for eq in first.equations] == ["1"]
         assert [eq.tag for eq in second.equations] == ["2"]
         assert first.section == "derivation"
+
+
+def _derivation(result: dict) -> list[dict]:
+    return [stage for stage in result["stages"] if stage.get("section") == "derivation"]
+
+
+@pytest.fixture(scope="module")
+def cohen() -> dict:
+    return REGISTRY.call("xrd.lattice_parameters", {})
+
+
+class TestLatticeDerivation:
+    def test_five_steps_each_typeset(self, cohen: dict) -> None:
+        steps = _derivation(cohen)
+        assert [step["title"].split(".")[0] for step in steps] == [
+            f"Step {index}" for index in range(1, 6)
+        ]
+        for step in steps:
+            assert step["equations"]
+            for equation in step["equations"]:
+                mm.validate(equation["math"])
+                assert mm.to_latex(equation["math"])
+
+    def test_the_rebuilt_system_reproduces_the_determined_cell(self, cohen: dict) -> None:
+        cell = next(step for step in _derivation(cohen) if step["key"] == "derivation-cell")
+        assert _metrics(cell)["a"] == pytest.approx(cohen["data"]["a"], rel=1e-12)
+        system = next(step for step in _derivation(cohen) if step["key"] == "derivation-system")
+        shown = _metrics(system)
+        assert 1.0 / shown["a*²"] ** 0.5 == pytest.approx(cohen["data"]["a"], rel=1e-12)
+        assert shown["D"] == pytest.approx(cohen["data"]["drift_coefficient"], rel=1e-9)
+
+    def test_bragg_spacings_follow_from_the_fitted_positions(self, cohen: dict) -> None:
+        import math
+
+        bragg = next(step for step in _derivation(cohen) if step["key"] == "derivation-bragg")
+        wavelength = cohen["inputs"]["wavelength_angstrom"]
+        for row in bragg["table"]["rows"]:
+            expected = wavelength / (2.0 * math.sin(math.radians(0.5 * row["two_theta"])))
+            assert row["d"] == pytest.approx(expected, rel=1e-12)
+
+    def test_the_worked_reflection_is_named_as_the_table_names_it(self, cohen: dict) -> None:
+        bragg = next(step for step in _derivation(cohen) if step["key"] == "derivation-bragg")
+        latex = " ".join(mm.to_latex(eq["math"]) for eq in bragg["equations"])
+        assert "(400)" in latex.replace(" ", "")
+
+    @pytest.mark.parametrize(
+        "request_",
+        [
+            {"method": "average", "extrapolation": "none"},
+            {"extrapolation": "cot_theta"},
+            {"phase": {"builtin": "ti_hcp"}},
+        ],
+    )
+    def test_other_methods_and_systems_reproduce_their_cell(self, request_: dict) -> None:
+        result = REGISTRY.call("xrd.lattice_parameters", request_)
+        cell = next(step for step in _derivation(result) if step["key"] == "derivation-cell")
+        assert _metrics(cell)["a"] == pytest.approx(result["data"]["a"], rel=1e-9)
+        if "c" in _metrics(cell):
+            assert _metrics(cell)["c"] == pytest.approx(result["data"]["c"], rel=1e-9)
+
+
+class TestReaderText:
+    def test_exponent_notation_is_written_as_a_power_of_ten(self) -> None:
+        from pytex.app.results import reader_text
+
+        assert reader_text("precision 4.3e-06") == "precision 4.3 × 10⁻⁶"
+        assert reader_text("shift +2.841e-03 relative") == "shift +2.841 × 10⁻³ relative"
+        assert reader_text("1e-05") == "10⁻⁵"
+        assert reader_text("6.0e+23") == "6.0 × 10²³"
+
+    def test_colours_identifiers_and_plain_numbers_are_left_alone(self) -> None:
+        from pytex.app.results import reader_text
+
+        for text in ("#2e8b57", "scan_1e5x", "a = 3.5339 Å", "doi:10.1016/0001-6160(53)90006-6"):
+            assert reader_text(text) == text
+
+    def test_a_result_summary_is_serialized_for_a_reader(self) -> None:
+        from pytex.app.results import AppResult
+
+        payload = AppResult(title="T", summary="relative precision 4.3e-06").to_json()
+        assert payload["summary"] == "relative precision 4.3 × 10⁻⁶"
+
+    def test_the_lattice_summary_has_no_exponent_literals(self, cohen: dict) -> None:
+        assert not re.search(r"\d[eE][-+]?\d", cohen["summary"])

@@ -123,9 +123,9 @@ def _structure_factors_xray(
     fractional = np.array(
         [np.asarray(site.fractional_coordinates, dtype=np.float64) for site in sites]
     )  # (s, 3)
-    debye_waller = np.exp(
-        -(b_iso[None, :] * g_sq[:, None]) / max(16.0 * np.pi * np.pi, 1e-12)
-    )  # (n, s)
+    # |g| = 1/d here (crystallographic reciprocal lattice), so s = sin(theta)/lambda
+    # = |g|/2 and the Debye-Waller factor exp(-B s^2) is exp(-B |g|^2 / 4).
+    debye_waller = np.exp(-(b_iso[None, :] * g_sq[:, None]) / 4.0)  # (n, s)
     phase_factor = np.exp(2.0j * np.pi * (hkls_float @ fractional.T))  # (n, s)
     form_factors = z if z.ndim == 2 else np.broadcast_to(z[None, :], phase_factor.shape)
     contributions = occupancy[None, :] * form_factors * debye_waller * phase_factor

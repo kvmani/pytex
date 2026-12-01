@@ -40,7 +40,7 @@ from pytex.app.results import (
     ResultTable,
 )
 from pytex.app.services.calculator import phase_parameter, plane_label
-from pytex.app.services.xrd_derivation import size_strain_derivation
+from pytex.app.services.xrd_derivation import lattice_derivation, size_strain_derivation
 from pytex.app.services.xrd_figures import (
     background_figure,
     identification_figures,
@@ -122,13 +122,18 @@ def _powder_label(indices: tuple[int, int, int], *, spec: Any, style: str = "pla
     overbarred as publication output requires; tables and prose keep plain text.
     """
 
-    display_indices = indices
+    return plane_label(_powder_indices(indices, spec=spec), spec=spec, style=style)
+
+
+def _powder_indices(indices: tuple[int, int, int], *, spec: Any) -> tuple[int, int, int]:
+    """The representative a powder reflection is named by: descending positive for cubic."""
+
     if spec.crystal_system == "cubic":
-        display_indices = cast(
+        return cast(
             tuple[int, int, int],
-            tuple(sorted((abs(value) for value in indices), reverse=True)),
+            tuple(sorted((abs(int(value)) for value in indices), reverse=True)),
         )
-    return plane_label(display_indices, spec=spec, style=style)
+    return cast(tuple[int, int, int], tuple(int(value) for value in indices))
 
 
 @REGISTRY.operation(
@@ -2551,6 +2556,19 @@ def _lattice_parameters(request: dict[str, Any]) -> dict[str, Any]:
             sigma_mdeg=sigma_mdeg,
             normalized=normalized,
             extrapolation_plot=extrapolation_plot,
+        )
+        + lattice_derivation(
+            result=result,
+            indexing=indexing,
+            radiation=radiation,
+            system=system,
+            labels=[
+                _powder_label(indices, spec=spec, style="unicode")
+                for indices in result.miller_indices
+            ],
+            display_indices=[
+                _powder_indices(indices, spec=spec) for indices in result.miller_indices
+            ],
         ),
     )
     return result_payload.to_json()

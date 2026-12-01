@@ -1,3 +1,4 @@
+# ruff: noqa: RUF001, RUF002
 """The shape every result has, so export never has to be written twice.
 
 A result object in this application is not free-form JSON. It carries a title, a
@@ -14,6 +15,7 @@ conventions stated, is not finished.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
@@ -60,6 +62,43 @@ REPORT_SECTIONS: dict[str, str] = {
     "method": "Method",
     "audit": "Audit details",
 }
+
+
+#: A number in a programmer's exponent notation, ``4.3e-06`` or ``+2.841E-03``.
+#: Bounded on both sides so a hexadecimal colour or an identifier is left alone.
+_EXPONENT_NUMBER = re.compile(r"(?<![\w.#])(\d+(?:\.\d+)?)[eE]([-+]?)(\d+)(?![\w.])")
+_SUPERSCRIPTS = str.maketrans("0123456789", "⁰¹²³⁴⁵⁶⁷⁸⁹")
+
+
+def reader_text(text: str) -> str:
+    """Prose with every exponent-notation number written as a power of ten.
+
+    A service writes ``f"{x:.2g}"`` and the value turns out small: the reader
+    gets ``4.3e-06``, which is a programming-language literal, not how a number
+    is written in science. Applied once, where a result's prose is serialized,
+    so every surface -- the workbench, the HTML, Markdown and Excel reports --
+    reads ``4.3 × 10⁻⁶`` without each of two hundred format strings having to
+    remember. Data fields and table cells are not touched: they stay numbers.
+
+    >>> reader_text("relative precision 4.3e-06, shift +2.841e-03")
+    'relative precision 4.3 × 10⁻⁶, shift +2.841 × 10⁻³'
+    """
+
+    def power(match: re.Match[str]) -> str:
+        mantissa, sign, digits = match.groups()
+        exponent = int(digits)
+        if exponent == 0 and sign != "-":
+            return mantissa
+        superscript = ("⁻" if sign == "-" else "") + str(exponent).translate(_SUPERSCRIPTS)
+        return f"10{superscript}" if mantissa == "1" else f"{mantissa} × 10{superscript}"
+
+    return _EXPONENT_NUMBER.sub(power, str(text))
+
+
+def _reader(value: Any) -> Any:
+    """``reader_text`` for an optional prose field; anything else passes through."""
+
+    return reader_text(value) if isinstance(value, str) else value
 
 
 @dataclass(frozen=True)
@@ -128,7 +167,7 @@ class ResultTable:
             "rows": [dict(row) for row in self.rows],
         }
         if self.caption is not None:
-            payload["caption"] = self.caption
+            payload["caption"] = reader_text(self.caption)
         return payload
 
 
@@ -157,11 +196,11 @@ class ResultMetric:
     def to_json(self) -> dict[str, Any]:
         """Return the wire form of this metric."""
 
-        payload: dict[str, Any] = {"label": self.label, "value": self.value}
+        payload: dict[str, Any] = {"label": self.label, "value": _reader(self.value)}
         if self.units is not None:
             payload["units"] = self.units
         if self.help_text is not None:
-            payload["help"] = self.help_text
+            payload["help"] = reader_text(self.help_text)
         return payload
 
 
@@ -220,12 +259,12 @@ class ResultFigure:
             "key": self.key,
             "title": self.title,
             "svg": self.svg,
-            "caption": self.caption,
+            "caption": reader_text(self.caption),
             "width_in": float(self.width_in),
             "height_in": float(self.height_in),
         }
         if self.interpretation is not None:
-            payload["interpretation"] = self.interpretation
+            payload["interpretation"] = reader_text(self.interpretation)
         return payload
 
 
@@ -272,11 +311,11 @@ class ResultEquation:
 
         payload: dict[str, Any] = {"math": dict(self.math)}
         if self.lead is not None:
-            payload["lead"] = self.lead
+            payload["lead"] = reader_text(self.lead)
         if self.tag is not None:
             payload["tag"] = self.tag
         if self.note is not None:
-            payload["note"] = self.note
+            payload["note"] = reader_text(self.note)
         return payload
 
 
@@ -349,14 +388,14 @@ class ResultStage:
         payload: dict[str, Any] = {
             "key": self.key,
             "title": self.title,
-            "summary": self.summary,
+            "summary": reader_text(self.summary),
             "status": self.status,
             "metrics": [metric.to_json() for metric in self.metrics],
         }
         if self.table is not None:
             payload["table"] = self.table.to_json()
         if self.explanation is not None:
-            payload["explanation"] = self.explanation
+            payload["explanation"] = reader_text(self.explanation)
         if self.section is not None:
             payload["section"] = self.section
         if self.figures:
@@ -433,10 +472,10 @@ class AppResult:
         payload: dict[str, Any] = {
             "schema": APP_RESULT_SCHEMA,
             "title": self.title,
-            "summary": self.summary,
+            "summary": reader_text(self.summary),
             "data": dict(self.data),
             "inputs": dict(self.inputs),
-            "notes": list(self.notes),
+            "notes": [reader_text(note) for note in self.notes],
             "citations": list(self.citations),
         }
         if self.table is not None:
@@ -446,7 +485,7 @@ class AppResult:
         if self.highlights:
             payload["highlights"] = [metric.to_json() for metric in self.highlights]
         if self.warnings:
-            payload["warnings"] = list(self.warnings)
+            payload["warnings"] = [reader_text(warning) for warning in self.warnings]
         if self.figures:
             payload["figures"] = [figure.to_json() for figure in self.figures]
         return payload

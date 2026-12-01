@@ -228,9 +228,8 @@ class StructureFactor:
                 factor = table.scattering_factor(site.species, g_magnitude)
                 occupancy = float(site.occupancy)
                 b_iso = 0.0 if site.b_iso is None else float(site.b_iso)
-                debye_waller = np.exp(
-                    -(b_iso * g_magnitude * g_magnitude) / max(16.0 * np.pi * np.pi, 1e-12)
-                )
+                # exp(-B s^2), s = |g|/2 for |g| = 1/d.
+                debye_waller = np.exp(-(b_iso * g_magnitude * g_magnitude) / 4.0)
                 phase_argument = float(
                     np.dot(indices.astype(np.float64), site.fractional_coordinates)
                 )

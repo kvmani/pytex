@@ -167,9 +167,6 @@ CBED_PATTERN_SCHEMA = "pytex.cbed_pattern/1"
 #: Schema identifier of the two-beam thickness payload.
 CBED_THICKNESS_SCHEMA = "pytex.cbed_two_beam_thickness/1"
 
-_DEBYE_WALLER_DENOMINATOR = 16.0 * np.pi * np.pi
-
-
 # --------------------------------------------------------------------------- #
 # Extinction distances
 # --------------------------------------------------------------------------- #

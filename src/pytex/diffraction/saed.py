@@ -51,7 +51,8 @@ def _structure_factor_electron(phase: Phase, hkl: np.ndarray) -> complex:
         z = float(atomic_number(site.species))
         occupancy = float(site.occupancy)
         b_iso = 0.0 if site.b_iso is None else float(site.b_iso)
-        damping = np.exp(-(b_iso * g_sq) / max(16.0 * np.pi * np.pi, 1e-12))
+        # exp(-B s^2), s = |g|/2 for the crystallographic |g| = 1/d.
+        damping = np.exp(-(b_iso * g_sq) / 4.0)
         phase_factor = np.exp(
             2.0j * np.pi * float(np.dot(hkl.astype(np.float64), site.fractional_coordinates))
         )
