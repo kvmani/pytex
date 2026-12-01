@@ -574,6 +574,11 @@ BRACKET_MATRIX_CLASS = "math-bmatrix"
 SYMBOLIC_MATRIX_CLASS = "math-symbolic"
 
 
+#: Operators that may sit inside a numeric matrix without making it symbolic:
+#: the elision of a long data matrix and the times sign of a power of ten.
+_NUMERIC_MARKS = frozenset({"⋮", "⋯", "…", "×"})
+
+
 def is_numeric_table(node: Mapping[str, Any]) -> bool:
     """Whether every visible leaf of a table is a number (``mn``).
 
@@ -584,10 +589,13 @@ def is_numeric_table(node: Mapping[str, Any]) -> bool:
     leaves: list[Mapping[str, Any]] = []
 
     def walk(current: Mapping[str, Any]) -> None:
-        if current.get("tag") == "mphantom":
+        if current.get("tag") in {"mphantom", "msup"}:
+            # A phantom pads a column; a power of ten (× 10⁻⁵) is part of its number.
             return
         if current.get("tag") in _LEAVES:
-            leaves.append(current)
+            # An elision mark or the × of a power of ten is not an entry.
+            if not (current.get("tag") == "mo" and current.get("text") in _NUMERIC_MARKS):
+                leaves.append(current)
         for child in current.get("children", ()):
             walk(child)
 
@@ -629,6 +637,12 @@ _OPERATOR_LATEX: Mapping[str, str] = {
     "⁡": "",
     "°": r"^{\circ}",
     "⇒": r"\Rightarrow",
+    "⋮": r"\vdots",
+    "⋯": r"\cdots",
+    "∑": r"\sum",
+    "±": r"\pm",
+    "≡": r"\equiv",
+    "∝": r"\propto",
     "⁢": "",
 }
 
@@ -640,6 +654,11 @@ _FUNCTION_LATEX: Mapping[str, str] = {
     "det": r"\det",
     "min": r"\min",
     "tr": r"\operatorname{tr}",
+    "tan": r"\tan",
+    "cot": r"\cot",
+    "exp": r"\exp",
+    "ln": r"\ln",
+    "arcsin": r"\arcsin",
     "atan2": r"\operatorname{atan2}",
 }
 

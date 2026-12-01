@@ -40,6 +40,7 @@ from typing import Any
 import numpy as np
 
 from pytex.app import mathml as mm
+from pytex.app.derivation import Equations
 from pytex.app.errors import InvalidInputError
 from pytex.app.figures import COLORS, render_figure
 from pytex.app.phases import PhaseSpec, phase_from_request
@@ -54,7 +55,6 @@ from pytex.app.registry import (
 from pytex.app.results import (
     AppResult,
     Column,
-    ResultEquation,
     ResultFigure,
     ResultMetric,
     ResultStage,
@@ -255,25 +255,9 @@ def _plane_indices(member: Any) -> tuple[int, int, int]:
     return (int(values[0]), int(values[1]), int(values[2]))
 
 
-@dataclass
-class _Equations:
-    """Numbers the derivation's equations continuously across stages."""
-
-    count: int = 0
-    collected: list[ResultEquation] = field(default_factory=list)
-
-    def add(self, *items: mm.Node | str, lead: str | None = None, note: str | None = None) -> str:
-        self.count += 1
-        tag = str(self.count)
-        self.collected.append(
-            ResultEquation(math=mm.equation(*items), lead=lead, tag=tag, note=note)
-        )
-        return tag
-
-    def take(self) -> tuple[ResultEquation, ...]:
-        taken = tuple(self.collected)
-        self.collected = []
-        return taken
+#: Equations are numbered continuously across the derivation's stages; the
+#: numbering helper is shared by every derivation (``pytex.app.derivation``).
+_Equations = Equations
 
 
 # -- the operation ------------------------------------------------------------------

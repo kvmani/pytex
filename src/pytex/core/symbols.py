@@ -495,6 +495,73 @@ _SYMBOLS: Mapping[str, Symbol] = MappingProxyType(
                 "k",
                 "Coverage factor of an expanded uncertainty U = k u.",
             ),
+            # -- powder diffraction and line-profile analysis -------------------
+            _entry(
+                "two_theta",
+                "2θ",
+                r"2\theta",
+                "Scattering angle of a powder reflection, twice its Bragg angle.",
+            ),
+            _entry(
+                "bragg_angle",
+                "θ",
+                r"\theta",
+                "Bragg angle of a reflection, half its scattering angle.",
+            ),
+            _entry(
+                "fwhm_measured",
+                "Hₘ",
+                r"H_{\mathrm{m}}",
+                "Measured full width at half maximum of a specimen peak, in degrees of 2θ.",
+            ),
+            _entry(
+                "fwhm_instrument",
+                "Hᵢ",
+                r"H_{\mathrm{i}}",
+                "Instrumental full width at half maximum at a reflection's angle, in degrees.",
+            ),
+            _entry(
+                "fwhm_specimen",
+                "β",
+                r"\beta",
+                "Specimen-only full width at half maximum of a reflection, the instrument removed.",
+            ),
+            _entry(
+                "caglioti_u",
+                "U",
+                r"U",
+                "Caglioti coefficient of the tan-squared term of the instrumental width.",
+            ),
+            _entry(
+                "caglioti_v",
+                "V",
+                r"V",
+                "Caglioti coefficient of the tan term of the instrumental width.",
+            ),
+            _entry(
+                "caglioti_w",
+                "W",
+                r"W",
+                "Caglioti constant term of the instrumental width.",
+            ),
+            _entry(
+                "scherrer_constant",
+                "K",
+                r"K",
+                "Scherrer shape factor relating breadth to crystallite size, 0.9 by convention.",
+            ),
+            _entry(
+                "crystallite_size",
+                "D",
+                r"D",
+                "Apparent crystallite size from line broadening.",
+            ),
+            _entry(
+                "microstrain",
+                "ε",
+                r"\varepsilon",
+                "Microstrain from line broadening, the Williamson-Hall slope.",
+            ),
             # -- texture -------------------------------------------------------
             _entry("halfwidth", "ψ", r"\psi", "Halfwidth of an ODF kernel."),
             # -- misc ----------------------------------------------------------

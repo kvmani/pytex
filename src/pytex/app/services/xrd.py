@@ -40,6 +40,7 @@ from pytex.app.results import (
     ResultTable,
 )
 from pytex.app.services.calculator import phase_parameter, plane_label
+from pytex.app.services.xrd_derivation import size_strain_derivation
 from pytex.app.services.xrd_figures import (
     background_figure,
     identification_figures,
@@ -1533,6 +1534,25 @@ def _size_strain(request: dict[str, Any]) -> dict[str, Any]:
     result = replace(
         result,
         highlights=size_strain_highlights(statistics, float(analysis.r_squared)),
+        stages=size_strain_derivation(
+            standard_angles=standard_angles,
+            standard_widths=standard_widths,
+            instrument=instrument,
+            two_theta=np.asarray(analysis.two_theta_deg, dtype=float),
+            observed=observed_sorted,
+            instrumental=instrument_widths,
+            sample=np.asarray(analysis.sample_fwhm_deg, dtype=float),
+            abscissa=np.asarray(analysis.abscissa, dtype=float),
+            ordinate=np.asarray(analysis.ordinate, dtype=float),
+            slope=float(analysis.slope),
+            intercept=float(analysis.intercept),
+            r_squared=float(analysis.r_squared),
+            wavelength=wavelength,
+            shape_factor=shape_factor,
+            mode=mode,
+            statistics=statistics,
+            scherrer_nm=np.asarray(scherrer, dtype=float),
+        ),
         figures=size_strain_figures(
             standard_angles=standard_angles,
             standard_widths=standard_widths,

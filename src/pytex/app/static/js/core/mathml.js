@@ -79,12 +79,18 @@ export function mathNode(node) {
   return element;
 }
 
+/** Mirrors `_NUMERIC_MARKS` in `pytex.app.mathml`. */
+const NUMERIC_MARKS = new Set(['⋮', '⋯', '…', '×']);
+
 /** Whether every cell of a table is a number (possibly behind a phantom minus). */
 function isNumericTable(table) {
   const leaves = [];
   const walk = (node) => {
     if (!node) return;
-    if (node.tag === 'mphantom') return;
+    // A phantom pads a column; a power of ten (× 10⁻⁵) is part of its number.
+    if (node.tag === 'mphantom' || node.tag === 'msup') return;
+    // The elision of a long data matrix and the × of a power of ten are not entries.
+    if (node.tag === 'mo' && NUMERIC_MARKS.has(node.text)) return;
     if (LEAVES.has(node.tag)) leaves.push(node);
     for (const child of node.children ?? []) walk(child);
   };

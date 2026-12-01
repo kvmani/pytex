@@ -195,6 +195,22 @@ one a given control means even though the glyph is the same.
 | $f_{\perp}$ | Fraction of the incident intensity polarized perpendicular to the scattering plane, giving the polarization factor $P = f_{\perp} + (1 - f_{\perp})\cos^{2}2\theta$: $\tfrac{1}{2}$ for a tube, near 1 for a synchrotron with a vertical scattering plane, near 0 with a horizontal one. |
 | $P(2\theta)$ | Polarization factor of the scattered intensity. |
 
+### Line-profile analysis: crystallite size and microstrain
+
+Widths are full widths at half maximum (FWHM) on the $2\theta$ scale. The size $D$ here is a
+separate entry from the drift coefficient $D$ of a lattice-parameter determination above; the
+two never appear in one calculation.
+
+| Symbol | Meaning |
+| --- | --- |
+| $2\theta$, $\theta$ | Scattering angle of a powder reflection and its Bragg angle, $\theta = \tfrac{1}{2}(2\theta)$. |
+| $H_{\mathrm{m}}$ | Measured FWHM of a specimen peak, in degrees of $2\theta$. |
+| $H_{\mathrm{i}}$ | Instrumental FWHM at the same angle, from the Caglioti function $H_{\mathrm{i}}^{2} = U\tan^{2}\theta + V\tan\theta + W$ fitted to a line-profile standard. |
+| $\beta$ | Specimen-only FWHM, the instrument removed: $\beta^{2} = H_{\mathrm{m}}^{2} - H_{\mathrm{i}}^{2}$ (Gaussian) or $\beta = H_{\mathrm{m}} - H_{\mathrm{i}}$ (Lorentzian). In radians wherever it enters a size or strain. |
+| $K$ | Scherrer shape factor, 0.9 by convention for equiaxed crystallites. |
+| $D$ | Apparent crystallite size, $D = K\lambda/(\beta\cos\theta)$ per reflection (Scherrer) or $K\lambda$ over the Williamson–Hall intercept. |
+| $\varepsilon$ | Microstrain, the slope of the Williamson–Hall line $\beta\cos\theta = K\lambda/D + \varepsilon\,(4\sin\theta)$. |
+
 ### Residual stress by the sin²ψ method
 
 Standard uncertainty is written $u(x)$ throughout this section and its module, following the

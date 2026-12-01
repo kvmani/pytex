@@ -731,6 +731,24 @@ def pattern_figures(
     )
 
 
+def _strain_with_uncertainty(strain: float, sigma: float) -> str:
+    """``(2.000 ± 0.003) × 10⁻³`` -- a strain and its uncertainty on one power of ten.
+
+    ``2.000e-03 ± 2.5e-07`` makes a reader compare two exponents to see that the
+    uncertainty is tiny; one shared power of ten shows it at a glance.
+    """
+
+    if not np.isfinite(strain) or strain == 0.0:
+        return f"{strain:.4g}"
+    exponent = int(np.floor(np.log10(abs(strain))))
+    scale = 10.0**exponent
+    superscript = str(exponent).translate(str.maketrans("-0123456789", "⁻⁰¹²³⁴⁵⁶⁷⁸⁹"))
+    mantissa = f"{strain / scale:.3f}".replace("-", "\u2212")
+    if not np.isfinite(sigma):
+        return f"{mantissa} × 10{superscript}"
+    return f"({mantissa} ± {sigma / scale:.2g}) × 10{superscript}"
+
+
 def size_strain_highlights(
     statistics: Mapping[str, float], r_squared: float
 ) -> tuple[ResultMetric, ...]:
@@ -745,9 +763,9 @@ def size_strain_highlights(
         ),
         ResultMetric(
             "Microstrain ε",
-            f"{statistics['slope']:.3e} ± {statistics['sigma_slope']:.1e}",
+            _strain_with_uncertainty(statistics["slope"], statistics["sigma_slope"]),
             None,
-            "The Williamson–Hall slope.",
+            "The Williamson–Hall slope, with its standard uncertainty.",
         ),
         ResultMetric("R² of the line", float(r_squared)),
     )
