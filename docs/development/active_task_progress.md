@@ -5,7 +5,7 @@ current enough that work can resume after an interrupted agent session without r
 history. Governed by the cardinal rule in `AGENTS.md`: ledger plus commit-and-push to `main`
 after every substantial increment.
 
-## Research-and-teaching sweep: math rendering, derivations, bug fixes — IN PROGRESS (2026-12-01)
+## Research-and-teaching sweep: math rendering, derivations, bug fixes — COMPLETE (2026-12-01)
 
 **Objective (owner request).** Sweep the repository for real bugs (usage and accuracy of
 calculations); make results report their intermediate steps in the browser as typeset,
@@ -45,9 +45,14 @@ designated branch), not `main`.
 | 2d | `tem_derivation.indexing_derivation` on `tem.solve_pattern`: four steps (R d = Lλ with the first seed spot substituted, px → mm; the seed pair's measured ratio and angle against cos φ = h₁ᵀG*h₂/√(…) and √(h₂ᵀG*h₂/h₁ᵀG*h₁) for the assigned planes; zone axis [uvw] = h₁ × h₂ written out component by component; every spot as m g₁ + n g₂ with measured vs predicted \|g\|). Al [001] gallery pattern: (200)/(420) ratio √5, 26.565°, zone [001]. | `pytest tests/unit/test_app_xrd_derivation.py -k Tem tests/unit/test_app_tem*.py` passed |
 | 2e | `readerText` (dom.js) in `richText` and plot status lines; stress derivation prose (σφ, σI, Kröner, true minus). Browser lane: `-g "every XRD analysis view\|identifies the variant"` passed; full lane running (46/78, no failures so far). Usage sweep: every operation and every example (173 runs) completes, with no `+ -`, `nan` or exponent literal in prose. Verified against literature: KS intervariant spectrum = Morito et al. (10.5…60.0°, 10 angles); Kearns f_ND agrees across four routes. | see left |
 
-**Auto-resume.** A scheduled task (`trig_01PKqp3dRhcgZPokGLKUuXE6`, every 5 h) wakes this session to continue from this ledger; delete it when the sweep is marked COMPLETE.
+| 3c | **Bug (display):** `formatNumber` printed a non-integer between 10⁵ and 10⁶ (120000.4) as "12" — trailing zeros stripped from a string with no decimal point. | checked in Node |
+| 4 | Verification: `mypy src` (207 files) and `ruff check src tests scripts` clean; full browser lane `npx playwright test` **78 passed** (Chromium at /opt/pw-browsers via a scratch config; the server predated the stress-prose and TEM-derivation commits, whose Python is covered by unit tests). | see left |
 
-**Next.** Run the browser lane for XRD/Variants; continue the sweep (texture/Kearns, EBSD/OR services). Calculator angles, hexagonal conversions and zone axes checked against hand calculations: correct.
+**Follow-ups, not done here.** Typeset derivations for the remaining analyses (Kearns, texture/ODF, EBSD OR from grains, CBED thickness, HRTEM CTF) using `pytex.app.derivation`; a theory note for line-profile analysis (Williamson–Hall/Caglioti) in `docs/site/theory/`; the printable HTML report does not embed the math font (it falls back to the reader's installed math fonts).
+
+**Auto-resume.** A scheduled task (`trig_01PKqp3dRhcgZPokGLKUuXE6`, every 5 h) was set to resume after a usage-limit interruption; deleted when the sweep was marked COMPLETE.
+
+**Checked and correct.** Calculator angles, hexagonal index conversions, d-spacings and zone axes (hand calculation); KS intervariant spectrum (Morito et al. 2003); Kearns f across four routes; Lorentz–polarization factor; Rietveld and absolute-scale Debye–Waller terms.
 
 ## Agent instructions: single AGENTS.md, owner's cardinal rules — COMPLETE (2026-11-23)
 
