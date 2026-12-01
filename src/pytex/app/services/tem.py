@@ -52,6 +52,7 @@ from pytex.app.services.calculator import (
     phase_parameter,
     plane_label,
 )
+from pytex.app.services.tem_derivation import indexing_derivation
 from pytex.app.services.tem_figures import lattice_fit_figure, solve_figures
 from pytex.app.services.traces import clipped_runs
 from pytex.app.tem_gallery import GALLERY, gallery_entry, gallery_options
@@ -530,9 +531,12 @@ def _solve_pattern(request: dict[str, Any]) -> dict[str, Any]:
     best_spec = spec_by_name.get(best.phase_name, spec)
     observed_d = np.asarray(pattern.d_spacings_angstrom(), dtype=float)
     rows: list[dict[str, Any]] = []
+    assigned: dict[int, tuple[int, int, int]] = {}
     for spot in best.solved_spots:
         index = int(spot.measured_index)
         indices = tuple(int(value) for value in np.asarray(spot.hkl, dtype=int))
+        if any(indices):
+            assigned[index] = (indices[0], indices[1], indices[2])
         # `predicted_g_inv_angstrom` is the in-plane vector, not its length.
         predicted = float(np.linalg.norm(np.asarray(spot.predicted_g_inv_angstrom, dtype=float)))
         calculated_d = 1.0 / predicted if predicted > 0.0 else float("nan")
@@ -736,9 +740,29 @@ def _solve_pattern(request: dict[str, Any]) -> dict[str, Any]:
         notes=notes,
         citations=(_CITATION_WILLIAMS, _CITATION_EDINGTON),
     )
+    phase_by_name = {item.name: candidate for item, candidate in zip(specs, phases, strict=True)}
     result = replace(
         result,
         figures=solve_figures(rows, alternatives, best_label=f"{best.phase_name} {zone_text}"),
+        stages=indexing_derivation(
+            phase=phase_by_name.get(best.phase_name, phase),
+            measured_g=measured_g,
+            assigned=assigned,
+            seeds=[int(value) for value in best.seed_spot_indices],
+            zone_label=zone_text,
+            camera_constant=(
+                float(request["camera_constant_mm_angstrom"])
+                if request.get("camera_constant_mm_angstrom")
+                else None
+            ),
+            pixel_size_mm=(
+                float(request["pixel_size_mm"]) if request.get("pixel_size_mm") else None
+            ),
+            units=str(request["units"]),
+            plane_text=lambda indices: plane_label(
+                tuple(int(value) for value in indices), spec=best_spec, style="unicode"
+            ),
+        ),
     )
     return result.to_json()
 

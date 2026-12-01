@@ -266,3 +266,50 @@ def test_a_built_up_fraction_in_a_registered_symbol_parses() -> None:
     assert node["tag"] == "mrow"
     assert node["children"][0]["tag"] == "mfrac"
     assert mm.to_latex(node).startswith(r"\frac{1}{2}")
+
+
+class TestTemIndexingDerivation:
+    @pytest.fixture(scope="class")
+    def solved(self) -> dict:
+        gallery = REGISTRY.call("tem.gallery_pattern", {})
+        calibration = gallery["data"]["calibration"]
+        return REGISTRY.call(
+            "tem.solve_pattern",
+            {
+                "phase": calibration["phase"],
+                "picks": gallery["data"]["suggested_picks"],
+                "units": "px",
+                "camera_constant_mm_angstrom": calibration["camera_constant_mm_angstrom"],
+                "pixel_size_mm": calibration["pixel_size_mm"],
+            },
+        )
+
+    def test_four_typeset_steps(self, solved: dict) -> None:
+        steps = _derivation(solved)
+        assert [step["key"] for step in steps] == [
+            "derivation-calibration",
+            "derivation-seed-pair",
+            "derivation-zone",
+            "derivation-all-spots",
+        ]
+        for step in steps:
+            for equation in step["equations"]:
+                mm.validate(equation["math"])
+                assert mm.to_latex(equation["math"])
+
+    def test_spacings_agree_with_the_solution_table(self, solved: dict) -> None:
+        shown = {row["spot"]: row["d"] for row in _derivation(solved)[0]["table"]["rows"]}
+        for row in solved["table"]["rows"]:
+            assert shown[row["spot"]] == pytest.approx(row["d_observed"], rel=1e-9)
+
+    def test_predicted_ratio_and_angle_of_the_seed_pair(self, solved: dict) -> None:
+        # Aluminium [001]: the default seeds are (200) and (420).
+        shown = _metrics(_derivation(solved)[1])
+        assert shown["Predicted ratio"] == pytest.approx(5**0.5, rel=1e-9)
+        assert shown["Predicted angle"] == pytest.approx(26.565051177, abs=1e-6)
+        assert shown["Measured ratio"] == pytest.approx(shown["Predicted ratio"], rel=0.02)
+
+    def test_every_spot_is_an_integer_sum_of_the_seed_pair(self, solved: dict) -> None:
+        rows = _derivation(solved)[3]["table"]["rows"]
+        assert len(rows) == len(solved["table"]["rows"])
+        assert all(isinstance(row["m"], int) and isinstance(row["n"], int) for row in rows)
