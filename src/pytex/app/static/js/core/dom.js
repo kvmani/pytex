@@ -234,5 +234,8 @@ export function formatNumber(value, digits) {
   if (digits !== undefined) return number.toFixed(digits);
   const magnitude = Math.abs(number);
   if (magnitude !== 0 && (magnitude < 1e-3 || magnitude >= 1e6)) return number.toExponential(4);
-  return number.toPrecision(6).replace(/\.?0+$/, '');
+  // Trailing zeros are stripped only after a decimal point: 120000.4 is
+  // "120000" at six figures, and stripping its zeros would print "12".
+  const text = number.toPrecision(6);
+  return text.includes('.') && !text.includes('e') ? text.replace(/\.?0+$/, '') : text;
 }
