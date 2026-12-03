@@ -55,6 +55,7 @@ from pytex.app.services.calculator import (
     phase_parameter,
     plane_label,
 )
+from pytex.app.services.texture_derivation import pole_figure_derivation
 
 __all__: tuple[str, ...] = ()
 
@@ -525,6 +526,18 @@ def _pole_figure(request: dict[str, Any]) -> dict[str, Any]:
             "single component puts its poles where its Miller label says.",
         ),
         citations=(_CITATION_BUNGE, _CITATION_RANDLE, _CITATION_HIRSCH),
+        stages=pole_figure_derivation(
+            orientations=orientations,
+            weights=np.asarray(odf.normalized_weights, dtype=float),
+            family=np.asarray(phase.symmetry.equivalent_vectors(pole.normal), dtype=float),
+            kernel=odf.kernel,
+            reference=reference,
+            grid_vectors=directions,
+            grid_weights=weights,
+            mrd=mrd,
+            method=method,
+            pole_text=pole_text,
+        ),
     )
     return result.to_json()
 

@@ -21,14 +21,14 @@ work to continue on `main`, resuming automatically after usage-limit resets.
 | Item | Status | Commit / evidence |
 | --- | --- | --- |
 | Kearns derivation | done: `services/kearns_derivation.py` on the orientation, diffractogram, tilt-profile, pole-figure and ODF routes — definition f = ⟨cos²φ⟩ = ∫V(φ)cos²φ dφ; orientation tensor T = (1/N)Σĉĉᵀ with f = dᵀTd, or Kearns' quadrature Vᵢ = Iᵢ sinφᵢ/Σ, f = ΣVᵢcos²φᵢ substituted; triad closure tr T = 1. `\\int` added to the LaTeX operator map | `pytest tests/unit/test_app_derivations.py tests/unit/test_app_kearns*.py` passed |
-| Texture/ODF derivation | pending | |
+| Texture/ODF derivation | pole figure done: `services/texture_derivation.py` — grain 1's G from its Bunge angles and one pole y = Gĥ; KDE P̃(y) = Σwᵢ(1/M)Σk(ωᵢⱼ) with de la Vallée Poussin k(ω) = cosᵖ(ω/2), p = ln½/ln cos(ψ/2) substituted; c = ½∫k(arccos u)du and the area-weighted mean = 1 m.r.d.; equal-area/stereographic radius substituted. ODF sections: pending | `pytest tests/unit/test_app_derivations.py tests/unit/test_app_texture*.py` passed |
 | EBSD OR from grains derivation | pending | |
 | CBED thickness derivation | pending | |
 | HRTEM CTF derivation | pending | |
 | Theory note: line-profile analysis (Caglioti, Williamson–Hall, Scherrer) | pending | |
 | Printable HTML report embeds the math font | pending | |
 
-**Next.** Texture/ODF derivation.
+**Next.** ODF-section derivation, then EBSD OR from grains.
 
 ## Research-and-teaching sweep: math rendering, derivations, bug fixes — COMPLETE (2026-12-01)
 
