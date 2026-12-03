@@ -729,7 +729,11 @@ def to_latex(node: Mapping[str, Any]) -> str:
     if tag == "munder":
         base = children[0]
         if base.get("tag") == "mo" and str(base.get("text")).isalpha():
-            return rf"\{base['text']}_{{{to_latex(children[1])}}}"
+            name = str(base["text"])
+            head = rf"\{name}" if name in {"min", "max", "lim", "sup", "inf"} else (
+                rf"\operatorname*{{{name}}}"
+            )
+            return rf"{head}_{{{to_latex(children[1])}}}"
         return rf"\underset{{{to_latex(children[1])}}}{{{to_latex(base)}}}"
     if tag == "mtable":
         rows = [

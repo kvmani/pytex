@@ -22,13 +22,13 @@ work to continue on `main`, resuming automatically after usage-limit resets.
 | --- | --- | --- |
 | Kearns derivation | done: `services/kearns_derivation.py` on the orientation, diffractogram, tilt-profile, pole-figure and ODF routes — definition f = ⟨cos²φ⟩ = ∫V(φ)cos²φ dφ; orientation tensor T = (1/N)Σĉĉᵀ with f = dᵀTd, or Kearns' quadrature Vᵢ = Iᵢ sinφᵢ/Σ, f = ΣVᵢcos²φᵢ substituted; triad closure tr T = 1. `\\int` added to the LaTeX operator map | `pytest tests/unit/test_app_derivations.py tests/unit/test_app_kearns*.py` passed |
 | Texture/ODF derivation | pole figure done: `services/texture_derivation.py` — grain 1's G from its Bunge angles and one pole y = Gĥ; KDE P̃(y) = Σwᵢ(1/M)Σk(ωᵢⱼ) with de la Vallée Poussin k(ω) = cosᵖ(ω/2), p = ln½/ln cos(ψ/2) substituted; c = ½∫k(arccos u)du and the area-weighted mean = 1 m.r.d.; equal-area/stereographic radius substituted. ODF sections done: G at the peak (φ₁, Φ, φ₂); ωᵢ = min over S∈G of arccos[(tr(GᵢᵀGS) − 1)/2]; f(g) = ΣwᵢK(ωᵢ) with K = C cosᵖ(ω/2) and the three largest terms; f/\|G\| reproduces the section peak (5.707 m.r.d.). Section table headers now use the registered φ₁, Φ, φ₂ | `pytest tests/unit/test_app_derivations.py tests/unit/test_app_texture*.py` passed |
-| EBSD OR from grains derivation | pending | |
+| EBSD OR from grains derivation | done: `services/ebsd_or_derivation.py` — Vᵢ = CᵢᵀPᵢ for pair 1 substituted; alignment to the nearest symmetry description and the quaternion eigen-mean M = Σwᵢqᵢqᵢᵀ with q̄ and λ, rebuilt from the grains and shown to reproduce the fit; per-pair residuals; θₙ to every catalogued relationship. **Bug:** `OrientationRelationship.generate_variants` merged child-symmetry equivalents by 10-decimal quaternion keys, so a fitted Burgers relationship (3 × 10⁻⁵° off ideal) had 24 variants, not 12 — now an angular tolerance (10⁻³°); literature counts KS 24, NW 12, Pitsch 12, Bain 3, GT 24 unchanged. **Bug:** EBSD OR numbered variants against the fitted rotation's own description, so its documented default (Burgers variants 1, 5, 9) read 18/5/2…; now numbered against the named relationship when the fit is named. `to_latex` writes `\\operatorname*{argmin}` | `pytest tests/unit/test_app_derivations.py test_app_ebsd_or.py` + transformation/OR/variant/parent-reconstruction/dossier suites passed; the variant-count regression test fails on the old code |
 | CBED thickness derivation | pending | |
 | HRTEM CTF derivation | pending | |
 | Theory note: line-profile analysis (Caglioti, Williamson–Hall, Scherrer) | pending | |
 | Printable HTML report embeds the math font | pending | |
 
-**Next.** EBSD OR from grains derivation.
+**Next.** CBED thickness derivation.
 
 ## Research-and-teaching sweep: math rendering, derivations, bug fixes — COMPLETE (2026-12-01)
 

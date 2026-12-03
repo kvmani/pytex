@@ -40,6 +40,7 @@ from typing import Any
 
 import numpy as np
 
+from pytex.app.derivation import after_result
 from pytex.app.errors import InvalidInputError
 from pytex.app.phases import PhaseSpec, phase_from_request
 from pytex.app.registry import (
@@ -52,12 +53,15 @@ from pytex.app.registry import (
 )
 from pytex.app.results import AppResult, Column, ResultTable
 from pytex.app.services.calculator import (
+    _RELATIONSHIPS,
     direction_label,
     phase_parameter,
     plane_label,
     relationship_name,
+    resolve_relationship,
 )
 from pytex.app.services.crystal import _EULER_CONVENTIONS, _euler_convention
+from pytex.app.services.ebsd_or_derivation import or_fit_derivation
 from pytex.app.services.orientation_figures import (
     catalog_distance_figure,
     pair_residual_figure,
@@ -198,6 +202,7 @@ def _variant_assignments(
     *,
     parent_orientations: list[Any],
     child_orientations: list[Any],
+    relationship: Any | None = None,
 ) -> list[dict[str, Any]]:
     """Which variant of the fitted relationship each measured child sits on.
 
@@ -209,7 +214,12 @@ def _variant_assignments(
     parent at all, and is worth seeing rather than rounding to a variant index.
     """
 
-    variants = report.relationship.generate_variants()
+    # Numbered against the named relationship when the fit is one, so that
+    # "variant 5" here is variant 5 in the Variants workspace and in the
+    # literature tables; the fitted rotation is a different (equally valid)
+    # symmetry description of the same relationship, and enumerating its
+    # variants would number the same children differently.
+    variants = (relationship or report.relationship).generate_variants()
     count = len(variants)
     rows: list[dict[str, Any]] = []
     for index, (parent, child) in enumerate(
@@ -496,10 +506,19 @@ def _or_from_grains(request: dict[str, Any]) -> dict[str, Any]:
         parent_spec=parent_spec,
         child_spec=child_spec,
     )
+    named_relationship = None
+    if (
+        report.best_catalog_name in {key for key, *_ in _RELATIONSHIPS}
+        and report.best_catalog_deviation_deg <= tolerance
+    ):
+        named_relationship = resolve_relationship(
+            {}, parent_phase, child_phase, name=str(report.best_catalog_name)
+        )
     assignments = _variant_assignments(
         report,
         parent_orientations=parent_orientations,
         child_orientations=child_orientations,
+        relationship=named_relationship,
     )
 
     best_label = (
@@ -620,6 +639,32 @@ def _or_from_grains(request: dict[str, Any]) -> dict[str, Any]:
                 result.data["pairs"],
                 mean_deg=float(fit_summary["mean_residual_deg"]),
                 weighted_mean_deg=fit_summary.get("weighted_mean_residual_deg"),
+                tolerance_deg=tolerance,
+            ),
+        ),
+    )
+    result = replace(
+        result,
+        stages=after_result(
+            tuple(result.stages),
+            or_fit_derivation(
+                parent_matrices=[
+                    np.asarray(item.rotation.as_matrix(), dtype=float)
+                    for item in parent_orientations
+                ],
+                child_matrices=[
+                    np.asarray(item.rotation.as_matrix(), dtype=float)
+                    for item in child_orientations
+                ],
+                weights=None if weights is None else np.asarray(weights, dtype=float),
+                parent_phase=parent_phase,
+                child_phase=child_phase,
+                fitted=np.asarray(
+                    report.relationship.parent_to_child_rotation.as_matrix(), dtype=float
+                ),
+                catalog=[
+                    (str(row["relationship"]), float(row["deviation_deg"])) for row in catalog_rows
+                ],
                 tolerance_deg=tolerance,
             ),
         ),

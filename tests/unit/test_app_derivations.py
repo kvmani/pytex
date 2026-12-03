@@ -109,3 +109,67 @@ class TestOdfSections:
         result = REGISTRY.call("texture.odf_sections", {})
         labels = [column["label"] for column in result["table"]["columns"][:3]]
         assert labels == ["φ₂", "φ₁", "Φ"]
+
+
+_NOISY_PAIRS = (
+    "30 40 10    167.9 58.0 1.2\n"
+    "30 40 10    338.0 62.8 19.4\n"
+    "30 40 10    91.5 111.9 190.1\n"
+)
+
+
+class TestOrFromGrains:
+    def test_variants_are_numbered_against_the_named_relationship(self) -> None:
+        # The default pairs are documented as Burgers variants 1, 5 and 9.
+        result = REGISTRY.call("ebsd.or_from_grains", {})
+        assert result["data"]["variant_count"] == 12
+        assert [pair["variant"] for pair in result["data"]["pairs"]] == [1, 5, 9]
+
+    @pytest.mark.parametrize("pairs", [None, _NOISY_PAIRS])
+    def test_the_rebuilt_eigen_mean_is_the_fit(self, pairs: str | None) -> None:
+        import re
+
+        request = {} if pairs is None else {"pairs": pairs}
+        result = REGISTRY.call("ebsd.or_from_grains", request)
+        steps = _derivation(result)
+        assert [step["key"] for step in steps] == [
+            "derivation-measured",
+            "derivation-average",
+            "derivation-residuals",
+            "derivation-naming",
+        ]
+        _typeset(steps)
+        note = next(
+            eq["note"] for eq in steps[1]["equations"] if "fixed point" in (eq.get("note") or "")
+        )
+        match = re.search(r"is ([0-9.]+)(?: \u00d7 10⁻(\d+))?°", note)
+        assert match is not None
+        reproduction = float(match.group(1)) * (10.0 ** -int(match.group(2) or 0))
+        assert reproduction < 1e-3
+        shown = [row["residual"] for row in steps[2]["table"]["rows"]]
+        reported = [pair["residual_deg"] for pair in result["data"]["pairs"]]
+        assert shown == pytest.approx(reported, abs=1e-6)
+
+
+def test_a_fitted_relationship_keeps_the_literature_variant_count() -> None:
+    """Burgers fitted a few 1e-5 degrees off its ideal still has 12 variants, not 24."""
+
+    from pytex.app.phases import phase_from_request
+    from pytex.app.services.calculator import resolve_relationship
+    from pytex.core.orientation import Rotation
+    from pytex.core.transformation import OrientationRelationship
+
+    _, parent = phase_from_request({"builtin": "zr_bcc_beta"})
+    _, child = phase_from_request({"builtin": "zr_hcp"})
+    ideal = resolve_relationship({}, parent, child, name="burgers")
+    tilt = Rotation.from_axis_angle(np.array([1.0, 2.0, 3.0]), np.deg2rad(5e-5)).as_matrix()
+    nudged = OrientationRelationship(
+        name="burgers_fitted",
+        parent_phase=parent,
+        child_phase=child,
+        parent_to_child_rotation=Rotation.from_matrix(
+            tilt @ ideal.parent_to_child_rotation.as_matrix()
+        ),
+    )
+    assert len(ideal.generate_variants()) == 12
+    assert len(nudged.generate_variants()) == 12

@@ -191,6 +191,12 @@ _CORRESPONDENCE_DETERMINANT_TOLERANCE = 1e-6
 _CORRESPONDENCE_REFINEMENT_MARGIN = 0.1
 
 
+#: Candidates closer than this (degrees, up to child symmetry) are one variant.
+#: Far below any physically distinct pair (the closest KS variants are 10.5°
+#: apart) and far above the noise a fitted or typed-in rotation carries.
+_VARIANT_MERGE_TOLERANCE_DEG = 1.0e-3
+
+
 @dataclass(frozen=True, slots=True)
 class DirectionCorrespondence:
     """The image of a crystal direction under an orientation relationship.
@@ -1577,15 +1583,31 @@ class OrientationRelationship:
         variants: list[TransformationVariant] = []
         seen: set[tuple[float, float, float, float]] = set()
         if reduce_by_child_symmetry:
+            # Two candidates are one variant when a child operator carries one
+            # onto the other. Compared by rotation angle with a small tolerance,
+            # not by rounded quaternion components: a relationship *fitted* to
+            # measured grains sits a few 1e-5 degrees off its symmetric ideal,
+            # its equivalent candidates then differ in the seventh decimal, and
+            # an exact-key comparison counted Burgers' 12 variants as 24.
+            cos_half_tolerance = float(np.cos(np.deg2rad(_VARIANT_MERGE_TOLERANCE_DEG) / 2.0))
+            orbit_quaternions: list[np.ndarray] = []
             for parent_index, parent_operator in enumerate(parent_operators):
                 candidate = base_matrix @ parent_operator.T
-                orbit_key = min(
-                    quaternion_key(child_operator @ candidate)
-                    for child_operator in child_operators
+                orbit = np.array(
+                    [
+                        Rotation.from_matrix(child_operator @ candidate).quaternion
+                        for child_operator in child_operators
+                    ],
+                    dtype=np.float64,
                 )
-                if orbit_key in seen:
+                if any(
+                    float(np.max(np.abs(orbit @ existing))) >= cos_half_tolerance
+                    for existing in orbit_quaternions
+                ):
                     continue
-                seen.add(orbit_key)
+                orbit_quaternions.append(
+                    np.asarray(Rotation.from_matrix(candidate).quaternion, dtype=np.float64)
+                )
                 variants.append(
                     TransformationVariant(
                         orientation_relationship=self,
