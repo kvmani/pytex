@@ -5,6 +5,31 @@ current enough that work can resume after an interrupted agent session without r
 history. Governed by the cardinal rule in `AGENTS.md`: ledger plus commit-and-push to `main`
 after every substantial increment.
 
+## Derivation follow-ups: Kearns, texture, EBSD OR, CBED, HRTEM, theory note, report font — IN PROGRESS (2026-12-03)
+
+**Objective (owner request).** Finish the follow-ups the sweep below listed: typeset step-by-step
+derivations (via `pytex.app.derivation`) for the Kearns parameter, texture/ODF, EBSD OR from
+grains, CBED thickness and the HRTEM CTF; a theory note for line-profile analysis; the math font
+in the printable HTML report. The owner merged the sweep into `main` on 2026-12-03 and asked for
+work to continue on `main`, resuming automatically after usage-limit resets.
+
+**Who / where.** Claude (cloud session), branch `main`. Auto-resume: scheduled task
+`trig_01Eq7DzLKQgrLk5yyuz6aQjP` (every 5 h) — delete it when this entry is COMPLETE.
+
+**Plan / status.**
+
+| Item | Status | Commit / evidence |
+| --- | --- | --- |
+| Kearns derivation | pending | |
+| Texture/ODF derivation | pending | |
+| EBSD OR from grains derivation | pending | |
+| CBED thickness derivation | pending | |
+| HRTEM CTF derivation | pending | |
+| Theory note: line-profile analysis (Caglioti, Williamson–Hall, Scherrer) | pending | |
+| Printable HTML report embeds the math font | pending | |
+
+**Next.** Kearns derivation.
+
 ## Research-and-teaching sweep: math rendering, derivations, bug fixes — COMPLETE (2026-12-01)
 
 **Objective (owner request).** Sweep the repository for real bugs (usage and accuracy of
