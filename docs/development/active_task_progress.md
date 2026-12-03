@@ -20,7 +20,7 @@ work to continue on `main`, resuming automatically after usage-limit resets.
 
 | Item | Status | Commit / evidence |
 | --- | --- | --- |
-| Kearns derivation | pending | |
+| Kearns derivation | done: `services/kearns_derivation.py` on the orientation, diffractogram, tilt-profile, pole-figure and ODF routes — definition f = ⟨cos²φ⟩ = ∫V(φ)cos²φ dφ; orientation tensor T = (1/N)Σĉĉᵀ with f = dᵀTd, or Kearns' quadrature Vᵢ = Iᵢ sinφᵢ/Σ, f = ΣVᵢcos²φᵢ substituted; triad closure tr T = 1. `\\int` added to the LaTeX operator map | `pytest tests/unit/test_app_derivations.py tests/unit/test_app_kearns*.py` passed |
 | Texture/ODF derivation | pending | |
 | EBSD OR from grains derivation | pending | |
 | CBED thickness derivation | pending | |
@@ -28,7 +28,7 @@ work to continue on `main`, resuming automatically after usage-limit resets.
 | Theory note: line-profile analysis (Caglioti, Williamson–Hall, Scherrer) | pending | |
 | Printable HTML report embeds the math font | pending | |
 
-**Next.** Kearns derivation.
+**Next.** Texture/ODF derivation.
 
 ## Research-and-teaching sweep: math rendering, derivations, bug fixes — COMPLETE (2026-12-01)
 

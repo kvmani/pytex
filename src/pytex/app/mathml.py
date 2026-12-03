@@ -643,6 +643,7 @@ _OPERATOR_LATEX: Mapping[str, str] = {
     "⋮": r"\vdots",
     "⋯": r"\cdots",
     "∑": r"\sum",
+    "∫": r"\int",
     "±": r"\pm",
     "≡": r"\equiv",
     "∝": r"\propto",

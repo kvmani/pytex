@@ -45,6 +45,7 @@ from typing import Any
 
 import numpy as np
 
+from pytex.app.derivation import after_result
 from pytex.app.errors import InvalidInputError
 from pytex.app.phases import PhaseSpec, phase_from_request
 from pytex.app.registry import (
@@ -60,6 +61,7 @@ from pytex.app.registry import (
 )
 from pytex.app.results import AppResult, Column, ResultMetric, ResultTable
 from pytex.app.services.calculator import phase_parameter
+from pytex.app.services.kearns_derivation import kearns_derivation
 from pytex.app.services.kearns_figures import (
     orientation_statistics,
     orientation_tilt_figure,
@@ -390,6 +392,14 @@ def _triad_rows(report: Any) -> tuple[tuple[Column, ...], list[dict[str, Any]]]:
         for label, value in zip(report.direction_labels, report.values, strict=True)
     ]
     return columns, rows
+
+
+def _with_derivation(result: AppResult) -> AppResult:
+    """The result with its typeset derivation placed after the result stages."""
+
+    return replace(
+        result, stages=after_result(tuple(result.stages), kearns_derivation(result.data))
+    )
 
 
 def _report_payload(report: Any, *, spec: PhaseSpec) -> dict[str, Any]:
@@ -759,7 +769,7 @@ def _from_orientations(request: dict[str, Any]) -> dict[str, Any]:
             ),
         ),
     )
-    return result.to_json()
+    return _with_derivation(result).to_json()
 
 
 # ---------------------------------------------------------------------------
@@ -1004,7 +1014,7 @@ def _from_diffractogram(request: dict[str, Any]) -> dict[str, Any]:
             ),
         ),
     )
-    return result.to_json()
+    return _with_derivation(result).to_json()
 
 
 def _reflection_label(reflection: Any) -> str:
@@ -1201,7 +1211,7 @@ def _from_tilt_profile(request: dict[str, Any]) -> dict[str, Any]:
             ),
         ),
     )
-    return result.to_json()
+    return _with_derivation(result).to_json()
 
 
 # ---------------------------------------------------------------------------
@@ -1496,7 +1506,7 @@ def _from_pole_figure(request: dict[str, Any]) -> dict[str, Any]:
             ),
         ),
     )
-    return result.to_json()
+    return _with_derivation(result).to_json()
 
 
 def _plane_label_of(plane: Any) -> str:
@@ -1733,7 +1743,7 @@ def _from_odf(request: dict[str, Any]) -> dict[str, Any]:
             ),
         ),
     )
-    return result.to_json()
+    return _with_derivation(result).to_json()
 
 
 REGISTRY.add_examples(
