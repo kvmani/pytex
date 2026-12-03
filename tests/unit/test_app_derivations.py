@@ -173,3 +173,36 @@ def test_a_fitted_relationship_keeps_the_literature_variant_count() -> None:
     )
     assert len(ideal.generate_variants()) == 12
     assert len(nudged.generate_variants()) == 12
+
+
+class TestCbedThickness:
+    def test_the_line_reproduces_the_reported_thickness(self) -> None:
+        result = REGISTRY.call("cbed.thickness_from_fringes", {"s3": 0.0172})
+        steps = _derivation(result)
+        assert [step["key"] for step in steps] == [
+            "derivation-condition",
+            "derivation-points",
+            "derivation-line",
+            "derivation-orders",
+        ]
+        _typeset(steps)
+        shown = {metric["label"]: metric["value"] for metric in steps[2]["metrics"]}
+        assert shown["Foil thickness t"] == pytest.approx(
+            result["data"]["thickness_angstrom"], rel=1e-12
+        )
+        assert shown["Extinction distance ξ_g"] == pytest.approx(
+            result["data"]["extinction_distance_angstrom"], rel=1e-12
+        )
+
+    def test_two_minima_are_flagged_as_unable_to_fix_the_order(self) -> None:
+        result = REGISTRY.call("cbed.thickness_from_fringes", {})
+        orders = _derivation(result)[-1]
+        assert orders["status"] == "warning"
+        assert any("third minimum" in warning for warning in result["warnings"])
+        physical = [row for row in orders["table"]["rows"] if row["thickness"] is not None]
+        assert len(physical) > 1
+        assert all(row["r_squared"] == pytest.approx(1.0) for row in physical)
+
+    def test_a_stated_order_is_not_second_guessed(self) -> None:
+        result = REGISTRY.call("cbed.thickness_from_fringes", {"first_order": 2})
+        assert not result.get("warnings")

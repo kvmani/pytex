@@ -50,6 +50,7 @@ from pytex.app.registry import (
 )
 from pytex.app.results import AppResult, Column, ResultMetric, ResultTable
 from pytex.app.services.calculator import phase_parameter, plane_label
+from pytex.app.services.cbed_derivation import thickness_derivation
 from pytex.app.services.tem_figures import thickness_figure
 
 __all__: tuple[str, ...] = ()
@@ -805,6 +806,22 @@ def _thickness_from_fringes(request: dict[str, Any]) -> dict[str, Any]:
             "orders were misassigned, which is this measurement's usual failure.",
         ),
         citations=(_CITATION_KELLY, _CITATION_WILLIAMS_CARTER),
+        stages=thickness_derivation(minima=minima, first_order=int(report.first_order)),
+        warnings=tuple(
+            warning
+            for warning in (
+                "Two minima fit a straight line exactly for every physical order "
+                "assignment, so the fit cannot choose n₁ and the thickness depends on that "
+                "choice (Step 4 lists every assignment). Read a third minimum."
+                if len(minima) == 2 and first_order is None
+                else None,
+                "The best order assignment is the largest searched (n₁ = 6); the true order "
+                "may be higher. Compare the fitted ξ_g with its predicted value."
+                if len(minima) > 2 and first_order is None and int(report.first_order) == 6
+                else None,
+            )
+            if warning
+        ),
     )
     figure, statistics = thickness_figure(
         minima=minima,

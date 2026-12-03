@@ -417,13 +417,13 @@ class TwoBeamThicknessReport:
         return (
             f"Two-beam CBED analysis of {len(self.orders)} fringe minima, assigned orders "
             f"n = {self.first_order}..{int(self.orders[-1])}: foil thickness "
-            f"{self.thickness_angstrom:.1f} A and extinction distance "
-            f"{self.extinction_distance_angstrom:.1f} A, from a straight-line fit of "
-            f"(s_n/n)^2 against 1/n^2 with R^2 = {self.r_squared:.6f}. Both quantities "
+            f"{self.thickness_angstrom:.1f} Å and extinction distance "
+            f"{self.extinction_distance_angstrom:.1f} Å, from a straight-line fit of "
+            f"(sₙ/n)² against 1/n² with R² = {self.r_squared:.6f}. Both quantities "
             "come from the same fringe positions, so the thickness does not depend on a "
             "tabulated extinction distance. The assignment of the innermost minimum is "
             "the assumption to check: choosing n too small curves the plot, which shows "
-            "as a fall in R^2, and scales the reported thickness."
+            "as a fall in R², and scales the reported thickness."
         )
 
     def to_json_dict(self) -> dict[str, Any]:
