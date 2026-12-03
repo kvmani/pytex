@@ -191,3 +191,16 @@ class TestOverbarsInTheHtmlReport:
         result = AppResult(title="T", summary="<script>(1\u030510)</script>")
         page = result_to_html(result.to_json()).decode()
         assert "<script>" not in page.split("<body>", 1)[1]
+
+
+class TestReportFont:
+    def test_a_report_with_equations_embeds_the_math_font(self) -> None:
+        page = result_to_html(_result().to_json()).decode()
+        assert '@font-face { font-family: "PyTex Math"' in page
+        assert "data:font/woff2;base64," in page
+        assert 'math { font-family: "PyTex Math"' in page
+
+    def test_a_report_without_equations_stays_small(self) -> None:
+        page = result_to_html(AppResult(title="T", summary="S").to_json()).decode()
+        assert "@font-face" not in page
+        assert len(page) < 100_000

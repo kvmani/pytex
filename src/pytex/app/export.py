@@ -38,13 +38,14 @@ import re
 import zipfile
 from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 from xml.sax.saxutils import escape
 
 from pytex.app.contracts import to_jsonable
 from pytex.app.errors import InvalidInputError
 from pytex.app.mathml import to_latex, to_markup
-from pytex.app.results import REPORT_SECTIONS
+from pytex.app.results import REPORT_SECTIONS, reader_text
 
 __all__ = [
     "EXPORT_FORMATS",
@@ -375,7 +376,7 @@ figcaption strong { color: #111827; }
 .equation__note { color: #374151; font-size: 0.92rem; }
 .equation math { font-size: 1.08rem; overflow-x: auto; }
 .equation__tag { font-family: "Source Serif 4", Georgia, serif; color: #374151; }
-math { font-family: "STIX Two Math", "Cambria Math", "Latin Modern Math", math; }
+math { font-family: "PyTex Math", "STIX Two Math", "Cambria Math", "Latin Modern Math", math; }
 mtd { padding: 0.2em 0.5em; text-align: right; font-variant-numeric: tabular-nums; }
 mtable.math-symbolic mtd { text-align: center; }
 .ovl { text-decoration: overline; text-decoration-skip-ink: none; }
@@ -410,6 +411,31 @@ def _html_text(value: Any) -> str:
     return _BARRED_RUN.sub(
         lambda match: f'<span class="ovl">{match.group(0).replace(chr(0x305), "")}</span>',
         escaped,
+    )
+
+
+#: The math font the workbench bundles (STIX Two Math, SIL OFL 1.1).
+_MATH_FONT = Path(__file__).resolve().parent / "static" / "fonts" / "stix-two-math.woff2"
+
+
+def _math_font_face(result: Mapping[str, Any]) -> str:
+    """An ``@font-face`` embedding the math font, when the report typesets equations.
+
+    The printable report is one self-contained file that must read the same on a
+    machine without a math font -- most Linux desktops -- where MathML falls back
+    to a text serif and matrix brackets and fraction bars lose their shape. The
+    font is about 400 KB, so it is embedded only in a report that has equations;
+    a report of tables and figures stays small. The licence (SIL OFL 1.1) permits
+    embedding.
+    """
+
+    has_equations = any(stage.get("equations") for stage in result.get("stages") or ())
+    if not has_equations or not _MATH_FONT.is_file():
+        return ""
+    encoded = base64.b64encode(_MATH_FONT.read_bytes()).decode("ascii")
+    return (
+        '@font-face { font-family: "PyTex Math"; font-style: normal; font-weight: 400; '
+        f'src: url("data:font/woff2;base64,{encoded}") format("woff2"); }}\n'
     )
 
 
@@ -625,7 +651,7 @@ def result_to_html(result: Mapping[str, Any]) -> bytes:
         '<meta charset="utf-8">',
         '<meta name="viewport" content="width=device-width, initial-scale=1">',
         f"<title>{title}</title>",
-        f"<style>{_HTML_STYLE}</style>",
+        f"<style>{_math_font_face(result)}{_HTML_STYLE}</style>",
         "</head>",
         "<body>",
         *(line for line in body if line),
@@ -708,7 +734,7 @@ def _format_metric(value: Any) -> Any:
     if isinstance(value, float) and not isinstance(value, bool):
         if value != value:  # NaN
             return "n/a"
-        return f"{value:.6g}"
+        return reader_text(f"{value:.6g}")
     return value
 
 
