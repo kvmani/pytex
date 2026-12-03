@@ -10,6 +10,7 @@ from typing import Any
 import numpy as np
 
 from pytex.adapters.abtem import is_abtem_available, simulate_hrem
+from pytex.app.derivation import after_result
 from pytex.app.errors import InvalidInputError
 from pytex.app.phases import phase_from_request
 from pytex.app.rasters import (
@@ -36,6 +37,7 @@ from pytex.app.registry import (
 )
 from pytex.app.results import AppResult, Column, ResultTable
 from pytex.app.services.calculator import phase_parameter, plane_label
+from pytex.app.services.ctf_derivation import ctf_derivation
 from pytex.app.services.tem_figures import (
     beam_thickness_figure,
     focal_contrast_figure,
@@ -206,6 +208,39 @@ def _specimen_from_request(
         )
     info["atom_count"] = snapshot.natoms
     return snapshot, info
+
+
+def _mode_warnings(mode: DoubleCorrectionMode, cs_um: float) -> tuple[str, ...]:
+    """A warning when the optics mode and the spherical aberration disagree.
+
+    The mode chooses a label and a default focal spread; it does not set Cs,
+    which is its own input. A conventional objective has Cs of 0.5 to 2 mm, a
+    corrected one a few micrometres, and negative-Cs imaging a negative Cs of
+    tens of micrometres (Williams & Carter, ch. 28; Urban et al. 2008). A
+    request that pairs a mode with a Cs of the wrong kind computes a perfectly
+    good transfer function for a *different* microscope, so it is flagged.
+    """
+
+    if mode == DoubleCorrectionMode.UNCORRECTED and abs(cs_um) < 100.0:
+        return (
+            f"The optics mode says uncorrected, but Cs = {cs_um:g} µm is a corrected lens's "
+            "value; a conventional objective has Cs of about 500–2000 µm. The transfer "
+            "function shown is for the Cs entered, not for an uncorrected microscope.",
+        )
+    if (
+        mode in {DoubleCorrectionMode.CS_CORRECTED, DoubleCorrectionMode.DOUBLE_CORRECTED}
+        and abs(cs_um) > 100.0
+    ):
+        return (
+            f"The optics mode says corrected, but Cs = {cs_um:g} µm is an uncorrected lens's "
+            "value; a corrector brings Cs down to a few micrometres.",
+        )
+    if mode == DoubleCorrectionMode.NCSI and cs_um >= 0.0:
+        return (
+            f"Negative-Cs imaging uses a negative Cs (typically −10 to −40 µm) with overfocus, "
+            f"but Cs = {cs_um:g} µm was entered.",
+        )
+    return ()
 
 
 def _aberrations_from_request(
@@ -1155,7 +1190,9 @@ def _simulate_hrem(request: dict[str, Any]) -> dict[str, Any]:
             ),
         ),
     )
-    return app_res.to_json()
+    return replace(
+        app_res, warnings=(*app_res.warnings, *_mode_warnings(mode, cs_um))
+    ).to_json()
 
 
 @REGISTRY.operation(
@@ -1591,7 +1628,15 @@ def _calculate_ctf(request: dict[str, Any]) -> dict[str, Any]:
             "Kirkland (2010), Advanced Computing in Electron Microscopy, 2nd ed.",
         ),
     )
-    return app_res.to_json()
+    app_res = replace(
+        app_res,
+        stages=after_result(
+            tuple(app_res.stages), ctf_derivation(aberrations=aberr, ctf=ctf)
+        ),
+    )
+    return replace(
+        app_res, warnings=(*app_res.warnings, *_mode_warnings(mode, cs_um))
+    ).to_json()
 
 
 #: A series is refused beyond this many defoci or this many images in all.
@@ -1885,7 +1930,11 @@ def _hrtem_series(request: dict[str, Any]) -> dict[str, Any]:
             "O'Keefe & Kilaas (1988), Scanning Microscopy Suppl. 2, 225-244.",
         ),
     )
-    return replace(app_res, figures=tuple(figures)).to_json()
+    return replace(
+        app_res,
+        figures=tuple(figures),
+        warnings=(*app_res.warnings, *_mode_warnings(mode, cs_um)),
+    ).to_json()
 
 
 def _series_downloads(

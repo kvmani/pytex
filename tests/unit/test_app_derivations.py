@@ -112,9 +112,7 @@ class TestOdfSections:
 
 
 _NOISY_PAIRS = (
-    "30 40 10    167.9 58.0 1.2\n"
-    "30 40 10    338.0 62.8 19.4\n"
-    "30 40 10    91.5 111.9 190.1\n"
+    "30 40 10    167.9 58.0 1.2\n30 40 10    338.0 62.8 19.4\n30 40 10    91.5 111.9 190.1\n"
 )
 
 
@@ -206,3 +204,55 @@ class TestCbedThickness:
     def test_a_stated_order_is_not_second_guessed(self) -> None:
         result = REGISTRY.call("cbed.thickness_from_fringes", {"first_order": 2})
         assert not result.get("warnings")
+
+
+class TestCtf:
+    def test_the_derived_resolutions_are_the_reported_ones(self) -> None:
+        result = REGISTRY.call("tem.ctf_calculator", {})
+        steps = _derivation(result)
+        assert [step["key"] for step in steps] == [
+            "derivation-wavelength",
+            "derivation-chi",
+            "derivation-envelopes",
+            "derivation-resolution",
+        ]
+        _typeset(steps)
+        shown = {metric["label"]: metric["value"] for metric in steps[-1]["metrics"]}
+        assert shown["Point resolution"] == pytest.approx(
+            result["data"]["point_resolution_angstrom"], rel=1e-12
+        )
+        assert shown["Information limit"] == pytest.approx(
+            result["data"]["information_limit_angstrom"], rel=1e-12
+        )
+
+    def test_the_first_zero_is_a_whole_multiple_of_pi(self) -> None:
+        import math
+
+        from pytex.app.services.tem_hrem import _aberrations_from_request
+        from pytex.diffraction.hrem import DoubleCorrectionMode
+
+        result = REGISTRY.call("tem.ctf_calculator", {})
+        aberrations = _aberrations_from_request(
+            {"focal_spread_angstrom": 10.0},
+            200.0,
+            -30.0,
+            0.0,
+            DoubleCorrectionMode.DOUBLE_CORRECTED,
+        )
+        q1 = 1.0 / result["data"]["point_resolution_angstrom"]
+        chi = float(aberrations.wave_aberration(np.array([q1]))[0])
+        assert chi / math.pi == pytest.approx(round(chi / math.pi), abs=0.01)
+
+    @pytest.mark.parametrize(
+        ("request_", "warned"),
+        [
+            ({}, False),
+            ({"mode": "uncorrected"}, True),
+            ({"mode": "uncorrected", "cs_um": 1200.0, "defocus_angstrom": -600.0}, False),
+            ({"mode": "ncsi"}, True),
+            ({"mode": "cs_corrected", "cs_um": 1200.0}, True),
+        ],
+    )
+    def test_a_mode_and_cs_that_disagree_are_flagged(self, request_: dict, warned: bool) -> None:
+        result = REGISTRY.call("tem.ctf_calculator", request_)
+        assert bool(result.get("warnings")) is warned
