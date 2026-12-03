@@ -133,6 +133,11 @@ The complete set of computed-versus-expected values at a glance:
 | `lattice-hexagonal-quadratic-form` | 1.2332292 | 1.2332292 | 1/angstrom^2 | ✅ |
 | `lattice-cohen-recovers-the-nickel-cell` | 3.52387 | 3.52387 | angstrom | ✅ |
 | `lattice-averaging-fails-by-a-measured-amount` | 4173 | 4000 | &mdash; | ✅ |
+| `line-profile-scherrer-size` | 16.9083 | 16.9083 | nm | ✅ |
+| `line-profile-gaussian-deconvolution` | 0.400000 | 0.400000 | deg | ✅ |
+| `line-profile-caglioti-recovery` | 0.004000 | 0.004000 | deg^2 | ✅ |
+| `line-profile-williamson-hall-size` | 25.000000 | 25.000000 | nm | ✅ |
+| `line-profile-williamson-hall-strain` | 0.002000 | 0.002000 | &mdash; | ✅ |
 | `stress-isotropic-half-s2` | 6.0952 | 6.0952 | TPa^-1 | ✅ |
 | `stress-reuss-ferrite-211` | 5.8070 | 5.8069 | TPa^-1 | ✅ |
 | `stress-kroener-shear-modulus-ferrite` | 82.448 | 82.448 | GPa | ✅ |
@@ -214,6 +219,7 @@ The complete set of computed-versus-expected values at a glance:
 - {doc}`FIB lamella planning <generated/fib-lamella>` &mdash; The residual tilt of a vertically milled lamella checked on orientations built so it is known (0, 12.5 and 35.26 degrees), the crystal-to-specimen convention on a case that fails if it is read backwards, the lamella azimuth, the exact holder tilt for a mounted lamella against its small-angle approximation, a holder's guaranteed reach, the footprint clearance in a hand-measured grain, the uncertainty budget, and the recovery of a reversed FIB rotation from fiducials.
 - {doc}`Simulated SAED plates and the zone-axis atlas <generated/saed_practice_patterns>` &mdash; The geometry a practice diffraction pattern must reproduce if indexing it is to teach anything: the camera-constant identity that places every reflection, the hcp prism-zone aspect ratio that measures c/a without any calibration at all, and the basal-to-prism angle the zone-axis atlas has to report as exactly 90 degrees, the beam centre a lattice fit recovers from the spots, and the length bias a mis-set camera constant leaves in the scoring while the angles stay put, and the forbidden reflection that double diffraction puts on a real plate at exactly the radius a genuine one would occupy.
 - {doc}`Precise lattice-parameter determination <generated/lattice-parameters>` &mdash; The extrapolation functions and the drift-column identity checked against closed-form algebra, the hexagonal quadratic form checked against the textbook expression it must reduce to, and an end-to-end determination through a deliberately displaced specimen checked against the pinned fixture cell the pattern was generated from - alongside the same data solved by averaging, which leaves the displacement in the answer.
+- {doc}`Line-profile analysis: crystallite size and microstrain <generated/line-profile-analysis>` &mdash; The Scherrer size of one reflection and the Gaussian removal of an instrument width, both checked against arithmetic done by hand; the Caglioti calibration and the Williamson-Hall size and strain, checked against the values exact synthetic widths were generated from.
 - {doc}`Residual stress by the sin^2(psi) method <generated/residual-stress>` &mdash; The diffraction elastic constants checked against the isotropic formula, the cubic Reuss formula worked by hand and the root of Kroener's cubic; the sin^2(psi) law's slope, strain-free tilt and principal stresses checked against closed-form algebra on exact data; an end-to-end evaluation of noisy simulated scans checked against the stress they were generated with; the exclusion of a bad measurement; and the wavelength and polarization factor of a synchrotron beam.
 - {doc}`Phase identification from a powder pattern <generated/phase-identification>` &mdash; A pattern generated from a known fixture ranked against three candidates chosen to be wrong in three different ways; a cell dilation imposed by the example and recovered by the refinement; the algebraic identity that makes that refinement safe rather than a way of flattering any candidate; and the contract a comparison of several uploaded structures depends on, that an impossible candidate is scored rather than dropped.
 - {doc}`Orientation-relationship correspondence <generated/transformation>` &mdash; Index-correspondence identities for named orientation relationships: mapping parent planes and directions to their product-phase counterparts, with rationalized indices and angular residuals, the misorientation representation used for EBSD comparison, and the recovery of a relationship and its parallelism statement from measured parent/child orientation pairs.
@@ -251,6 +257,7 @@ generated/tem_tilt_navigation
 generated/fib-lamella
 generated/saed_practice_patterns
 generated/lattice-parameters
+generated/line-profile-analysis
 generated/residual-stress
 generated/phase-identification
 generated/transformation
