@@ -5,7 +5,7 @@ current enough that work can resume after an interrupted agent session without r
 history. Governed by the cardinal rule in `AGENTS.md`: ledger plus commit-and-push to `main`
 after every substantial increment.
 
-## Derivation follow-ups: Kearns, texture, EBSD OR, CBED, HRTEM, theory note, report font — IN PROGRESS (2026-12-03)
+## Derivation follow-ups: Kearns, texture, EBSD OR, CBED, HRTEM, theory note, report font — COMPLETE (2026-12-03)
 
 **Objective (owner request).** Finish the follow-ups the sweep below listed: typeset step-by-step
 derivations (via `pytex.app.derivation`) for the Kearns parameter, texture/ODF, EBSD OR from
@@ -14,7 +14,7 @@ in the printable HTML report. The owner merged the sweep into `main` on 2026-12-
 work to continue on `main`, resuming automatically after usage-limit resets.
 
 **Who / where.** Claude (cloud session), branch `main`. Auto-resume: scheduled task
-`trig_01Eq7DzLKQgrLk5yyuz6aQjP` (every 5 h) — delete it when this entry is COMPLETE.
+`trig_01Eq7DzLKQgrLk5yyuz6aQjP` (every 5 h) — deleted when this entry was marked COMPLETE.
 
 **Plan / status.**
 
@@ -28,7 +28,9 @@ work to continue on `main`, resuming automatically after usage-limit resets.
 | Theory note: line-profile analysis (Caglioti, Williamson–Hall, Scherrer) | done: `docs/site/theory/line_profile_analysis.md` (instrument function as linear least squares, deconvolution rules, Scherrer as a lower bound, Williamson–Hall from Stokes–Wilson strain broadening with the OLS sums and uncertainties, limits, map to the workbench steps); worked-example group `line-profile-analysis` (Scherrer 16.908 nm and √(0.5² − 0.3²) = 0.4° by hand; Caglioti U and W–H D, ε recovered from exact synthetic widths) | `python scripts/check_sphinx_warnings.py --max-warnings 0` passed (0 warnings); `pytest tests/unit/test_worked_examples.py test_documentation_policy.py test_repo_integrity.py test_reference_policy.py` passed |
 | Printable HTML report embeds the math font | done: `export._math_font_face` embeds STIX Two Math as a data URL in reports that typeset equations (others stay small); report metrics write powers of ten. Checked in Chromium with no system math font: `PyTex Math: loaded` | `pytest tests/unit/test_app_mathml.py test_app_export.py test_app_result_stages.py` passed |
 
-**Next.** Final verification: ruff, mypy, full `tests/unit/test_app_*.py`, browser lane.
+**Final verification.** `ruff check src tests scripts worked_examples` and `mypy src` (212 files) clean; full `pytest tests/unit/test_app_*.py` passed (exit 0); browser lane `npx playwright test` **78 passed** against a server started from the final code; Sphinx 0 warnings.
+
+**Observation, not changed.** The EBSD OR panel now numbers variants against the named relationship; when no relationship is named (the fit is outside the catalogue tolerance), it still numbers against the fitted rotation's own symmetry description, which is the only one available.
 
 ## Research-and-teaching sweep: math rendering, derivations, bug fixes — COMPLETE (2026-12-01)
 
