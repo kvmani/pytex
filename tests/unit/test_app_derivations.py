@@ -87,3 +87,25 @@ class TestPoleFigure:
         kernel = next(step for step in _derivation(figure) if step["key"] == "derivation-kernel")
         exponent = float(re.search(r"p = ([0-9.]+)", kernel["summary"]).group(1))
         assert math.cos(math.radians(6.0)) ** exponent == pytest.approx(0.5, rel=2e-3)
+
+
+class TestOdfSections:
+    def test_the_kernel_sum_reproduces_the_section_peak(self) -> None:
+        result = REGISTRY.call("texture.odf_sections", {})
+        steps = _derivation(result)
+        assert [step["key"] for step in steps] == [
+            "derivation-point",
+            "derivation-distance",
+            "derivation-sum",
+            "derivation-mrd",
+        ]
+        _typeset(steps)
+        shown = {metric["label"]: metric["value"] for metric in steps[-1]["metrics"]}
+        assert shown["|G|"] == 24.0
+        assert shown["Peak"] == pytest.approx(result["data"]["max_mrd"], rel=1e-9)
+        assert shown["f(g)"] / shown["|G|"] == pytest.approx(shown["Peak"], rel=1e-12)
+
+    def test_the_section_columns_use_the_registered_angle_symbols(self) -> None:
+        result = REGISTRY.call("texture.odf_sections", {})
+        labels = [column["label"] for column in result["table"]["columns"][:3]]
+        assert labels == ["φ₂", "φ₁", "Φ"]

@@ -23,7 +23,7 @@ from pytex.app import mathml as mm
 from pytex.app.derivation import Equations, degrees, sig, stage
 from pytex.app.results import ResultMetric, ResultStage
 
-__all__ = ["pole_figure_derivation"]
+__all__ = ["odf_derivation", "pole_figure_derivation"]
 
 
 def _fn(name: str, argument: mm.Node) -> mm.Node:
@@ -341,3 +341,199 @@ def pole_figure_derivation(
 
 def _sqrt(content: mm.Node) -> mm.Node:
     return {"tag": "msqrt", "children": [content]}
+
+
+def odf_derivation(
+    *,
+    odf: Any,
+    phase: Any,
+    peak: tuple[float, float, float],
+    peak_mrd: float,
+) -> tuple[ResultStage, ...]:
+    """Four steps evaluating the ODF at its strongest point, from the grains."""
+
+    from pytex.core.orientation import OrientationSet, Rotation
+
+    support = odf.orientations
+    phi1, big_phi, phi2 = (float(value) for value in peak)
+    matrix = np.asarray(Rotation.from_bunge_euler(phi1, big_phi, phi2).as_matrix(), dtype=float)
+    query = OrientationSet.from_matrices(
+        matrix[None, :, :],
+        crystal_frame=support.crystal_frame,
+        specimen_frame=support.specimen_frame,
+        symmetry=support.symmetry,
+        phase=support.phase,
+    )
+    angles = np.asarray(query.misorientation_angles_to(support, symmetry_aware=True))[0]
+    weights = np.asarray(odf.normalized_weights, dtype=float)
+    values = np.asarray(odf.kernel.evaluate(angles, normalized=True), dtype=float)
+    density = float(values @ weights)
+    order_g = float(len(np.asarray(phase.symmetry.operators)))
+    so3 = odf.kernel.as_so3_kernel()
+    constant = float(so3.normalization)
+    power = 2.0 * float(so3.kappa)
+    nearest = int(np.argmin(angles))
+    share = values * weights
+    ranked = np.sort(share)[::-1]
+    covering = int(np.searchsorted(np.cumsum(ranked), 0.9 * density) + 1)
+
+    eq = Equations()
+    stages: list[ResultStage] = []
+    g_bold = mm.mi("g", font="bold")
+    eq.add(
+        mm.mi("G", font="bold"),
+        "=",
+        mm.from_mathtext(r"\mathbf{R}_z(\varphi_1)\mathbf{R}_x(\Phi)\mathbf{R}_z(\varphi_2)"),
+        "=",
+        mm.matrix(matrix, digits=4),
+        lead=(
+            f"The strongest point of the sections is (φ₁, Φ, φ₂) = ({phi1:g}°, {big_phi:g}°, "
+            f"{phi2:g}°). As an orientation matrix:"
+        ),
+    )
+    stages.append(
+        stage(
+            "derivation-point",
+            "Step 1. A point of Euler space is an orientation",
+            "Every pixel of an ODF section is one orientation; the derivation follows the "
+            "brightest one.",
+            eq,
+            explanation=(
+                "Bunge angles are not uniformly spaced in orientation: near Φ = 0 a whole row "
+                "of φ₁ + φ₂ is one orientation, which is why intensity looks smeared along "
+                "that edge of a section."
+            ),
+        )
+    )
+
+    omega_i = mm.sub(mm.mi("ω"), mm.mi("i"))
+    eq.add(
+        omega_i,
+        "=",
+        mm.under(mm.mo("min"), mm.row(mm.mi("S", font="bold"), mm.mo("∈"), mm.mi("G"))),
+        mm.function(
+            "arccos",
+            mm.frac(
+                mm.row(
+                    mm.function(
+                        "tr",
+                        mm.row(
+                            mm.sup(
+                                mm.sub(mm.mi("G", font="bold"), mm.mi("i")), mm.mi("T", font="sans")
+                            ),
+                            mm.mi("G", font="bold"),
+                            mm.mi("S", font="bold"),
+                        ),
+                    ),
+                    mm.mo(mm.MINUS),
+                    mm.mn("1"),
+                ),
+                mm.mn("2"),
+            ),
+        ),
+        lead=(
+            f"Its distance to grain i is the smallest rotation angle between them over the "
+            f"{int(order_g)} proper rotations S of the crystal's point group:"
+        ),
+        note=f"The nearest of the {angles.size} grains is grain {nearest + 1}, "
+        f"{math.degrees(float(angles[nearest])):.2f}° away.",
+    )
+    stages.append(
+        stage(
+            "derivation-distance",
+            "Step 2. Distance to every grain, up to crystal symmetry",
+            f"Nearest grain {math.degrees(float(angles[nearest])):.2f}° away; "
+            f"{covering} grains supply 90% of the density here.",
+            eq,
+            explanation=(
+                "Symmetry is what makes a cube-texture grain at (0°, 0°, 0°) and one at "
+                "(90°, 0°, 0°) the same orientation; without the minimum they would be 90° "
+                "apart."
+            ),
+        )
+    )
+
+    eq.add(
+        mm.row(mm.mi("f"), mm.fenced(g_bold)),
+        "=",
+        _sum(mm.row(mm.sub(mm.mi("w"), mm.mi("i")), mm.mi("K"), mm.fenced(omega_i)), "i"),
+        mm.mo(","),
+        mm.space(0.8),
+        mm.row(mm.mi("K"), mm.fenced(mm.mi("ω"))),
+        "=",
+        mm.mi("C"),
+        mm.space(0.17),
+        mm.sup(_fn("cos", mm.frac(mm.mi("ω"), mm.mn("2"))), mm.mi("p")),
+        lead=(
+            "The ODF is the weighted sum of a kernel centred on every grain. The de la Vallée "
+            "Poussin kernel is normalized so that it integrates to one over all orientations:"
+        ),
+        note=f"Halfwidth ψ = {float(odf.kernel.halfwidth_deg):g}° gives p = {power:.4g} and "
+        f"C = {constant:.6g}.",
+    )
+    top = np.argsort(share)[::-1][:3]
+    terms: list[mm.Node | str] = []
+    for index in top:
+        if terms:
+            terms.append("+")
+        terms += [sig(float(weights[index]), 3), mm.mo("×"), sig(float(values[index]), 4)]
+    eq.add(
+        mm.row(mm.mi("f"), mm.fenced(g_bold)),
+        "=",
+        *terms,
+        "+",
+        mm.mo("⋯"),
+        "=",
+        sig(density, 5),
+        lead="The three largest terms, and the total over every grain:",
+    )
+    stages.append(
+        stage(
+            "derivation-sum",
+            "Step 3. The kernel sum",
+            f"f(g) = {density:.5g} on the scale where the kernel integrates to one over SO(3).",
+            eq,
+            explanation=(
+                "Only the minimum-angle symmetry equivalent of each grain enters the sum. For a "
+                "kernel much narrower than the angular distance between symmetry equivalents "
+                "this is the full symmetrized sum divided by |G|; with very wide kernels the "
+                "two begin to differ."
+            ),
+        )
+    )
+
+    eq.add(
+        mm.row(mm.mi("f"), mm.fenced(g_bold)),
+        mm.mo("/"),
+        mm.row(mm.mo("|"), mm.mi("G"), mm.mo("|")),
+        "=",
+        mm.frac(sig(density, 5), mm.mn(str(int(order_g)))),
+        "=",
+        sig(density / order_g, 4),
+        mm.space(0.3),
+        mm.mtext("m.r.d."),
+        lead=(
+            "Every orientation is reached through all |G| symmetry equivalents, so a random "
+            "texture reads |G| on this scale; dividing by it gives multiples of random:"
+        ),
+        note=f"The section reports {peak_mrd:.4g} m.r.d. at this point.",
+    )
+    stages.append(
+        stage(
+            "derivation-mrd",
+            "Step 4. Multiples of a random distribution",
+            f"{density / order_g:.4g} m.r.d., the peak of the sections.",
+            eq,
+            metrics=(
+                ResultMetric("f(g)", density),
+                ResultMetric("|G|", order_g),
+                ResultMetric("Peak", density / order_g, "m.r.d."),
+            ),
+            explanation=(
+                "A value of 1 everywhere is a random texture. ODF peaks are much higher than "
+                "pole-figure peaks of the same texture because the ODF does not average over "
+                "the rotation about each pole."
+            ),
+        )
+    )
+    return tuple(stages)

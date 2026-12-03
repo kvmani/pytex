@@ -29,6 +29,7 @@ The one number that matters
 from __future__ import annotations
 
 import math
+from dataclasses import replace
 from typing import Any
 
 import numpy as np
@@ -55,7 +56,8 @@ from pytex.app.services.calculator import (
     phase_parameter,
     plane_label,
 )
-from pytex.app.services.texture_derivation import pole_figure_derivation
+from pytex.app.services.texture_derivation import odf_derivation, pole_figure_derivation
+from pytex.core.symbols import symbol_text
 
 __all__: tuple[str, ...] = ()
 
@@ -789,9 +791,9 @@ def _odf_sections(request: dict[str, Any]) -> dict[str, Any]:
     phi2_values = np.asarray(sections.phi2_deg, dtype=float)
 
     columns: tuple[Column, ...] = (
-        Column("phi2_deg", "phi-2", units="°", numeric=True, digits=1),
-        Column("phi1_deg", "phi-1", units="°", numeric=True, digits=1),
-        Column("big_phi_deg", "Phi", units="°", numeric=True, digits=1),
+        Column("phi2_deg", symbol_text("phi_2"), units="°", numeric=True, digits=1),
+        Column("phi1_deg", symbol_text("phi_1"), units="°", numeric=True, digits=1),
+        Column("big_phi_deg", symbol_text("Phi"), units="°", numeric=True, digits=1),
         Column(
             "mrd",
             "Intensity",
@@ -863,6 +865,19 @@ def _odf_sections(request: dict[str, Any]) -> dict[str, Any]:
             "a coordinate artefact as often as it is texture.",
         ),
         citations=(_CITATION_BUNGE, _CITATION_RANDLE, _CITATION_HIRSCH),
+    )
+    peak_plane = densities[[float(v) for v in phi2_values].index(float(peak["phi2_deg"]))]
+    peak_row, peak_column = (
+        int(value) for value in np.unravel_index(int(np.argmax(peak_plane)), peak_plane.shape)
+    )
+    result = replace(
+        result,
+        stages=odf_derivation(
+            odf=odf,
+            phase=phase,
+            peak=(float(phi1[peak_column]), float(big_phi[peak_row]), float(peak["phi2_deg"])),
+            peak_mrd=float(peak_plane[peak_row, peak_column]),
+        ),
     )
     return result.to_json()
 
