@@ -53,6 +53,11 @@ from typing import Any
 import numpy as np
 from numpy.typing import ArrayLike
 
+from pytex.core._angles import (
+    acute_angle_between_unit_vectors_rad,
+    angle_between_unit_vectors_rad,
+    rotation_angle_from_matrix_rad,
+)
 from pytex.core._arrays import as_float_array, normalize_vector
 from pytex.core.lattice import CrystalDirection, Phase, ZoneAxis
 from pytex.core.notation import format_direction_indices
@@ -699,10 +704,10 @@ def _forward_residual_deg(
     """
 
     achieved = stage.rotation_matrix(alpha_deg, beta_deg) @ crystal_to_holder @ direction_crystal
-    cosine = float(np.dot(normalize_vector(achieved), BEAM_AXIS_LABORATORY))
-    if allow_reverse:
-        cosine = abs(cosine)
-    return float(math.degrees(math.acos(max(-1.0, min(1.0, cosine)))))
+    angle = (
+        acute_angle_between_unit_vectors_rad if allow_reverse else angle_between_unit_vectors_rad
+    )
+    return float(np.degrees(angle(normalize_vector(achieved), BEAM_AXIS_LABORATORY)))
 
 
 def plan_tilt_to_zone_axis(
@@ -1222,5 +1227,4 @@ def _rotation_angle_between(first: np.ndarray, second: np.ndarray) -> float:
     """Angle of the rotation carrying ``first`` onto ``second``, in degrees."""
 
     relative = second @ first.T
-    trace = float(np.trace(relative))
-    return float(math.degrees(math.acos(max(-1.0, min(1.0, (trace - 1.0) / 2.0)))))
+    return float(np.degrees(rotation_angle_from_matrix_rad(relative)))

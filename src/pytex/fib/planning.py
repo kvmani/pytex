@@ -68,7 +68,13 @@ from pytex.fib.geometry import (
     lamella_options,
     target_orbit,
 )
-from pytex.tem.stage import DoubleTiltStage, RectangularEnvelope, StageModel, TiltEnvelope
+from pytex.tem.stage import (
+    DoubleTiltStage,
+    RectangularEnvelope,
+    StageModel,
+    TiltEnvelope,
+    beam_direction_holder,
+)
 
 __all__ = [
     "LAMELLA_PLAN_SCHEMA",
@@ -630,8 +636,9 @@ def _closed_form_branches(w: np.ndarray, *, allow_reverse: bool) -> tuple[np.nda
 def _tilt_magnitude_deg(alpha: np.ndarray, beta: np.ndarray) -> np.ndarray:
     """Angle between the beam at ``(alpha, beta)`` and at zero tilt."""
 
-    cosine = np.cos(np.radians(alpha)) * np.cos(np.radians(beta))
-    return np.asarray(np.degrees(np.arccos(np.clip(cosine, -1.0, 1.0))))
+    beam = beam_direction_holder(alpha, beta)
+    transverse = np.hypot(beam[..., 0], beam[..., 1])
+    return np.asarray(np.degrees(np.arctan2(transverse, beam[..., 2])))
 
 
 def _crystal_to_lamella(

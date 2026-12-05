@@ -394,3 +394,10 @@ class TestProse:
         assert "UNCALIBRATED" in rows["Calibration"]
         assert "+/-" in rows["Expected TEM residual tilt"]
         assert "Validation status" in rows
+
+
+def test_tiny_single_axis_tilt_retains_its_magnitude() -> None:
+    from pytex.fib.planning import _tilt_magnitude_deg
+
+    angles = np.array([0.0, 1e-8, -1e-8, 90.0, 179.999999])
+    np.testing.assert_allclose(_tilt_magnitude_deg(angles, np.zeros_like(angles)), abs(angles))

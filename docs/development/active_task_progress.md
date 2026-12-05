@@ -91,6 +91,13 @@ components before summing, and validate finite Cartesian inputs, proper rotation
 and the thermodynamic stability bounds of the isotropic constructor. All 44
 elastic and Taylor-factor checks passed, as did Ruff and mypy.
 
+**FIB and TEM angular accuracy.** A tilt of 1e-8 degrees along a single axis
+rounded to zero under inverse cosine. FIB ranking now measures the polar angle
+of the stage beam with atan2. TEM forward residuals and relative rotation
+angles use the shared angle utilities for precision close to alignment.
+The FIB and TEM navigation verification passed 203 checks, including
+analytical stage geometry and the new signed small-tilt case. Ruff and mypy passed.
+
 **Resume here.** Diffraction and OR received targeted reviews only. Next review
 the EBSD import → grain adjacency → reconstruction path with synthetic grains of
 known topology and imported coordinates. Then check texture normalization against

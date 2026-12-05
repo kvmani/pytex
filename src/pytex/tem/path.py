@@ -44,6 +44,7 @@ from typing import Any
 import numpy as np
 from numpy.typing import ArrayLike
 
+from pytex.core._angles import rotation_angle_from_matrix_rad
 from pytex.core._arrays import as_float_array, normalize_vector
 from pytex.core.lattice import CrystalDirection, MillerIndex, Phase
 from pytex.core.notation import format_plane_indices
@@ -636,8 +637,7 @@ def _rotation_angle_between(first: np.ndarray, second: np.ndarray) -> float:
     """Angle of the rotation carrying ``first`` onto ``second``, in degrees."""
 
     relative = second @ first.T
-    trace = float(np.trace(relative))
-    return float(math.degrees(math.acos(max(-1.0, min(1.0, (trace - 1.0) / 2.0)))))
+    return float(np.degrees(rotation_angle_from_matrix_rad(relative)))
 
 
 def suggest_waypoints(

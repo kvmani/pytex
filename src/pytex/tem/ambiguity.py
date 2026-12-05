@@ -38,7 +38,6 @@ See ``docs/architecture/tem_tilt_navigation_foundation.md`` section 8.
 
 from __future__ import annotations
 
-import math
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any
@@ -46,6 +45,7 @@ from typing import Any
 import numpy as np
 from numpy.typing import ArrayLike
 
+from pytex.core._angles import rotation_angle_from_matrix_rad
 from pytex.core._arrays import as_float_array, normalize_vector
 from pytex.core.lattice import Phase
 from pytex.core.point_groups import laue_class_symbol_for, normalize_point_group_symbol
@@ -180,8 +180,7 @@ class AmbiguityFamily:
     def rotation_angle_deg(self) -> float:
         """Angle of :attr:`operator`, in degrees; zero for the identity family."""
 
-        trace = float(np.trace(self.operator))
-        return float(math.degrees(math.acos(max(-1.0, min(1.0, (trace - 1.0) / 2.0)))))
+        return float(np.degrees(rotation_angle_from_matrix_rad(self.operator)))
 
     def describe(self) -> str:
         """Whether this family is a genuine alternative, and why it exists."""
