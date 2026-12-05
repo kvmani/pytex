@@ -42,10 +42,10 @@ from dataclasses import dataclass
 from typing import Literal
 
 import numpy as np
-from scipy import constants
 
 from pytex.core._arrays import as_float_array, normalize_vector
 from pytex.core._chemistry import atomic_number
+from pytex.core.acquisition import electron_wavelength_angstrom
 from pytex.core.lattice import (
     CrystalDirection,
     Phase,
@@ -64,39 +64,6 @@ _BASIS_ZONE_ALIGNMENT_ATOL = 1e-9
 #: exp(-B s^2) with s = sin(theta)/lambda = |g|/2 for the crystallographic
 #: reciprocal lattice (|g| = 1/d) used throughout: exp(-B |g|^2 / 4).
 _DEBYE_WALLER_DENOMINATOR = 4.0
-
-
-def electron_wavelength_angstrom(beam_energy_kev: float) -> float:
-    """Relativistic electron wavelength for a given accelerating voltage.
-
-    Purpose: convert the microscope accelerating voltage into the electron
-    wavelength that fixes the Ewald-sphere radius ``k = 1/lambda``.
-
-    When to use: any kinematic TEM computation; the standard values are
-    0.037014 angstrom at 100 kV, 0.025079 angstrom at 200 kV and
-    0.019687 angstrom at 300 kV (De Graef, Introduction to Conventional
-    Transmission Electron Microscopy, 2003, Table 2.2).
-
-    Inputs: ``beam_energy_kev`` — accelerating voltage in kilovolts,
-    strictly positive.
-
-    Output: wavelength in angstrom from
-    ``lambda = h / sqrt(2 m0 e V (1 + e V / (2 m0 c^2)))``.
-    """
-
-    if not np.isfinite(beam_energy_kev) or beam_energy_kev <= 0.0:
-        raise ValueError("beam_energy_kev must be finite and strictly positive.")
-    voltage = float(beam_energy_kev) * 1e3
-    rest_energy = constants.electron_mass * constants.c**2
-    momentum_term = (
-        2.0
-        * constants.electron_mass
-        * constants.elementary_charge
-        * voltage
-        * (1.0 + constants.elementary_charge * voltage / (2.0 * rest_energy))
-    )
-    wavelength_m = constants.h / np.sqrt(momentum_term)
-    return float(wavelength_m * 1e10)
 
 
 @dataclass(frozen=True, slots=True)

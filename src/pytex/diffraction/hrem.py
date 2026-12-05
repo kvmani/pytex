@@ -47,6 +47,7 @@ import numpy as np
 
 from pytex.core._arrays import as_float_array
 from pytex.core._chemistry import atomic_number
+from pytex.core.acquisition import electron_wavelength_angstrom
 from pytex.core.lattice import Phase
 from pytex.core.progress import report, tracking
 
@@ -87,17 +88,7 @@ def relativistic_wavelength_angstrom(energy_kev: float) -> float:
     >>> round(relativistic_wavelength_angstrom(80.0), 6)
     0.041756
     """
-    if energy_kev <= 0.0:
-        raise ValueError(f"Accelerating energy must be positive, got {energy_kev} keV.")
-    voltage_v = energy_kev * 1000.0
-    ev = _ELEMENTARY_CHARGE_C * voltage_v
-    m0 = _ELECTRON_MASS_KG
-    c = _SPEED_OF_LIGHT_M_S
-    # Relativistic momentum p = sqrt(2*m0*E_k*(1 + E_k/(2*m0*c^2)))
-    rel_factor = 1.0 + ev / (2.0 * m0 * c * c)
-    momentum_kg_m_s = math.sqrt(2.0 * m0 * ev * rel_factor)
-    wavelength_m = _PLANCK_CONSTANT_JS / momentum_kg_m_s
-    return wavelength_m * 1e10
+    return electron_wavelength_angstrom(energy_kev)
 
 
 def relativistic_interaction_parameter_inv_v_angstrom(energy_kev: float) -> float:

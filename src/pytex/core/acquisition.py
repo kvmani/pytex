@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 from types import MappingProxyType
 
 import numpy as np
+from scipy import constants
 
 from pytex.core._arrays import normalize_vector
 from pytex.core.conventions import FrameDomain
@@ -14,6 +15,39 @@ from pytex.core.provenance import ProvenanceRecord
 _CALIBRATION_STATUSES = {"nominal", "calibrated", "refined", "verified"}
 _ACQUISITION_MODALITIES = {"generic", "ebsd", "xrd", "neutron", "tem"}
 _RADIATION_TYPES = {"electron", "xray", "neutron", "generic"}
+
+
+def electron_wavelength_angstrom(beam_energy_kev: float) -> float:
+    """Relativistic electron wavelength for a given accelerating voltage.
+
+    Purpose: convert the microscope accelerating voltage into the electron
+    wavelength that fixes the Ewald-sphere radius ``k = 1/lambda``.
+
+    When to use: any kinematic TEM computation; the standard values are
+    0.037014 angstrom at 100 kV, 0.025079 angstrom at 200 kV and
+    0.019687 angstrom at 300 kV (De Graef, Introduction to Conventional
+    Transmission Electron Microscopy, 2003, Table 2.2).
+
+    Inputs: ``beam_energy_kev`` — accelerating voltage in kilovolts,
+    strictly positive.
+
+    Output: wavelength in angstrom from
+    ``lambda = h / sqrt(2 m0 e V (1 + e V / (2 m0 c^2)))``.
+    """
+
+    if not np.isfinite(beam_energy_kev) or beam_energy_kev <= 0.0:
+        raise ValueError("beam_energy_kev must be finite and strictly positive.")
+    voltage = float(beam_energy_kev) * 1e3
+    rest_energy = constants.electron_mass * constants.c**2
+    momentum_term = (
+        2.0
+        * constants.electron_mass
+        * constants.elementary_charge
+        * voltage
+        * (1.0 + constants.elementary_charge * voltage / (2.0 * rest_energy))
+    )
+    wavelength_m = constants.h / np.sqrt(momentum_term)
+    return float(wavelength_m * 1e10)
 
 
 def _freeze_float_mapping(values: Mapping[str, float]) -> Mapping[str, float]:
@@ -402,8 +436,8 @@ class ScatteringSetup:
 
         Returns the explicitly stored wavelength when there is one. Otherwise it
         derives the relativistically corrected electron wavelength from the beam
-        energy, ``lambda = 12.2639 / sqrt(V (1 + 0.97845e-6 V))`` with ``V`` in
-        volts. Raises when neither is available, rather than silently assuming a
+        kinetic energy using the relativistic de Broglie relation. Raises when neither is available,
+        rather than silently assuming a
         default that would misplace every simulated reflection.
         """
 
@@ -413,10 +447,7 @@ class ScatteringSetup:
             raise ValueError(
                 "ScatteringSetup.beam_energy_kev must be provided when wavelength is absent."
             )
-        voltage = float(self.beam_energy_kev) * 1000.0
-        numerator = 12.2639
-        denominator = np.sqrt(voltage * (1.0 + 0.97845e-6 * voltage))
-        return float(numerator / denominator)
+        return electron_wavelength_angstrom(self.beam_energy_kev)
 
 
 @dataclass(frozen=True, slots=True)

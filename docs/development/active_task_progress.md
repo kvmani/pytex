@@ -59,6 +59,14 @@ whole integral. A sine-product evaluation preserves the analytic 1:8 area ratio,
 and nonfinite angles now raise at the quadrature boundary. The pole-figure,
 Kearns and XRDML tests passed (144), as did Ruff, mypy and repository integrity.
 
+**TEM wavelength consistency.** The acquisition and detector models used rounded
+coefficients, HREM carried a separate constants table for wavelength, and the
+kinematic engine used the relativistic de Broglie equation with SciPy constants.
+All four now use the same calculation while the public function names remain
+available. HREM rejects nonfinite beam energy. Acquisition, HREM, domain model
+and core import tests: 73 passed, one optional ASE check skipped. Kinematic engine
+and crystal rendering: 98 passed. Ruff and mypy passed.
+
 **Resume here.** Diffraction and OR received targeted reviews only. Next review
 the EBSD import → grain adjacency → reconstruction path with synthetic grains of
 known topology and imported coordinates. Then check texture normalization against

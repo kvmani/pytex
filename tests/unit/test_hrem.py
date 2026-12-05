@@ -29,10 +29,13 @@ def test_relativistic_wavelength_against_codata_values() -> None:
     lam_80 = relativistic_wavelength_angstrom(80.0)
     assert math.isclose(lam_80, 0.041756, rel_tol=1e-4)
 
-    with pytest.raises(ValueError, match="Accelerating energy must be positive"):
+    with pytest.raises(ValueError, match="finite and strictly positive"):
         relativistic_wavelength_angstrom(0.0)
-    with pytest.raises(ValueError, match="Accelerating energy must be positive"):
+    with pytest.raises(ValueError, match="finite and strictly positive"):
         relativistic_wavelength_angstrom(-200.0)
+    for energy in (math.nan, math.inf):
+        with pytest.raises(ValueError, match="finite and strictly positive"):
+            relativistic_wavelength_angstrom(energy)
 
 
 def test_relativistic_interaction_parameter() -> None:

@@ -18,6 +18,7 @@ from pytex.core.acquisition import (
     CalibrationRecord,
     MeasurementQuality,
     ScatteringSetup,
+    electron_wavelength_angstrom,
 )
 from pytex.core.conventions import FrameDomain
 from pytex.core.frames import FrameTransform, ReferenceFrame
@@ -552,16 +553,10 @@ class DiffractionGeometry:
     def electron_wavelength_angstrom(self) -> float:
         """Relativistically corrected electron wavelength, in angstroms.
 
-        Evaluates ``lambda = 12.2639 / sqrt(V (1 + 0.97845e-6 V))`` with ``V``
-        the accelerating voltage in volts. The correction matters: at 200 kV the
-        non-relativistic value is about 6 percent too large, which would
-        misplace every simulated spot.
+        Computed from the beam kinetic energy using the relativistic de Broglie relation.
         """
 
-        voltage = self.beam_energy_kev * 1000.0
-        numerator = 12.2639
-        denominator = np.sqrt(voltage * (1.0 + 0.97845e-6 * voltage))
-        return float(numerator / denominator)
+        return electron_wavelength_angstrom(self.beam_energy_kev)
 
     @property
     def ewald_sphere_radius_inv_angstrom(self) -> float:

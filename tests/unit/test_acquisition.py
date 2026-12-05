@@ -57,7 +57,9 @@ def test_calibration_record_normalizes_status() -> None:
 def test_scattering_setup_derives_effective_wavelength_from_energy() -> None:
     _, _, _, lab = make_frames()
     setup = ScatteringSetup(laboratory_frame=lab, beam_energy_kev=20.0)
-    assert setup.effective_wavelength_angstrom > 0.0
+    from pytex.diffraction.kinematic import electron_wavelength_angstrom
+
+    assert setup.effective_wavelength_angstrom == electron_wavelength_angstrom(20.0)
 
 
 def test_acquisition_geometry_requires_transforms_for_distinct_frames() -> None:
