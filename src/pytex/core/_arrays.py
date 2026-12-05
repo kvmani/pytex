@@ -101,9 +101,9 @@ def normalize_quaternions(quaternions: ArrayLike) -> FloatArray:
 
 def is_rotation_matrix(matrix: ArrayLike, *, atol: float = 1e-8) -> bool:
     array = np.asarray(matrix, dtype=np.float64)
-    if array.shape != (3, 3):
+    if array.shape != (3, 3) or not np.all(np.isfinite(array)):
         return False
     identity = np.eye(3)
-    return np.allclose(array.T @ array, identity, atol=atol) and np.isclose(
-        np.linalg.det(array), 1.0, atol=atol
+    return np.allclose(array.T @ array, identity, atol=atol, rtol=0.0) and np.isclose(
+        np.linalg.det(array), 1.0, atol=atol, rtol=0.0
     )

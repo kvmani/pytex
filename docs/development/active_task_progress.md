@@ -98,6 +98,13 @@ angles use the shared angle utilities for precision close to alignment.
 The FIB and TEM navigation verification passed 203 checks, including
 analytical stage geometry and the new signed small-tilt case. Ruff and mypy passed.
 
+**Proper rotations.** The single-matrix constructor silently converted a
+reflection or scaling matrix into a quaternion. Batch validation also accepted
+strain above its declared absolute tolerance because implicit relative tolerance
+was applied. Scalar and batch constructors now reject reflections, nonfinite
+data and out-of-tolerance strain; 421 orientation, frame, point group, angular
+accuracy and transformation checks passed. Ruff and mypy passed.
+
 **Resume here.** Diffraction and OR received targeted reviews only. Next review
 the EBSD import → grain adjacency → reconstruction path with synthetic grains of
 known topology and imported coordinates. Then check texture normalization against

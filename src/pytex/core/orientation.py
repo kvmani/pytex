@@ -13,6 +13,7 @@ from pytex.core._angles import (
 )
 from pytex.core._arrays import (
     as_float_array,
+    is_rotation_matrix,
     normalize_quaternion,
     normalize_quaternions,
     normalize_vector,
@@ -311,7 +312,9 @@ def quaternions_to_matrices(quaternions: ArrayLike) -> np.ndarray:
 
 
 def matrix_to_quaternion(matrix: ArrayLike) -> np.ndarray:
-    array = as_float_array(matrix, shape=(3, 3))
+    array = np.asarray(matrix, dtype=np.float64)
+    if not is_rotation_matrix(array):
+        raise ValueError("Matrix must be a proper rotation matrix.")
     trace = float(np.trace(array))
     if trace > 0:
         s = 0.5 / np.sqrt(trace + 1.0)
@@ -349,12 +352,14 @@ def matrices_to_quaternions(matrices: ArrayLike) -> np.ndarray:
         matrix_array = matrix_array[None, :, :]
     if matrix_array.ndim != 3 or matrix_array.shape[1:] != (3, 3):
         raise ValueError("Rotation matrices must have shape (3, 3) or (n, 3, 3).")
+    if not np.all(np.isfinite(matrix_array)):
+        raise ValueError("All matrices must be finite proper rotation matrices.")
     # Vectorised proper-rotation validation: orthonormal (M^T M = I) and det = 1.
     gram = np.einsum("nji,njk->nik", matrix_array, matrix_array, optimize=True)
     determinants = np.linalg.det(matrix_array)
     if not (
-        np.allclose(gram, np.eye(3, dtype=np.float64)[None, :, :], atol=1e-8)
-        and np.allclose(determinants, 1.0, atol=1e-8)
+        np.allclose(gram, np.eye(3, dtype=np.float64)[None, :, :], atol=1e-8, rtol=0.0)
+        and np.allclose(determinants, 1.0, atol=1e-8, rtol=0.0)
     ):
         raise ValueError("All matrices must be proper rotation matrices.")
     quaternions = np.empty((matrix_array.shape[0], 4), dtype=np.float64)

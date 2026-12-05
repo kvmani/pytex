@@ -435,3 +435,12 @@ def test_orientation_set_from_miller_accepts_hexagonal_four_index_raw_arrays() -
         )
     )
     assert_allclose(mapped_normals, [[0.0, 0.0, 1.0], [0.0, 0.0, 1.0]], atol=1e-8)
+
+
+@pytest.mark.parametrize("matrix", [np.diag([1, 1, -1]), np.diag([1.000001, 1, 1]),
+                                     np.full((3, 3), np.nan)])
+def test_scalar_and_batch_reject_non_rotation_matrices(matrix: np.ndarray) -> None:
+    with pytest.raises(ValueError, match="proper rotation"):
+        Rotation.from_matrix(matrix)
+    with pytest.raises(ValueError, match="proper rotation"):
+        RotationSet.from_matrices(matrix[None])
