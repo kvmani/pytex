@@ -72,6 +72,22 @@ def test_hex_first_shell_and_kam_match_direct_analytic_count() -> None:
     )
 
 
+@pytest.mark.parametrize(("scale", "offset"), [(1.0, 2e12), (1e-13, 0.0), (0.1, 1000.0)])
+def test_hex_topology_is_independent_of_coordinate_origin_and_units(
+    scale: float, offset: float
+) -> None:
+    original = read_ang(_FIXTURE).crystal_map
+    transformed = replace(
+        original,
+        coordinates=original.coordinates * scale + [offset, 0.0],
+        step_sizes=tuple(np.asarray(original.step_sizes) * scale),
+    )
+    graph = transformed.neighbor_graph()
+    assert_array_equal(graph.pairs, _FIRST_SHELL_PAIRS)
+    assert_allclose(graph.distances / scale, 1.0, atol=5e-10)
+    assert transformed.segment_grains(max_misorientation_deg=5.0).grain_sizes() == {0: 7, 1: 1}
+
+
 def test_hex_segmentation_and_contract_keep_six_neighbor_semantics() -> None:
     crystal_map = read_ang(_FIXTURE).crystal_map
     segmentation = crystal_map.segment_grains(max_misorientation_deg=5.0)

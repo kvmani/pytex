@@ -45,6 +45,13 @@ latest entry and Git history. Commit each verified increment and push to main.
    47 OR identification, refinement, reconstruction and EBSD workbench tests
    passed. Repository-wide Ruff, mypy and the integrity check passed.
 
+**Hexagonal EBSD topology.** Imported the eight-point synthetic ANG fixture, changed
+its coordinate origin and units, and compared its 13 known neighbor pairs, distances
+and 7+1 grain segmentation. The old absolute tolerance rejected two valid transformed
+maps. Comparing separations with a relative tolerance plus two coordinate ULPs also
+handles rounded decimal scan steps. All 52 targeted topology, import, OH5 and parent
+reconstruction tests passed, along with Ruff, mypy and repository integrity.
+
 **Resume here.** Diffraction and OR received targeted reviews only. Next review
 the EBSD import → grain adjacency → reconstruction path with synthetic grains of
 known topology and imported coordinates. Then check texture normalization against

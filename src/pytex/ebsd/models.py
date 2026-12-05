@@ -286,13 +286,21 @@ def _vectorized_hexagonal_grid_pairs(
             start = int(row_starts[row])
             left = np.arange(start, start + length - 1, dtype=np.int64)
             pair_blocks.append(np.column_stack([left, left + 1]))
+    # Coordinates rounded at acquisition can break an exact half-step tie
+    # by up to two units in the last place when subtracting row positions.
+    coordinate_atol = 2.0 * float(np.spacing(np.max(np.abs(coordinates[:, 0]))))
     for row in range(len(row_lengths) - 1):
         upper = np.arange(row_starts[row], row_starts[row + 1], dtype=np.int64)
         lower = np.arange(row_starts[row + 1], row_starts[row + 2], dtype=np.int64)
         x_delta = np.abs(coordinates[upper, 0, None] - coordinates[lower, 0][None, :])
-        tolerance = max(float(np.max(np.abs(coordinates[:, 0]))) * 1e-12, 1e-12)
-        nearest_from_upper = x_delta <= np.min(x_delta, axis=1, keepdims=True) + tolerance
-        nearest_from_lower = x_delta <= np.min(x_delta, axis=0, keepdims=True) + tolerance
+        # Ties between staggered neighbors depend on their separation. A
+        # tolerance proportional to the stage origin can include a second shell.
+        nearest_from_upper = np.isclose(
+            x_delta, np.min(x_delta, axis=1, keepdims=True), rtol=1e-12, atol=coordinate_atol
+        )
+        nearest_from_lower = np.isclose(
+            x_delta, np.min(x_delta, axis=0, keepdims=True), rtol=1e-12, atol=coordinate_atol
+        )
         upper_positions, lower_positions = np.nonzero(nearest_from_upper | nearest_from_lower)
         cross_row_pairs = np.column_stack([upper[upper_positions], lower[lower_positions]])
         expected_cross_pairs = (
