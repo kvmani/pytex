@@ -1257,6 +1257,16 @@ def test_diffraction_geometry_clips_bragg_argument_at_numerical_boundary() -> No
     )
     boundary_spacing = geometry.electron_wavelength_angstrom / (2.0 * (1.0 + 5e-13))
     assert np.isclose(geometry.bragg_two_theta_rad(boundary_spacing), np.pi)
+    with pytest.raises(ValueError, match="forward detector"):
+        geometry.ring_radius_mm_for_d_spacing(boundary_spacing)
+    for angle in (np.pi / 2, np.nan, np.inf):
+        with pytest.raises(ValueError, match="forward detector"):
+            geometry.ring_radius_mm(angle)
+    for spacing in (np.nan, np.inf):
+        with pytest.raises(ValueError, match="finite"):
+            geometry.bragg_two_theta_rad(spacing)
+    assert geometry.ring_radius_mm(0.0) == 0.0
+    assert geometry.ring_radius_mm(np.pi / 4) == pytest.approx(geometry.camera_length_mm)
 
 
 def test_diffraction_pattern_exposes_geometry_derived_arrays() -> None:

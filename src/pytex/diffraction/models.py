@@ -818,8 +818,8 @@ class DiffractionGeometry:
         angle that would look plausible and be wrong.
         """
 
-        if d_spacing_angstrom <= 0.0:
-            raise ValueError("d_spacing_angstrom must be strictly positive.")
+        if not np.isfinite(d_spacing_angstrom) or d_spacing_angstrom <= 0.0:
+            raise ValueError("d_spacing_angstrom must be finite and strictly positive.")
         argument = self.electron_wavelength_angstrom / (2.0 * d_spacing_angstrom)
         if argument > 1.0 + _BRAGG_ARGUMENT_TOLERANCE:
             raise ValueError("Bragg condition cannot be satisfied for the given spacing.")
@@ -830,19 +830,20 @@ class DiffractionGeometry:
 
         ``L tan(2 theta)`` for camera length ``L``. Note the tangent: the common
         small-angle form ``L * 2 theta`` is an approximation, and this is not
-        it.
+        it. Only rays scattered by less than 90 degrees intersect the forward
+        detector plane at a finite radius.
         """
 
-        if two_theta_rad < 0.0:
-            raise ValueError("two_theta_rad must be non-negative.")
+        if not 0.0 <= two_theta_rad < np.pi / 2:
+            raise ValueError("A forward detector requires 0 <= two_theta_rad < pi/2.")
         return float(self.camera_length_mm * np.tan(two_theta_rad))
 
     def ring_radius_mm_for_d_spacing(self, d_spacing_angstrom: float) -> float:
         """Detector ring radius for a given interplanar spacing, in millimetres.
 
         Composes :meth:`bragg_two_theta_rad` with :meth:`ring_radius_mm` — the
-        calculation behind camera-constant calibration, since the product of
-        ring radius and d-spacing is the camera constant.
+        calculation behind camera-constant calibration, where the product of
+        ring radius and d-spacing approaches the camera constant at small angles.
         """
 
         return self.ring_radius_mm(self.bragg_two_theta_rad(d_spacing_angstrom))

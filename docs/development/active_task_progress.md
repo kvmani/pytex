@@ -30,7 +30,14 @@ latest entry and Git history. Commit each verified increment and push to main.
 3. Review remaining subsystems by scientific workflow, starting with orientation
    relationships and diffraction. Record reproductions, reference cases,
    teaching implications and targeted checks as each area is covered.
-   These areas are pending review.
+   **Diffraction geometry increment.** The forward flat detector formerly returned
+   negative radii for backscattered rays and a finite radius at grazing incidence.
+   Reject nonintersecting rays and nonfinite spacings, preserve the full Bragg angle,
+   and explain the small-angle limit of camera-constant calibration. Updated the
+   structure-factor documentation to include occupancy and isotropic thermal attenuation
+   already exercised by the Debye-Waller tests. The domain-model, thermal attenuation,
+   OR characterization and OR refinement checks passed (105 tests), as did Ruff and mypy.
+   Continue with experimental OR boundary-input validation and the remaining subsystems.
 
 ## Derivation follow-ups: Kearns, texture, EBSD OR, CBED, HRTEM, theory note, report font — COMPLETE (2026-12-03)
 

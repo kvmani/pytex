@@ -154,7 +154,9 @@ class StructureFactor:
 
     Notes
     -----
-    Thermal (Debye-Waller) and anomalous-dispersion terms are not included.
+    Site occupancies weight the amplitudes. Each isotropic displacement
+    parameter B (in square angstroms) attenuates its amplitude by
+    exp(-B / (4 d²)). The scattering proxies omit anomalous dispersion.
     """
 
     miller_indices: np.ndarray
@@ -211,8 +213,9 @@ class StructureFactor:
         -----
         A phase with no unit cell has no atomic basis to sum over; the factor is
         then taken as ``1 + 0j``, which means lattice-only reasoning applies and
-        absences from the atomic basis cannot be detected. Thermal
-        (Debye-Waller) and anomalous-dispersion terms are not included.
+        absences from the atomic basis cannot be detected. For a populated
+        cell the sum includes site occupancies and isotropic Debye-Waller
+        factors. A missing isotropic displacement parameter gives unit attenuation.
         """
 
         indices = as_int_array(hkl, shape=(3,))
