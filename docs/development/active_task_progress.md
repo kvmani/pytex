@@ -52,6 +52,13 @@ maps. Comparing separations with a relative tolerance plus two coordinate ULPs a
 handles rounded decimal scan steps. All 52 targeted topology, import, OH5 and parent
 reconstruction tests passed, along with Ruff, mypy and repository integrity.
 
+**Pole-figure integration.** Reproduced three failures in polar raster weighting:
+a narrow two-ring cap lost its area when two cosines rounded to the same value;
+a missing polar angle either silently received full weight or contaminated the
+whole integral. A sine-product evaluation preserves the analytic 1:8 area ratio,
+and nonfinite angles now raise at the quadrature boundary. The pole-figure,
+Kearns and XRDML tests passed (144), as did Ruff, mypy and repository integrity.
+
 **Resume here.** Diffraction and OR received targeted reviews only. Next review
 the EBSD import → grain adjacency → reconstruction path with synthetic grains of
 known topology and imported coordinates. Then check texture normalization against

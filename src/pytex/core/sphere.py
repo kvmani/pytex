@@ -759,6 +759,8 @@ def raster_solid_angle_weights(
     polar = as_float_array(np.asarray(polar_deg, dtype=np.float64).reshape(-1), shape=(None,))
     if polar.size == 0:
         raise ValueError("raster_solid_angle_weights requires at least one point.")
+    if not np.all(np.isfinite(polar)):
+        raise ValueError("polar_deg must contain only finite angles.")
     if np.any(polar < -1e-9) or np.any(polar > 180.0 + 1e-9):
         raise ValueError("polar_deg must lie in [0, 180].")
     if polar_max_deg is None:
@@ -782,7 +784,9 @@ def raster_solid_angle_weights(
     # The weights then describe the cap actually measured.
     lower = np.concatenate([[max(rings[0] - half_step[0], 0.0)], midpoints])
     upper = np.concatenate([midpoints, [min(rings[-1] + half_step[-1], outer_bound)]])
-    band = np.cos(np.deg2rad(lower)) - np.cos(np.deg2rad(upper))
+    # Equivalent to cos(lower) - cos(upper), without subtracting nearly
+    # equal cosines when a narrow ring lies close to a pole.
+    band = 2 * np.sin(np.deg2rad((upper + lower) / 2)) * np.sin(np.deg2rad((upper - lower) / 2))
     if np.any(band <= 0.0):  # pragma: no cover - only reachable for degenerate rings
         raise ValueError("polar_deg produced a ring of zero solid angle.")
     per_point = (band / counts)[inverse]

@@ -1006,3 +1006,16 @@ def test_a_harmonic_odf_residual_is_not_rescaled() -> None:
     residual = PoleFigureResidualReport.from_odf(report.odf, flat)
     assert float(np.mean(residual.predicted_intensities)) == pytest.approx(1.0, abs=0.1)
     assert residual.relative_residual_norm < 0.5
+
+
+def test_polar_cap_quadrature_resolves_narrow_rings() -> None:
+    # For a tiny cap the area is proportional to radius squared. The boundary
+    # lies at half the ring spacing and the outer edge at 1.5 spacings.
+    weights = raster_solid_angle_weights([0.0, 1e-7])
+    assert_allclose(weights, [1 / 9, 8 / 9], rtol=1e-12)
+
+
+@pytest.mark.parametrize("polar", [[np.nan], [0.0, np.nan]])
+def test_quadrature_rejects_missing_polar_angles(polar: list[float]) -> None:
+    with pytest.raises(ValueError, match="finite"):
+        raster_solid_angle_weights(polar)
