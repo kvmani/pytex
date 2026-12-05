@@ -2254,6 +2254,23 @@ REGISTRY.add_examples(
             },
         ),
         ExampleScenario(
+            id="crystal.example.reo3",
+            title="Rhenium trioxide octahedron",
+            panel="crystal",
+            summary="One complete oxygen coordination shell in ideal cubic ReO₃.",
+            teaches=(
+                "Each of the six oxygen atoms lies half a cell edge from Re. "
+                "Increase the repeat count along one axis to see how adjacent octahedra "
+                "share an oxygen corner."
+            ),
+            operation="crystal.scene",
+            request={
+                "phase": {"builtin": "reo3"},
+                "render_style": "polyhedral",
+                "show_bonds": False,
+            },
+        ),
+        ExampleScenario(
             id="crystal.example.fcc_slip",
             title="The fcc slip system, drawn",
             panel="crystal",

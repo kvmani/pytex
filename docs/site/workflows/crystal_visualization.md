@@ -29,7 +29,11 @@ crystallographic direction overlays.
 
 ## Inspect coordination polyhedra
 
-In **Crystal Viewer**, choose the rock-salt phase, select **Style → Polyhedral**,
+In **Crystal Viewer → Try an example**, choose **Rhenium trioxide octahedron**
+to rotate one complete ReO₆ octahedron. Increase **Repeats along a** to two and
+click **Build structure** to see the oxygen corner shared by adjacent octahedra.
+
+For comparison, choose the rock-salt phase, select **Style → Polyhedral**,
 and click **Build structure**. Rotate the structure to inspect the six opposite-ion
 neighbors around the interior site. They lie along the three cubic axes at half
 the cell edge length and form an octahedron with eight triangular faces.

@@ -680,6 +680,21 @@ BUILTIN_PHASES: dict[str, PhaseSpec] = {
         sites=_fcc_sites("Ni"),
         source="Wyckoff, Crystal Structures Vol. 1 (1963); COD 9008476.",
     ),
+    "reo3": PhaseSpec(
+        name="Rhenium trioxide (ideal cubic)",
+        a=3.75, b=3.75, c=3.75,
+        alpha=90.0, beta=90.0, gamma=90.0,
+        point_group="m-3m",
+        space_group_symbol="Pm-3m",
+        space_group_number=221,
+        sites=(
+            SiteSpec("Re", 0.5, 0.5, 0.5),
+            SiteSpec("O", 0.0, 0.5, 0.5),
+            SiteSpec("O", 0.5, 0.0, 0.5),
+            SiteSpec("O", 0.5, 0.5, 0.0),
+        ),
+        source="Ideal ReO3 structure type, teaching model with a rounded 3.75 Å cell edge.",
+    ),
     "al_fcc": PhaseSpec(
         name="Aluminium (fcc)",
         a=4.0495,

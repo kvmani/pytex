@@ -62,6 +62,22 @@ class TestScene:
         assert all(np.any(np.all(np.isclose(offsets, vector), axis=1)) for vector in expected)
         assert scene(phase={"builtin": "nacl"})["polyhedra"] == []
 
+    def test_reo3_repeat_shares_one_oxygen_between_octahedra(self) -> None:
+        payload = scene(phase={"builtin": "reo3"}, repeat_a=2, render_style="polyhedral")
+        shells = []
+        for hull in payload["polyhedra"]:
+            assert hull["species"] == "Re"
+            faces = np.asarray(hull["triangles"])
+            assert faces.shape == (8, 3, 3)
+            vertices = np.unique(faces.reshape(-1, 3), axis=0)
+            assert len(vertices) == 6
+            np.testing.assert_allclose(np.linalg.norm(vertices - hull["center"], axis=1), 1.875)
+            shells.append({tuple(point) for point in vertices})
+        assert len(shells) == 2
+        (shared,) = shells[0] & shells[1]
+        assert any(atom["species"] == "O" and tuple(atom["position"]) == shared
+                   for atom in payload["atoms"])
+
     def test_the_scene_bounds_enclose_every_atom(self) -> None:
         payload = scene(phase={"builtin": "nacl"})
         lower, upper = np.asarray(payload["bounds"])

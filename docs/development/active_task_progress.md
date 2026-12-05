@@ -67,6 +67,14 @@ available. HREM rejects nonfinite beam energy. Acquisition, HREM, domain model
 and core import tests: 73 passed, one optional ASE check skipped. Kinematic engine
 and crystal rendering: 98 passed. Ruff and mypy passed.
 
+**Interactive oxide example.** Crystal Viewer now offers an ideal cubic ReO₃
+cell directly from its example picker. The Chromium regression selected the
+example, counted eight Re-centered faces, rotated it, and changed back to
+ball-and-stick. A two-cell regression verified a single shared oxygen vertex
+and all six 1.875 Å Re–O distances at each center. The crystal and manifest
+run passed 926 tests with six input-dependent skips; the new two-cell test and
+browser test passed separately. Ruff, mypy and repository integrity passed.
+
 **Resume here.** Diffraction and OR received targeted reviews only. Next review
 the EBSD import → grain adjacency → reconstruction path with synthetic grains of
 known topology and imported coordinates. Then check texture normalization against

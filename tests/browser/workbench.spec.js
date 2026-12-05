@@ -3379,8 +3379,9 @@ async function turnTheStructure(page) {
 test('polyhedral style draws coordination faces that rotate with the crystal', async ({ page }) => {
   const errors = await openWorkbench(page);
   const style = page.getByRole('combobox', { name: /^Style\b/ });
-  await style.selectOption('polyhedral');
-  await page.getByRole('button', { name: 'Build structure' }).click();
+  await page.getByRole('button', { name: /Rhenium trioxide octahedron/ }).click();
+  await expect(page.locator('#stage polygon[data-polyhedron="Re"]')).toHaveCount(8);
+  await expect(style).toHaveValue('polyhedral');
   const face = page.locator('#stage polygon[data-polyhedron]').first();
   await expect(face).toBeVisible();
   const initial = await face.getAttribute('points');
