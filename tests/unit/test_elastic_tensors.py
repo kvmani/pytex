@@ -109,7 +109,7 @@ def test_homogenize_single_orientation_reproduces_crystal() -> None:
         symmetry=symmetry,
     )
     for scheme in ("voigt", "reuss", "hill"):
-        aggregate = homogenize_elastic(stiffness, orientations, scheme=scheme)
+        aggregate = homogenize_elastic(stiffness, orientations, scheme=scheme, weights=[1e-25])
         np.testing.assert_allclose(
             aggregate.voigt_matrix(), stiffness.voigt_matrix(), atol=1e-9
         )
@@ -388,3 +388,19 @@ def test_plot_modulus_surface_labels_conventional_units() -> None:
     # explicit override wins
     figure = plot_youngs_modulus_surface(_copper(), n_theta=20, n_phi=40, unit="MPa")
     assert figure.axes[-1].get_ylabel() == "Young's modulus (MPa)"
+
+
+def test_elastic_response_checks_rotation_and_direction_geometry() -> None:
+    c = _copper()
+    with pytest.raises(ValueError, match="proper orthogonal"):
+        c.rotate(2 * np.eye(3))
+    for invalid in ([1], [np.nan, 0, 0]):
+        with pytest.raises(ValueError, match="Cartesian triples"):
+            c.youngs_modulus(invalid)
+    assert c.youngs_modulus([1e-250, 0, 0]) == pytest.approx(c.youngs_modulus([1, 0, 0]))
+
+
+@pytest.mark.parametrize(("e", "nu"), [(0, 0.3), (-1, 0.3), (100, 0.5), (100, -1)])
+def test_isotropic_elasticity_requires_stable_moduli(e: float, nu: float) -> None:
+    with pytest.raises(ValueError):
+        StiffnessTensor.isotropic(youngs_modulus=e, poisson_ratio=nu)

@@ -83,6 +83,14 @@ checks cover an 8 keV photon and a 25.3 meV thermal neutron. All 78 acquisition,
 domain-model, monochromatic radiation and JSON contract checks passed, along
 with Ruff and mypy.
 
+**Mechanical properties review.** Confirmed that absolute zero tolerances discarded
+positive volume weights, unnormalized tiny directions underflowed, scalar inputs
+could broadcast across Cartesian components, and a 3×3 scaling matrix was accepted
+as a rotation. Elastic averages now normalize by the largest weight and direction
+components before summing, and validate finite Cartesian inputs, proper rotation,
+and the thermodynamic stability bounds of the isotropic constructor. All 44
+elastic and Taylor-factor checks passed, as did Ruff and mypy.
+
 **Resume here.** Diffraction and OR received targeted reviews only. Next review
 the EBSD import → grain adjacency → reconstruction path with synthetic grains of
 known topology and imported coordinates. Then check texture normalization against

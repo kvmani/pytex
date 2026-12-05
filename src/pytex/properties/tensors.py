@@ -16,6 +16,8 @@ from typing import TYPE_CHECKING
 import numpy as np
 from numpy.typing import ArrayLike
 
+from pytex.core._arrays import is_rotation_matrix
+
 if TYPE_CHECKING:
     from pytex.core.orientation import OrientationSet
 
@@ -68,6 +70,8 @@ class ElasticTensor:
         array = np.ascontiguousarray(np.asarray(self.tensor, dtype=np.float64))
         if array.shape != (3, 3, 3, 3):
             raise ValueError("ElasticTensor.tensor must have shape (3, 3, 3, 3).")
+        if not np.all(np.isfinite(array)):
+            raise ValueError("Elastic tensor components must be finite.")
         array.setflags(write=False)
         object.__setattr__(self, "tensor", array)
 
@@ -90,8 +94,8 @@ class ElasticTensor:
         """Rotate the tensor by a proper rotation ``R`` (crystal -> new frame)."""
 
         rotation = np.asarray(rotation_matrix, dtype=np.float64)
-        if rotation.shape != (3, 3):
-            raise ValueError("rotation_matrix must have shape (3, 3).")
+        if not np.all(np.isfinite(rotation)) or not is_rotation_matrix(rotation):
+            raise ValueError("rotation_matrix must be a proper orthogonal 3x3 rotation.")
         rotated = np.einsum(
             "ip,jq,kr,ls,pqrs->ijkl",
             rotation,
@@ -204,6 +208,10 @@ class StiffnessTensor(ElasticTensor):
 
         e = youngs_modulus
         nu = poisson_ratio
+        if not np.isfinite(e) or e <= 0:
+            raise ValueError("Young's modulus must be finite and positive.")
+        if not -1 < nu < 0.5:
+            raise ValueError("Poisson's ratio must lie strictly between -1 and 0.5.")
         factor = e / ((1.0 + nu) * (1.0 - 2.0 * nu))
         c11 = factor * (1.0 - nu)
         c12 = factor * nu
@@ -260,10 +268,13 @@ def _unit_rows(direction: ArrayLike, name: str) -> tuple[np.ndarray, bool]:
     unit = np.asarray(direction, dtype=np.float64)
     scalar = unit.ndim == 1
     vectors = np.atleast_2d(unit)
-    norms = np.linalg.norm(vectors, axis=1, keepdims=True)
-    if np.any(norms == 0.0):
+    if unit.ndim not in (1, 2) or vectors.shape[1] != 3 or not np.all(np.isfinite(vectors)):
+        raise ValueError(f"{name} must contain finite Cartesian triples.")
+    scale = np.max(np.abs(vectors), axis=1, keepdims=True)
+    if np.any(scale == 0.0):
         raise ValueError(f"{name} must be a non-zero vector.")
-    return vectors / norms, scalar
+    scaled = vectors / scale
+    return scaled / np.linalg.norm(scaled, axis=1, keepdims=True), scalar
 
 
 def _orthonormal_inplane_basis(normals: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -420,17 +431,20 @@ class ComplianceTensor(ElasticTensor):
 
 
 def _normalized_weights(count: int, weights: ArrayLike | None) -> np.ndarray:
+    if count == 0:
+        raise ValueError("At least one orientation is required.")
     if weights is None:
         return np.full(count, 1.0 / count, dtype=np.float64)
     values = np.asarray(weights, dtype=np.float64)
     if values.shape != (count,):
         raise ValueError("weights must provide one value per orientation.")
-    if np.any(values < 0.0):
-        raise ValueError("weights must be non-negative.")
-    total = float(values.sum())
-    if np.isclose(total, 0.0):
+    if not np.all(np.isfinite(values)) or np.any(values < 0.0):
+        raise ValueError("weights must be finite and non-negative.")
+    maximum = float(values.max())
+    if maximum == 0.0:
         raise ValueError("weights must not sum to zero.")
-    return values / total
+    scaled = values / maximum
+    return scaled / float(scaled.sum())
 
 
 def homogenize_elastic(
