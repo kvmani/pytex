@@ -62,6 +62,24 @@ def test_scattering_setup_derives_effective_wavelength_from_energy() -> None:
     assert setup.effective_wavelength_angstrom == electron_wavelength_angstrom(20.0)
 
 
+@pytest.mark.parametrize(("radiation", "kev", "angstrom"), [
+    ("xray", 8.0, 1.54980),
+    ("neutron", 25.3e-6, 1.798),
+])
+def test_wavelength_uses_the_incident_particle(radiation: str, kev: float, angstrom: float) -> None:
+    lab = make_frames()[-1]
+    setup = ScatteringSetup(laboratory_frame=lab, radiation_type=radiation, beam_energy_kev=kev)
+    assert setup.effective_wavelength_angstrom == pytest.approx(angstrom, rel=5e-4)
+
+
+def test_generic_radiation_requires_a_wavelength() -> None:
+    lab = make_frames()[-1]
+    with pytest.raises(ValueError, match="explicit wavelength"):
+        ScatteringSetup(laboratory_frame=lab, radiation_type="generic", beam_energy_kev=8)
+    setup = ScatteringSetup(laboratory_frame=lab, radiation_type="generic", wavelength_angstrom=1.5)
+    assert setup.effective_wavelength_angstrom == 1.5
+
+
 def test_acquisition_geometry_requires_transforms_for_distinct_frames() -> None:
     specimen, map_frame, _, _ = make_frames()
     with pytest.raises(ValueError):

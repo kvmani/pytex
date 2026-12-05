@@ -372,8 +372,8 @@ class ScatteringSetup:
     -------
     Declares what is doing the scattering: the radiation type, the incident
     beam direction in the laboratory frame, and the wavelength — either
-    directly or as a beam energy from which the relativistically corrected
-    electron wavelength is derived.
+    directly or as a beam energy from which the wavelength is derived for
+    the specified radiation.
 
     Attributes
     ----------
@@ -386,7 +386,7 @@ class ScatteringSetup:
     wavelength_angstrom : float, optional
         Explicit wavelength; takes precedence when given.
     beam_energy_kev : float, optional
-        Accelerating voltage, from which the electron wavelength is derived.
+        Photon energy or particle kinetic energy in keV.
         At least one of these two must be present.
     provenance : ProvenanceRecord, optional
     """
@@ -416,10 +416,14 @@ class ScatteringSetup:
             raise ValueError(
                 "ScatteringSetup requires either wavelength_angstrom or beam_energy_kev."
             )
-        if self.wavelength_angstrom is not None and self.wavelength_angstrom <= 0.0:
-            raise ValueError("ScatteringSetup.wavelength_angstrom must be strictly positive.")
-        if self.beam_energy_kev is not None and self.beam_energy_kev <= 0.0:
-            raise ValueError("ScatteringSetup.beam_energy_kev must be strictly positive.")
+        for name, value in (
+            ("wavelength_angstrom", self.wavelength_angstrom),
+            ("beam_energy_kev", self.beam_energy_kev),
+        ):
+            if value is not None and (not np.isfinite(value) or value <= 0):
+                raise ValueError(f"ScatteringSetup.{name} must be finite and strictly positive.")
+        if radiation_type == "generic" and self.wavelength_angstrom is None:
+            raise ValueError("Generic radiation requires an explicit wavelength_angstrom.")
         if not self.scattering_mode.strip():
             raise ValueError("ScatteringSetup.scattering_mode must be non-empty.")
         object.__setattr__(self, "radiation_type", radiation_type)
@@ -434,11 +438,9 @@ class ScatteringSetup:
     def effective_wavelength_angstrom(self) -> float:
         """The wavelength to use, in angstroms.
 
-        Returns the explicitly stored wavelength when there is one. Otherwise it
-        derives the relativistically corrected electron wavelength from the beam
-        kinetic energy using the relativistic de Broglie relation. Raises when neither is available,
-        rather than silently assuming a
-        default that would misplace every simulated reflection.
+        An explicit wavelength takes precedence. For X-rays use hc/E. For
+        massive particles use the de Broglie relation with kinetic energy E
+        and the electron or neutron rest mass, respectively.
         """
 
         if self.wavelength_angstrom is not None:
@@ -447,7 +449,15 @@ class ScatteringSetup:
             raise ValueError(
                 "ScatteringSetup.beam_energy_kev must be provided when wavelength is absent."
             )
-        return electron_wavelength_angstrom(self.beam_energy_kev)
+        if self.radiation_type == "electron":
+            return electron_wavelength_angstrom(self.beam_energy_kev)
+        energy_j = self.beam_energy_kev * 1e3 * constants.elementary_charge
+        if self.radiation_type == "neutron":
+            rest_energy_j = constants.neutron_mass * constants.c**2
+            momentum_c = np.sqrt(energy_j * (energy_j + 2 * rest_energy_j))
+        else:  # X-ray photon
+            momentum_c = energy_j
+        return float(constants.h * constants.c / momentum_c * 1e10)
 
 
 @dataclass(frozen=True, slots=True)

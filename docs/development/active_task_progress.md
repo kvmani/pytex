@@ -75,6 +75,14 @@ and all six 1.875 Å Re–O distances at each center. The crystal and manifest
 run passed 926 tests with six input-dependent skips; the new two-cell test and
 browser test passed separately. Ruff, mypy and repository integrity passed.
 
+**Radiation-dependent acquisition metadata.** ScatteringSetup formerly derived
+the electron wavelength for X-ray and neutron energies as well. It now uses
+photon energy or the mass of the specified particle, retains explicit wavelength
+precedence, and requires a wavelength for unspecified radiation. Reference
+checks cover an 8 keV photon and a 25.3 meV thermal neutron. All 78 acquisition,
+domain-model, monochromatic radiation and JSON contract checks passed, along
+with Ruff and mypy.
+
 **Resume here.** Diffraction and OR received targeted reviews only. Next review
 the EBSD import → grain adjacency → reconstruction path with synthetic grains of
 known topology and imported coordinates. Then check texture normalization against
