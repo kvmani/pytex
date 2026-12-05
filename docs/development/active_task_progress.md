@@ -5,6 +5,22 @@ current enough that work can resume after an interrupted agent session without r
 history. Governed by the cardinal rule in `AGENTS.md`: ledger plus commit-and-push to `main`
 after every substantial increment.
 
+## Research and teaching review (2026-12-05, active)
+
+Codex is reviewing PyTex on main, starting at commit `4cc4bbe7`. Resume from the
+latest entry and Git history. Commit each verified increment and push to main.
+
+1. Interactive crystal viewer. The plotting layer computes coordination hulls,
+   but the workbench scene payload drops them. Carry the existing geometry to
+   the browser, verify rotation and the reference geometry, and document how
+   the neighbor cutoff and displayed extent affect interpretation.
+2. Audit the hull construction for degenerate and boundary environments,
+   including the direction of surface normals.
+3. Review remaining subsystems by scientific workflow, starting with orientation
+   relationships and diffraction. Record reproductions, reference cases,
+   teaching implications and targeted checks as each area is covered.
+   These areas are pending review.
+
 ## Derivation follow-ups: Kearns, texture, EBSD OR, CBED, HRTEM, theory note, report font — COMPLETE (2026-12-03)
 
 **Objective (owner request).** Finish the follow-ups the sweep below listed: typeset step-by-step
