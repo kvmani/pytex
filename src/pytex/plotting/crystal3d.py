@@ -1148,14 +1148,12 @@ def _coordination_polyhedra(
         except QhullError:
             continue
         triangles = neighbors[hull.simplices]
-        centers = triangles.mean(axis=1)
+        # Qhull's facet normals point out of the ligand hull even when the
+        # central atom is outside it. Match triangle winding to those normals.
         normals = np.asarray(hull.equations[:, :3], dtype=np.float64)
-        lengths = np.linalg.norm(normals, axis=1, keepdims=True)
-        normals = normals / np.where(lengths == 0.0, 1.0, lengths)
-        # orient outward from the central atom (hull equations point outward
-        # from the hull interior, which contains the center)
-        flip = np.einsum("ni,ni->n", centers - positions[index], normals) < 0.0
-        normals[flip] *= -1.0
+        cross = np.cross(triangles[:, 1] - triangles[:, 0], triangles[:, 2] - triangles[:, 0])
+        reversed_faces = np.einsum("ni,ni->n", cross, normals) < 0
+        triangles[reversed_faces] = triangles[reversed_faces, ::-1]
         polyhedra.append(
             CrystalPolyhedronGlyph(
                 center_angstrom=positions[index],

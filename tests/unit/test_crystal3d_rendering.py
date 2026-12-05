@@ -174,6 +174,36 @@ def test_coordination_polyhedron_is_octahedron_with_outward_normals() -> None:
     assert polyhedron.color == cpk_color("Ti")
 
 
+def test_asymmetric_neighbor_hull_has_consistent_outward_faces() -> None:
+    # All four ligands are on the +a side of Ti. A vector from Ti to the
+    # nearest face points inward, even though the hull is a valid tetrahedron.
+    template = make_octahedral_phase()
+    sites = tuple(
+        AtomicSite(label=str(i), species=species, fractional_coordinates=np.array(coords))
+        for i, (species, coords) in enumerate((
+            ("Ti", (0.2, 0.5, 0.5)),
+            ("O", (0.4, 0.4, 0.4)),
+            ("O", (0.4, 0.6, 0.4)),
+            ("O", (0.4, 0.5, 0.6)),
+            ("O", (0.6, 0.5, 0.5)),
+        ))
+    )
+    phase = Phase(
+        "one-sided shell",
+        lattice=template.lattice,
+        symmetry=template.symmetry,
+        crystal_frame=template.crystal_frame,
+        unit_cell=UnitCell(lattice=template.lattice, sites=sites),
+    )
+    (hull,) = build_crystal_scene(phase, polyhedra_species=("Ti",)).polyhedra
+    faces = hull.triangles_angstrom
+    assert len(faces) == 4
+    interior = faces.mean(axis=(0, 1))
+    assert np.all(np.sum((faces.mean(axis=1) - interior) * hull.face_normals, axis=1) > 0)
+    cross = np.cross(faces[:, 1] - faces[:, 0], faces[:, 2] - faces[:, 0])
+    np.testing.assert_allclose(cross / np.linalg.norm(cross, axis=1)[:, None], hull.face_normals)
+
+
 def test_polyhedra_skip_low_coordination_centers() -> None:
     scene = build_crystal_scene(make_two_species_phase(), polyhedra_species=("Na",))
     assert scene.polyhedra == ()

@@ -22,6 +22,11 @@ latest entry and Git history. Commit each verified increment and push to main.
    and orientation-relationship tests.
 2. Audit the hull construction for degenerate and boundary environments,
    including the direction of surface normals.
+   **Verified and fixed after viewer commit `ff6033f`.** A one-sided ligand
+   tetrahedron reproduced an inward-facing normal. Use the facet normal from
+   Qhull and orient triangle winding consistently. The new case failed before
+   the fix and passed afterward alongside 94 existing viewer/render checks.
+   Ruff and mypy passed.
 3. Review remaining subsystems by scientific workflow, starting with orientation
    relationships and diffraction. Record reproductions, reference cases,
    teaching implications and targeted checks as each area is covered.
