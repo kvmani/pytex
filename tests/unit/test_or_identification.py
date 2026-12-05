@@ -113,3 +113,11 @@ def test_identification_validates_inputs() -> None:
         identify_orientation_relationship(
             children, np.empty((0, 2), dtype=np.int64), _catalog()
         )
+    for invalid in ([[0.5, 1]], [[np.nan, 1]], [[False, True]]):
+        with pytest.raises(ValueError, match="indices must be integers"):
+            identify_orientation_relationship(children, invalid, _catalog())
+    with pytest.raises(ValueError, match="shape"):
+        identify_orientation_relationship(children, [[0, 1, 2, 3]], _catalog())
+    candidate = _catalog()[0]
+    with pytest.raises(ValueError, match="unique names"):
+        identify_orientation_relationship(children, edges, (candidate, candidate))

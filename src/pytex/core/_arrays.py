@@ -44,6 +44,25 @@ def as_int_array(
     return freeze_array(array)
 
 
+def grain_adjacency(values: ArrayLike, grain_count: int) -> IntArray:
+    """Validate child-grain index pairs before converting them to integer indices."""
+    pairs = np.asarray(values)
+    if pairs.ndim == 1 and pairs.size % 2 == 0:
+        pairs = pairs.reshape(-1, 2)
+    _validate_shape(pairs, (None, 2))
+    if pairs.size:
+        if pairs.dtype.kind not in "iuf" or (
+            pairs.dtype.kind == "f"
+            and (not np.all(np.isfinite(pairs)) or np.any(pairs != np.floor(pairs)))
+        ):
+            raise ValueError("adjacency indices must be integers.")
+        if pairs.min() < 0 or pairs.max() >= grain_count:
+            raise ValueError("adjacency indices must reference child_orientations entries.")
+        if np.any(pairs[:, 0] == pairs[:, 1]):
+            raise ValueError("adjacency must not contain self-edges.")
+    return as_int_array(pairs.copy())
+
+
 def as_str_tuple(values: Iterable[str]) -> tuple[str, ...]:
     return tuple(str(value) for value in values)
 

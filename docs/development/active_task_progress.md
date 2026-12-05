@@ -37,7 +37,22 @@ latest entry and Git history. Commit each verified increment and push to main.
    structure-factor documentation to include occupancy and isotropic thermal attenuation
    already exercised by the Debye-Waller tests. The domain-model, thermal attenuation,
    OR characterization and OR refinement checks passed (105 tests), as did Ruff and mypy.
-   Continue with experimental OR boundary-input validation and the remaining subsystems.
+   **OR boundary inputs.** Identification, refinement and parent reconstruction
+   silently truncated fractional grain IDs and regrouped malformed 2-D tables.
+   All three now validate integer indices and pair shape before casting, with
+   existing flat pairs and empty-edge behavior preserved. Candidate names must
+   be unique so per-edge residuals cannot be overwritten by a namesake.
+   47 OR identification, refinement, reconstruction and EBSD workbench tests
+   passed. Repository-wide Ruff, mypy and the integrity check passed.
+
+**Resume here.** Diffraction and OR received targeted reviews only. Next review
+the EBSD import → grain adjacency → reconstruction path with synthetic grains of
+known topology and imported coordinates. Then check texture normalization against
+uniform and single-component reference cases. Remaining coverage includes the
+core frame/units contracts, TEM, FIB, properties, adapters, plotting and export,
+CLI and the remaining teaching workflows. For each area trace one public entry
+point through computation and output, compare with a reference case, record
+reproducible findings and checks here, and push each substantial change.
 
 ## Derivation follow-ups: Kearns, texture, EBSD OR, CBED, HRTEM, theory note, report font — COMPLETE (2026-12-03)
 

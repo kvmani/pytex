@@ -18,7 +18,7 @@ from dataclasses import dataclass
 import numpy as np
 from numpy.typing import ArrayLike
 
-from pytex.core._arrays import as_int_array
+from pytex.core._arrays import grain_adjacency
 from pytex.core.orientation import OrientationSet
 from pytex.core.provenance import ProvenanceRecord
 from pytex.core.transformation import (
@@ -134,6 +134,8 @@ def identify_orientation_relationship(
         raise ValueError("identify_orientation_relationship requires candidates.")
     from pytex.core.lattice import phases_semantically_match
 
+    if len({candidate.name for candidate in candidates}) != len(candidates):
+        raise ValueError("Orientation relationship candidates must have unique names.")
     for candidate in candidates:
         if not phases_semantically_match(
             child_orientations.phase, candidate.child_phase
@@ -142,14 +144,9 @@ def identify_orientation_relationship(
                 f"child_orientations.phase must match candidate '{candidate.name}' "
                 "child phase."
             )
-    edges = as_int_array(np.asarray(adjacency, dtype=np.int64).reshape(-1, 2), shape=(None, 2))
+    edges = grain_adjacency(adjacency, len(child_orientations))
     if edges.shape[0] == 0:
         raise ValueError("identify_orientation_relationship requires at least one edge.")
-    grain_count = len(child_orientations)
-    if edges.min() < 0 or edges.max() >= grain_count:
-        raise ValueError("adjacency indices must reference child_orientations entries.")
-    if np.any(edges[:, 0] == edges[:, 1]):
-        raise ValueError("adjacency must not contain self-edges.")
     child_matrices = child_orientations.as_matrices()
     relatives = np.einsum(
         "eji,ejk->eik",

@@ -21,7 +21,7 @@ import numpy as np
 from numpy.typing import ArrayLike
 from scipy.optimize import least_squares
 
-from pytex.core._arrays import as_int_array
+from pytex.core._arrays import grain_adjacency
 from pytex.core.orientation import OrientationSet, Rotation
 from pytex.core.provenance import ProvenanceRecord
 from pytex.core.transformation import (
@@ -197,18 +197,11 @@ def refine_orientation_relationship_from_boundaries(
 
     if not phases_semantically_match(child_orientations.phase, nominal.child_phase):
         raise ValueError("child_orientations.phase must match nominal.child_phase.")
-    edges = as_int_array(
-        np.asarray(adjacency, dtype=np.int64).reshape(-1, 2), shape=(None, 2)
-    )
+    edges = grain_adjacency(adjacency, len(child_orientations))
     if edges.shape[0] == 0:
         raise ValueError(
             "refine_orientation_relationship_from_boundaries requires at least one edge."
         )
-    grain_count = len(child_orientations)
-    if edges.min() < 0 or edges.max() >= grain_count:
-        raise ValueError("adjacency indices must reference child_orientations entries.")
-    if np.any(edges[:, 0] == edges[:, 1]):
-        raise ValueError("adjacency must not contain self-edges.")
     child_matrices = child_orientations.as_matrices()
     relatives = np.einsum(
         "eji,ejk->eik",

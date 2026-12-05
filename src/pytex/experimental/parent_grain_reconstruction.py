@@ -17,7 +17,7 @@ from dataclasses import dataclass
 import numpy as np
 from numpy.typing import ArrayLike
 
-from pytex.core._arrays import as_int_array
+from pytex.core._arrays import grain_adjacency
 from pytex.core.lattice import phases_semantically_match
 from pytex.core.orientation import (
     OrientationSet,
@@ -382,11 +382,7 @@ def reconstruct_parent_grains(
     grain_count = len(child_orientations)
     if grain_count == 0:
         raise ValueError("reconstruct_parent_grains requires at least one child grain.")
-    edges = as_int_array(np.asarray(adjacency, dtype=np.int64).reshape(-1, 2), shape=(None, 2))
-    if edges.size and (edges.min() < 0 or edges.max() >= grain_count):
-        raise ValueError("adjacency indices must reference child_orientations entries.")
-    if np.any(edges[:, 0] == edges[:, 1]):
-        raise ValueError("adjacency must not contain self-edges.")
+    edges = grain_adjacency(adjacency, len(child_orientations))
     if not np.isfinite(tolerance_deg) or tolerance_deg <= 0.0:
         raise ValueError("tolerance_deg must be positive and finite.")
 
