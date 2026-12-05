@@ -598,6 +598,7 @@ export function mount(context) {
     const scene = state.scene;
     frame.setStatus(
       `${scene.atoms.length} atoms · ${scene.bonds.length} bonds · ` +
+        (state.result.inputs.render_style === 'polyhedral' ? `${scene.polyhedra.length} polyhedra · ` : '') +
         `${scene.planes.length} planes · ${scene.directions.length} directions · ` +
         `drag to rotate, scroll to zoom`,
     );
@@ -849,6 +850,24 @@ export function renderScene(scene, camera, frame, appearance) {
         'stroke-opacity': edge.opacity ?? appearance.cellOpacity,
       }),
     });
+  }
+
+  for (const hull of scene.polyhedra ?? []) {
+    for (const triangle of hull.triangles) {
+      const points = triangle.map(project);
+      items.push({
+        depth: points.reduce((sum, point) => sum + point.depth, 0) / points.length,
+        node: svg('polygon', {
+          'data-polyhedron': hull.species,
+          points: points.map(({ x, y }) => `${x},${y}`).join(' '),
+          fill: hull.color,
+          'fill-opacity': hull.alpha,
+          stroke: hull.edge_color,
+          'stroke-width': hull.edge_width,
+        }),
+        row: { 'Coordination centre': hull.species, 'Centre (Å)': hull.center.join(', ') },
+      });
+    }
   }
 
   for (const plane of appearance.showPlanes ? scene.planes : []) {

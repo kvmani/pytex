@@ -14,6 +14,12 @@ latest entry and Git history. Commit each verified increment and push to main.
    but the workbench scene payload drops them. Carry the existing geometry to
    the browser, verify rotation and the reference geometry, and document how
    the neighbor cutoff and displayed extent affect interpretation.
+   **Landed in the viewer commit with this entry.** The browser draws each hull face
+   in camera depth order. Verified the six axial neighbors and eight faces of the
+   interior NaCl octahedron, rotation in Chromium and switching back to ball-and-stick.
+   94 targeted Python tests and one browser regression passed. Ruff, repository
+   integrity and mypy (212 files) passed. Onboarding also passed 9 CLI, adapter
+   and orientation-relationship tests.
 2. Audit the hull construction for degenerate and boundary environments,
    including the direction of surface normals.
 3. Review remaining subsystems by scientific workflow, starting with orientation

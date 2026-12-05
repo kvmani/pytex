@@ -84,7 +84,7 @@ _RENDER_STYLES = (
     (
         "polyhedral",
         "Polyhedral",
-        "Coordination polyhedra instead of individual bonds. The mineralogist's view.",
+        "Show the convex hull of nearby atoms around each eligible site.",
     ),
 )
 
@@ -882,6 +882,18 @@ def scene_payload(
     return {
         "atoms": atoms,
         "bonds": bonds,
+        "polyhedra": [
+            {
+                "species": hull.center_species,
+                "center": hull.center_angstrom.tolist(),
+                "triangles": hull.triangles_angstrom.tolist(),
+                "color": hull.color,
+                "alpha": hull.alpha,
+                "edge_color": hull.edge_color,
+                "edge_width": hull.edge_width,
+            }
+            for hull in scene.polyhedra
+        ],
         "cell_edges": cell_edges,
         "planes": planes,
         "directions": directions,

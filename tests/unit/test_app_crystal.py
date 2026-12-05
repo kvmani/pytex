@@ -48,6 +48,20 @@ class TestScene:
         species = {atom["species"] for atom in payload["atoms"]}
         assert species == {"Na", "Cl"}
 
+    def test_rock_salt_interior_site_has_an_octahedral_shell(self) -> None:
+        payload = scene(phase={"builtin": "nacl"}, render_style="polyhedral")
+        central, = (
+            hull for hull in payload["polyhedra"] if np.allclose(hull["center"], payload["centre"])
+        )
+        faces = np.asarray(central["triangles"])
+        assert faces.shape == (8, 3, 3)
+        vertices = np.unique(faces.reshape(-1, 3), axis=0)
+        offsets = (vertices - central["center"]) / (builtin_phase("nacl").a / 2)
+        expected = np.concatenate([np.eye(3), -np.eye(3)])
+        assert len(vertices) == 6
+        assert all(np.any(np.all(np.isclose(offsets, vector), axis=1)) for vector in expected)
+        assert scene(phase={"builtin": "nacl"})["polyhedra"] == []
+
     def test_the_scene_bounds_enclose_every_atom(self) -> None:
         payload = scene(phase={"builtin": "nacl"})
         lower, upper = np.asarray(payload["bounds"])

@@ -27,6 +27,19 @@ crystallographic direction overlays.
   finish, studio-light direction and strengths, highlight sharpness, and depth cue; the same
   properties are validated and forwarded to publication export
 
+## Inspect coordination polyhedra
+
+In **Crystal Viewer**, choose the rock-salt phase, select **Style → Polyhedral**,
+and click **Build structure**. Rotate the structure to inspect the six opposite-ion
+neighbors around the interior site. They lie along the three cubic axes at half
+the cell edge length and form an octahedron with eight triangular faces.
+
+The viewer and publication export use the same convex hull of displayed neighbors
+within the sum of covalent radii plus the bond tolerance. This geometric rule can
+include additional shells if the tolerance is too large. At a display boundary
+neighbors can be missing. Increase the repeat counts and inspect an interior site
+when identifying coordination. Coplanar neighbors cannot enclose a volume.
+
 ## Scientific Model
 
 The viewer is built from the canonical PyTex structure model:

@@ -3376,6 +3376,22 @@ async function turnTheStructure(page) {
   await page.mouse.up();
 }
 
+test('polyhedral style draws coordination faces that rotate with the crystal', async ({ page }) => {
+  const errors = await openWorkbench(page);
+  const style = page.getByRole('combobox', { name: /^Style\b/ });
+  await style.selectOption('polyhedral');
+  await page.getByRole('button', { name: 'Build structure' }).click();
+  const face = page.locator('#stage polygon[data-polyhedron]').first();
+  await expect(face).toBeVisible();
+  const initial = await face.getAttribute('points');
+  await turnTheStructure(page);
+  await expect(face).not.toHaveAttribute('points', initial);
+  await style.selectOption('ball_and_stick');
+  await page.getByRole('button', { name: 'Build structure' }).click();
+  await expect(face).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
 test('turns the pole figure with the crystal', async ({ page }) => {
   const browserErrors = await openWorkbench(page);
   const dock = page.locator('.orient');
