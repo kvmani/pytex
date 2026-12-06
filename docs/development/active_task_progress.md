@@ -449,15 +449,34 @@ property figures saved as PNG. No dedicated GAM workbench or export
 surface currently consumes these methods. 188 targeted Python tests,
 Ruff, mypy on 212 files, repository integrity and strict Sphinx passed.
 
+**Small-grain cleanup (2026-12-06, Codex Cloud).** The cleanup
+previously stopped at the smallest grain if it had no admissible
+merge. `merge_small_grains` now selects the smallest grain below
+the cutoff with a shared same-phase neighbour edge and applies
+each merge to the current labels. An unmergeable grain stays in
+the result. One-step mode and iteration caps count successful
+merges. Each merge removes one grain, so the uncapped method
+terminates when no eligible small grain remains.
+
+In planted rectangular and masked coordinate-graph rows, cleanup
+merged two independent singleton grains with their respective
+three-point neighbours. Three ineligible singleton grains survived
+in each case, including one isolated by a gap despite matching
+phase and orientation in the masked case. The zero and one-merge
+caps, deterministic size-tie order, repeatability, and fixed-point
+idempotence passed. 154 targeted Python tests, including the pinned
+EBSD reference cases and repository integrity, passed. Ruff, mypy
+on 212 files and strict Sphinx passed.
+
 **Resume here.** Measured recovery and MTEX parity are open. Obtain a
 licensed, checksummed parent/child frame pair, their registration and
 indexed overlap mask, independent parent assignments and orientations
 from the measured parent, and a frozen external reconstruction with
 version, settings, frame conventions and pixel or grain correspondence.
-The next independent check is small-grain cleanup. Verify whether an
-unmergeable smallest grain ends cleanup while other small grains still
-have eligible same-phase neighbours. Preserve phase boundaries and test
-both single-merge and fixed-point behavior.
+The next independent check is majority smoothing. Use a planted
+one-pixel bridge to check whether a label change disconnects a grain,
+and verify how the remaining connected components are counted in
+grain statistics. Preserve phase boundaries and observed adjacency.
 
 ## Derivation follow-ups: Kearns, texture, EBSD OR, CBED, HRTEM, theory note, report font — COMPLETE (2026-12-03)
 

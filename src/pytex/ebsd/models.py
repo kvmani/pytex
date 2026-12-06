@@ -1743,21 +1743,21 @@ class GrainSegmentation:
 
         Method
         ------
-        Repeatedly takes the smallest grain below ``min_size`` and merges it
-        into the neighbour with which it shares the most boundary faces, using
-        the lower mean misorientation and then the lower grain id to break ties.
-        Deterministic by construction. Merging can push a grain over the
-        threshold, which is why the default runs to a fixed point.
+        Select the smallest grain below ``min_size`` with a same-phase
+        neighbour, breaking size ties by grain id. Merge it into the
+        same-phase neighbour with the most shared neighbour pairs. Break
+        target ties by lower mean misorientation, then by grain id. Grains
+        without an eligible neighbour remain in the segmentation.
 
         Parameters
         ----------
         min_size : int
-            Minimum member-pixel count a grain must have to survive.
+            Consider grains with fewer than this many member pixels.
         until_stable : bool
-            Repeat until no grain is below the threshold (default). ``False``
-            performs a single merge.
+            Repeat until no eligible small grain remains (default). ``False``
+            performs at most one merge.
         max_iterations : int, optional
-            Hard cap on merge steps, as a guard on pathological maps.
+            Hard cap on successful merges.
 
         Returns
         -------
@@ -1769,39 +1769,41 @@ class GrainSegmentation:
             raise ValueError("min_size must be strictly positive.")
         if min_size <= 1:
             return self
-        labels = np.array(self.labels, copy=True)
+        labels = self.labels
+        neighbor_pairs: np.ndarray | None = None
         iterations = 0
         while True:
-            if max_iterations is not None and iterations >= max_iterations:
-                return self.crystal_map._segmentation_from_labels(
-                    labels,
-                    max_misorientation_deg=self.max_misorientation_deg,
-                    symmetry_aware=self.symmetry_aware,
-                    connectivity=self.connectivity,
-                )
             current = self.crystal_map._segmentation_from_labels(
                 labels,
                 max_misorientation_deg=self.max_misorientation_deg,
                 symmetry_aware=self.symmetry_aware,
                 connectivity=self.connectivity,
             )
-            small_grains = sorted(
-                (grain for grain in current.grains if grain.size < min_size),
-                key=lambda grain: (grain.size, grain.grain_id),
-            )
+            if max_iterations is not None and iterations >= max_iterations:
+                return current
+            if not until_stable and iterations > 0:
+                return current
+            small_grains = [grain for grain in current.grains if grain.size < min_size]
             if not small_grains:
                 return current
-            grain = small_grains[0]
+            if neighbor_pairs is None:
+                neighbor_pairs = self.crystal_map.neighbor_pairs(connectivity=self.connectivity)
+                same_phase = self.crystal_map._same_phase_pair_mask(neighbor_pairs)
+                neighbor_pairs = neighbor_pairs[same_phase]
+            pair_labels = current.labels[neighbor_pairs]
+            boundary_mask = pair_labels[:, 0] != pair_labels[:, 1]
+            adjacent_labels = set(pair_labels[boundary_mask].ravel())
+            grain = min(
+                (candidate for candidate in small_grains if candidate.grain_id in adjacent_labels),
+                key=lambda grain: (grain.size, grain.grain_id),
+                default=None,
+            )
+            if grain is None:
+                return current
             adjacency: dict[int, tuple[int, float]] = {}
-            neighbor_pairs = current.crystal_map.neighbor_pairs(connectivity=current.connectivity)
-            neighbor_pairs = neighbor_pairs[
-                current.crystal_map._same_phase_pair_mask(neighbor_pairs)
-            ]
-            for left_index, right_index in neighbor_pairs:
+            for left_index, right_index in neighbor_pairs[boundary_mask]:
                 left_label = int(current.labels[int(left_index)])
                 right_label = int(current.labels[int(right_index)])
-                if left_label == right_label:
-                    continue
                 if left_label == grain.grain_id:
                     target_label = right_label
                     source_index = int(left_index)
@@ -1822,8 +1824,6 @@ class GrainSegmentation:
                 )
                 count, total = adjacency.get(target_label, (0, 0.0))
                 adjacency[target_label] = (count + 1, total + misorientation_deg)
-            if not adjacency:
-                return current
             target_label = min(
                 adjacency,
                 key=lambda label: (
@@ -1832,15 +1832,9 @@ class GrainSegmentation:
                     label,
                 ),
             )
-            labels[current.labels == grain.grain_id] = target_label
+            labels = current.labels.copy()
+            labels[grain.member_indices] = target_label
             iterations += 1
-            if not until_stable:
-                return self.crystal_map._segmentation_from_labels(
-                    labels,
-                    max_misorientation_deg=self.max_misorientation_deg,
-                    symmetry_aware=self.symmetry_aware,
-                    connectivity=self.connectivity,
-                )
 
 
 @dataclass(frozen=True, slots=True)

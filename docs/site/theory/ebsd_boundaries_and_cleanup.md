@@ -1,6 +1,6 @@
 # EBSD Grain Boundaries And Cleanup Foundations
 
-This note records the initial PyTex definition of grain-boundary extraction and small-grain cleanup on regular EBSD grids.
+This note describes grain-boundary extraction and small-grain cleanup on EBSD neighbour graphs.
 
 ## Boundary Extraction
 
@@ -12,14 +12,16 @@ PyTex can aggregate the boundary network into a grain graph by grouping boundary
 
 ## Cleanup Rule
 
-Small-grain cleanup currently merges the smallest grain below a user-defined size threshold into an adjacent grain chosen by:
+Small-grain cleanup selects the smallest grain below the size threshold that shares a same-phase neighbour edge with another grain. Equal-size candidates are selected in grain-id order. The target is chosen by:
 
-1. highest shared boundary count,
+1. highest count of shared same-phase neighbour pairs,
 2. lowest mean boundary misorientation as a tie-breaker,
 3. lowest grain id as a final deterministic tie-breaker.
+
+Grains without a same-phase neighbour remain in the result. This includes grains bounded only by other phases or isolated by scan gaps. By default cleanup continues while any eligible small grain remains. Each successful merge reduces the grain count by one. `until_stable=False` performs at most one merge and `max_iterations` caps the number of successful merges. The rule uses the segmentation's first-shell topology and can absorb adjacent grains separated by an angle above the original segmentation cutoff.
 
 ## Current Limits
 
 - No graph simplification or boundary clustering is implemented yet.
 - No curvature, length, or boundary-plane attributes are computed yet.
-- Cleanup does not yet use confidence or phase metadata.
+- Confidence scores are outside the cleanup rule.

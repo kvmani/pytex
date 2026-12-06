@@ -130,6 +130,60 @@ def test_multiphase_segmentation_does_not_merge_across_phase_boundaries() -> Non
     assert np.array_equal(segmentation.labels, np.array([0, 0, 1, 1], dtype=np.int64))
 
 
+@pytest.mark.parametrize("masked", [False, True], ids=["raster", "gap"])
+def test_merge_small_grains_skips_unmergeable_grains(masked: bool) -> None:
+    crystal, specimen = _foundation()
+    fcc = _phase("fcc_demo", "m-3m", 3.5)
+    bcc = _phase("bcc_demo", "m-3m", 2.9)
+    x = np.arange(11, dtype=float)
+    phase_ids = np.array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1])
+    if masked:
+        # The last point has the same phase and orientation as point 9,
+        # but the missing position at x=10 disconnects them.
+        x[-1] = 11.0
+        phase_ids[-1] = 0
+    angles = [0, 0, 0, 0, 10, 10, 10, 0, 0, 0, 0]
+    crystal_map = CrystalMap(
+        coordinates=np.column_stack((x, np.zeros_like(x))),
+        orientations=OrientationSet.from_euler_angles(
+            [[angle, 0, 0] for angle in angles], crystal_frame=crystal, specimen_frame=specimen
+        ),
+        map_frame=specimen,
+        phase_entries=(
+            CrystalMapPhase(phase_id=0, name=fcc.name, symmetry=fcc.symmetry, phase=fcc),
+            CrystalMapPhase(phase_id=1, name=bcc.name, symmetry=bcc.symmetry, phase=bcc),
+        ),
+        phase_ids=phase_ids,
+        grid_shape=None if masked else (1, len(x)),
+        step_sizes=(1.0, 1.0),
+    )
+    expected_pairs = [[i, i + 1] for i in range(9 if masked else 10)]
+    np.testing.assert_array_equal(crystal_map.neighbor_pairs(connectivity=4), expected_pairs)
+    segmentation = crystal_map.segment_grains(
+        max_misorientation_deg=5.0, connectivity=4, symmetry_aware=False
+    )
+
+    # Only points 4 and 6 can merge, with the three-point grains to their
+    # left and right respectively. They tie in size, so point 4 goes first.
+    original_labels = [0, 1, 1, 1, 2, 3, 4, 5, 5, 5, 6]
+    one_merge_labels = [0, 1, 1, 1, 1, 2, 3, 4, 4, 4, 5]
+    stable_labels = [0, 1, 1, 1, 1, 2, 3, 3, 3, 3, 4]
+    np.testing.assert_array_equal(segmentation.labels, original_labels)
+    skipped = segmentation.merge_small_grains(min_size=3, max_iterations=0)
+    single = segmentation.merge_small_grains(min_size=3, until_stable=False)
+    capped = segmentation.merge_small_grains(min_size=3, max_iterations=1)
+    stable = segmentation.merge_small_grains(min_size=3)
+    np.testing.assert_array_equal(skipped.labels, original_labels)
+    np.testing.assert_array_equal(single.labels, one_merge_labels)
+    np.testing.assert_array_equal(capped.labels, one_merge_labels)
+    np.testing.assert_array_equal(stable.labels, stable_labels)
+    assert stable.crystal_map is crystal_map
+    assert [grain.size for grain in stable.grains] == [1, 4, 1, 4, 1]
+    np.testing.assert_array_equal(stable.merge_small_grains(min_size=3).labels, stable_labels)
+    np.testing.assert_array_equal(segmentation.merge_small_grains(min_size=3).labels, stable_labels)
+    np.testing.assert_array_equal(segmentation.labels, original_labels)
+
+
 @pytest.mark.parametrize("step_sizes", [None, (0.8, 0.8)], ids=["inferred", "off-lattice"])
 def test_neighbor_graph_supports_irregular_coordinate_mode(
     step_sizes: tuple[float, float] | None,
