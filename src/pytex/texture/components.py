@@ -18,7 +18,7 @@ from pytex.core.frames import ReferenceFrame
 from pytex.core.lattice import Phase
 from pytex.core.orientation import Orientation, OrientationSet, Rotation
 from pytex.core.symmetry import SymmetrySpec
-from pytex.texture.models import ODF, KernelSpec
+from pytex.texture.models import ODF, KernelSpec, _project_onto_simplex
 
 ODF_COMPONENT_FIT_SCHEMA = "pytex.texture.odf_component_fit"
 
@@ -386,7 +386,10 @@ def fit_odf_components(
     def gradient(coefficients: np.ndarray) -> np.ndarray:
         return np.asarray(design.T @ (design @ coefficients - observed), dtype=np.float64)
 
-    initial = np.full(parameter_count, 1.0 / parameter_count, dtype=np.float64)
+    # An exact mixture already solves the unconstrained linear problem.
+    # Start on the simplex close to that fit so the absolute stopping
+    # tolerance does not discard precision in its density residual.
+    initial = _project_onto_simplex(np.linalg.lstsq(design, observed, rcond=None)[0])
     solution = minimize(
         objective,
         initial,

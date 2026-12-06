@@ -105,6 +105,13 @@ was applied. Scalar and batch constructors now reject reflections, nonfinite
 data and out-of-tolerance strain; 421 orientation, frame, point group, angular
 accuracy and transformation checks passed. Ruff and mypy passed.
 
+**Exact texture mixtures.** The full Python run reported three failures (9338
+passed, 21 skipped). One was an excessive residual for the exact cube/Goss
+mixture. The constrained optimizer now starts from the linear least-squares
+estimate projected onto the fraction simplex. It retains nonnegative fractions
+summing to one. All four component fitting tests, Ruff and mypy passed.
+The other two failures were stale generated documentation; see the follow-up.
+
 **Resume here.** Diffraction and OR received targeted reviews only. Next review
 the EBSD import → grain adjacency → reconstruction path with synthetic grains of
 known topology and imported coordinates. Then check texture normalization against
