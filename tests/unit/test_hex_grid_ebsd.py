@@ -124,6 +124,108 @@ def test_hex_topology_invariants_and_explicit_connectivity_errors() -> None:
         crystal_map._require_regular_2d_grid()
 
 
+@pytest.mark.parametrize(
+    ("removed", "expected_pairs", "expected_sizes"),
+    [
+        (
+            (3,),
+            [(0, 1), (1, 2), (1, 4), (2, 4), (4, 6), (4, 7), (5, 6), (6, 7)],
+            [7],
+        ),
+        ((3, 4), [(0, 1), (1, 2), (5, 6), (6, 7)], [3, 3]),
+        ((1, 3, 4), [(5, 6), (6, 7)], [1, 1, 3]),
+        ((0, 1, 2), [(3, 4), (3, 5), (3, 6), (4, 6), (4, 7), (5, 6), (6, 7)], [5]),
+    ],
+    ids=["one-hole", "missing-row", "missing-row-and-column-contact", "odd-row-origin"],
+)
+@pytest.mark.parametrize("method", ["select-points", "ang-import"])
+def test_masked_hex_graph_retains_only_observed_contacts(
+    tmp_path: Path,
+    removed: tuple[int, ...],
+    expected_pairs: list[tuple[int, int]],
+    expected_sizes: list[int],
+    method: str,
+) -> None:
+    full = read_ang(_FIXTURE).crystal_map
+    keep = ~np.isin(np.arange(len(full.orientations)), removed)
+    observed = np.flatnonzero(keep)
+    if method == "ang-import":
+        lines = _FIXTURE.read_text(encoding="utf-8").splitlines()
+        headers = [line for line in lines if line.startswith("#")]
+        # With multiple declared phases, 0 does not identify a phase.
+        headers += ["# Phase 2", "# MaterialName: Zirconium", "# Symmetry: 62"]
+        rows = []
+        for cell, line in enumerate(line for line in lines if not line.startswith("#")):
+            columns = line.split()
+            columns[7] = "1" if keep[cell] else "0"
+            columns[5] = str(60 + cell)
+            rows.append(" ".join(columns))
+        path = tmp_path / "masked.ang"
+        path.write_text("\n".join(headers + rows) + "\n", encoding="utf-8")
+        scan = read_ang(path)
+        crystal_map = scan.crystal_map
+        assert scan.header_metadata["GRID"] == "HexGrid"
+        assert scan.manifest.metadata["dropped_unindexed_points"] == str(len(removed))
+        assert_array_equal(crystal_map.phase_ids, np.ones(len(observed), dtype=int))
+        assert_array_equal(crystal_map.get_property("image_quality"), 60 + observed)
+    else:
+        crystal_map = full.select_points(keep)
+        assert_array_equal(crystal_map.get_property("image_quality"), np.full(len(observed), 60))
+
+    restored = from_json_contract(to_json_contract(crystal_map))
+    assert isinstance(restored, CrystalMap)
+    assert_array_equal(restored.coordinates, full.coordinates[keep])
+    assert restored.provenance is not None
+    assert restored.provenance == crystal_map.provenance
+    assert restored.provenance.metadata["grid"] == "HexGrid"
+    assert restored.provenance.metadata["ncols_odd"] == "3"
+    drops = len(removed) if method == "ang-import" else 0
+    assert restored.provenance.metadata["dropped_unindexed_points"] == str(drops)
+    assert restored.grid_kind == "hexagonal"
+    assert restored.grid_shape is None and restored.row_lengths is None
+    assert restored.step_sizes == full.step_sizes
+
+    graph = restored.neighbor_graph()
+    assert graph.mode == "hexagonal_grid" and graph.connectivity == 6
+    assert_array_equal(observed[graph.pairs], expected_pairs)
+    assert_allclose(graph.distances, 1.0, atol=5e-10)
+    segmentation = restored.segment_grains(max_misorientation_deg=7.0)
+    assert sorted(segmentation.grain_sizes().values()) == expected_sizes
+    if method == "ang-import":
+        # Exercise a phase subset that actually drops an additional point.
+        assert restored.phase_ids is not None
+        phase_ids = restored.phase_ids.copy()
+        phase_ids[-1] = 2
+        phase_map = replace(restored, phase_ids=phase_ids).select_phase(1)
+        phase_pairs = [pair for pair in expected_pairs if pair[1] != observed[-1]]
+        assert phase_map.grid_kind == "hexagonal"
+        assert_array_equal(observed[:-1][phase_map.neighbor_pairs()], phase_pairs)
+    if 3 in removed and 4 in removed:
+        second_shell = observed[restored.neighbor_graph(order=2).pairs]
+        assert all((left < 3) == (right < 3) for left, right in second_shell)
+        if 1 in removed:
+            assert not np.any(second_shell < 3)
+
+
+def test_masked_hex_requires_established_lattice_for_default_adjacency() -> None:
+    full = read_ang(_FIXTURE).crystal_map
+    partial = full.select_points(np.arange(len(full.orientations)) != 3)
+    aligned = partial.coordinates.copy()
+    aligned[3, 0] = 1.0  # On the pitch grid, but aligned with the even row.
+    off_lattice = partial.coordinates.copy()
+    off_lattice[3, 0] += 0.1
+    for uncertain in (
+        replace(partial, step_sizes=None),
+        replace(partial, coordinates=aligned),
+        replace(partial, coordinates=off_lattice),
+    ):
+        with pytest.raises(ValueError, match="requires distinct coordinates"):
+            uncertain.neighbor_graph()
+        assert uncertain.neighbor_graph(max_distance=1.0).mode == "coordinate_radius"
+    with pytest.raises(ValueError, match="require a 2D grid_shape"):
+        partial.property_map("image_quality")
+
+
 def test_hex_kam_plot_uses_measured_coordinates() -> None:
     import matplotlib.pyplot as plt
 

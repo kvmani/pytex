@@ -301,14 +301,33 @@ provenance. Off-lattice and explicit-radius behavior were checked
 separately. 210 targeted tests, Ruff, mypy on 212 files, repository
 integrity and a strict Sphinx build passed.
 
+**Masked staggered ANG (2026-12-06, Codex Cloud).** Compared four
+masks on the hand-enumerated 3/2/3-row fixture through filtered ANG
+import, point selection, phase selection and JSON reload. PyTex
+previously discarded the six-neighbour topology when any points
+were removed. The map now retains its hexagonal grid kind and builds
+contacts between observed cells where the coordinates fit the
+declared lattice. One missing cell left one seven-point grain.
+Removing the middle row left two independent three-point grains.
+Removing a middle pixel from the top row as well left two isolated
+points and the intact bottom grain. The relabelled origin after
+removing the top row preserved the expected staggered contacts.
+Step sizes, phase IDs, point properties, source metadata and the
+import's dropped-pixel count survived reload. The default graph
+raises if the declared steps are unavailable or the coordinates do
+not establish a distinct staggered lattice. An explicit radius
+remains available. 219 targeted tests, Ruff, mypy on 212 files,
+repository integrity and a strict Sphinx build passed.
+
 **Resume here.** Measured recovery and MTEX parity are open. Obtain a
 licensed, checksummed parent/child frame pair, their registration and
 indexed overlap mask, independent parent assignments and orientations
 from the measured parent, and a frozen external reconstruction with
 version, settings, frame conventions and pixel or grain correspondence.
-The next independent check is a masked staggered ANG scan. Verify
-which six-neighbor contacts can be recovered after unindexed points
-are dropped and whether a severed region stays separate.
+The next independent check is the single-phase ANG import convention
+for unindexed rows. Verify an unambiguous sentinel against documented
+format evidence or a licensed fixture before altering phase filtering.
+The existing single-phase fixture uses phase zero for valid points.
 
 ## Derivation follow-ups: Kearns, texture, EBSD OR, CBED, HRTEM, theory note, report font — COMPLETE (2026-12-03)
 

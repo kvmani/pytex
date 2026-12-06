@@ -56,9 +56,10 @@ kam = crystal_map.kernel_average_misorientation_deg(
 )
 ```
 
-For `grid_kind="hexagonal"`, the default follows the exact six-neighbour logical-row graph and the
-result remains a flat value per measured point. If neither rectangular nor hexagonal topology is
-available, PyTex falls back to graph mode and infers a neighborhood radius from the coordinates.
+For `grid_kind="hexagonal"`, the default follows the six-neighbour graph and returns one
+value per measured point. On partial scans, the coordinates and declared steps must
+identify the observed staggered cells. If no topology or rectangular lattice can be
+established for an unstructured map, PyTex infers a neighborhood radius from the coordinates.
 
 ## Phase Semantics
 

@@ -326,22 +326,31 @@ def _coordinate_lattice_pairs(
     *,
     connectivity: int,
 ) -> np.ndarray | None:
-    """First-shell contacts on an axis-aligned rectangular lattice with holes."""
+    """First-shell contacts on an axis-aligned lattice with holes."""
 
+    hexagonal = connectivity == 6
     with np.errstate(over="ignore", invalid="ignore"):
         positions = (coordinates - coordinates[0]) / step_sizes
+        if hexagonal:
+            positions[:, 0] *= 2.0  # Adjacent rows are offset by half a column.
     if not np.all(np.isfinite(positions)):
         return None
     cells = np.rint(positions)
-    # Allow floating-point noise, with the tolerance expressed in cell units.
-    if not np.allclose(positions, cells, rtol=0.0, atol=1e-6):
+    # Staggered ANG coordinates can be rounded independently of the pitch.
+    # Tolerances are fractions of a cell, independent of the stage origin.
+    cell_atol = 1e-3 if hexagonal else 1e-6
+    if not np.allclose(positions, cells, rtol=0.0, atol=cell_atol):
         return None
     cell_indices = {(int(x), int(y)): index for index, (x, y) in enumerate(cells)}
     if len(cell_indices) != len(coordinates):
         return None
 
     offsets: tuple[tuple[int, int], ...] = ((1, 0), (0, 1))
-    if connectivity == 8:
+    if hexagonal:
+        if any((x + y) % 2 for x, y in cell_indices):
+            return None
+        offsets = ((2, 0), (-1, 1), (1, 1))
+    elif connectivity == 8:
         offsets += ((1, 1), (-1, 1))
     pairs: list[tuple[int, int]] = []
     for (x, y), left in cell_indices.items():
@@ -1192,13 +1201,12 @@ class GrainSegmentation:
     def label_grid(self) -> np.ndarray:
         """Per-pixel grain labels reshaped to the map grid.
 
-        Rectangular maps return their native shape. Hexagonal maps return a
+        Rectangular maps return their native shape. Complete hexagonal maps return a
         padded ``(n_rows, max_row_length)`` array with ``-1`` in positions that
         are not measurement points. The non-negative values are grain ids.
         """
 
-        if self.crystal_map.grid_kind == "hexagonal":
-            assert self.crystal_map.row_lengths is not None
+        if self.crystal_map.row_lengths is not None:
             labels = np.full(
                 (len(self.crystal_map.row_lengths), max(self.crystal_map.row_lengths)),
                 -1,
@@ -1836,8 +1844,10 @@ class CrystalMap:
     ----------------------
     With ``grid_shape`` set, the map is a regular rectangular raster and
     grid-shaped outputs are available. A staggered hexagonal scan instead uses
-    ``grid_kind="hexagonal"`` and ``row_lengths`` because alternating rows are
-    ragged. Without either topology the map operates in coordinate-graph mode.
+    ``grid_kind="hexagonal"`` and ``row_lengths`` when the ragged rows are
+    complete. When hexagonal rows have holes, the scan keeps its grid kind
+    and uses its coordinates and sampling steps to build the six-neighbour graph.
+    Without either topology the map operates in coordinate-graph mode.
 
     Attributes
     ----------
@@ -1860,10 +1870,11 @@ class CrystalMap:
         Logical scan topology. Existing rectangular maps infer ``"square"``
         from ``grid_shape``.
     row_lengths : tuple of int, optional
-        Number of points in each staggered row of a hexagonal scan.
+        Number of points in each staggered row of a complete hexagonal scan;
+        absent for partially observed rows.
     step_sizes : tuple of float, optional
         Physical step per axis; required for areas and diameters in specimen
-        units.
+        units and lattice-based adjacency on a partial hexagonal scan.
     acquisition_geometry, calibration_record, measurement_quality : optional
         Acquisition context, cross-checked against the orientations' frames.
     properties : Mapping[str, ArrayLike], optional
@@ -2041,9 +2052,8 @@ class CrystalMap:
                 raise ValueError(
                     "CrystalMap hexagonal topology uses row_lengths, not rectangular grid_shape."
                 )
-            if row_lengths is None:
-                raise ValueError("CrystalMap hexagonal topology requires row_lengths.")
-            _vectorized_hexagonal_grid_pairs(coordinates, row_lengths, order=1)
+            if row_lengths is not None:
+                _vectorized_hexagonal_grid_pairs(coordinates, row_lengths, order=1)
         elif row_lengths is not None:
             raise ValueError("CrystalMap.row_lengths requires grid_kind='hexagonal'.")
         object.__setattr__(self, "grid_kind", grid_kind)
@@ -2176,14 +2186,13 @@ class CrystalMap:
     def property_map(self, name: str) -> np.ndarray:
         """One auxiliary channel reshaped to the map grid.
 
-        Rectangular maps return their native shape. Hexagonal maps use a
+        Rectangular maps return their native shape. Complete hexagonal maps use a
         padded array with ``NaN`` where the shorter rows have no measurement.
         Use the flat :meth:`get_property` values for numerical reductions.
         """
 
         raw = self.get_property(name)
-        if self.grid_kind == "hexagonal":
-            assert self.row_lengths is not None
+        if self.row_lengths is not None:
             values = np.full(
                 (len(self.row_lengths), max(self.row_lengths)),
                 np.nan,
@@ -2311,8 +2320,7 @@ class CrystalMap:
         curvature and pixel-face perimeter calculations.
         """
 
-        if self.grid_kind == "hexagonal":
-            assert self.row_lengths is not None
+        if self.row_lengths is not None:
             topology = (
                 f"a staggered hexagonal scan with {len(self.row_lengths)} rows "
                 f"({', '.join(str(value) for value in self.row_lengths)} points) and "
@@ -2322,6 +2330,12 @@ class CrystalMap:
                 "Local metrics return one value per measured point; padded display arrays mark "
                 "missing row positions. Curvature/GND and pixel-face perimeter calculations "
                 "remain rectangular-grid-only."
+            )
+        elif self.grid_kind == "hexagonal":
+            topology = "a partially observed staggered hexagonal scan"
+            limits = (
+                "Six-neighbour adjacency requires coordinates on the declared sampling lattice. "
+                "Local metrics return one value per measured point."
             )
         elif self.grid_shape is not None:
             topology = (
@@ -2369,10 +2383,16 @@ class CrystalMap:
         if self.grid_shape is None and self.grid_kind is None:
             notes.append("Map is operating in graph mode rather than regular-grid mode.")
         if self.grid_kind == "hexagonal":
-            notes.append(
-                "Hexagonal topology supports neighbourhood metrics, KAM, and segmentation; "
-                "curvature/GND and pixel-face perimeters require a rectangular grid."
-            )
+            if self.row_lengths is None:
+                notes.append(
+                    "Partial hexagonal topology requires a fit to the declared sampling steps "
+                    "for six-neighbour adjacency. Grid-shaped outputs are unavailable."
+                )
+            else:
+                notes.append(
+                    "Hexagonal topology supports neighbourhood metrics, KAM, and segmentation; "
+                    "curvature/GND and pixel-face perimeters require a rectangular grid."
+                )
         return tuple(notes)
 
     def _phase_entry_by_id(self) -> dict[int, CrystalMapPhase]:
@@ -2432,7 +2452,8 @@ class CrystalMap:
         CrystalMap
             The sub-map, carrying masked property channels. Its ``grid_shape``
             is dropped to ``None`` — graph mode — unless every point was
-            selected, because a phase subset of a grid is generally not a grid.
+            selected. A hexagonal phase subset keeps its grid kind and drops
+            its complete row lengths.
 
         Raises
         ------
@@ -2472,7 +2493,7 @@ class CrystalMap:
             orientations=orientations,
             map_frame=self.map_frame,
             grid_shape=self.grid_shape if full_selection else None,
-            grid_kind=self.grid_kind if full_selection else None,
+            grid_kind=self.grid_kind if full_selection or self.grid_kind == "hexagonal" else None,
             row_lengths=self.row_lengths if full_selection else None,
             step_sizes=self.step_sizes,
             acquisition_geometry=self.acquisition_geometry,
@@ -2487,7 +2508,8 @@ class CrystalMap:
 
         Phase assignments and property channels are carried forward, masked to
         the retained points. The result drops ``grid_shape`` unless every point
-        is selected, since an arbitrary mask is generally not a full raster.
+        is selected. Partial hexagonal maps retain their grid kind and
+        sample only the observed cells.
         """
 
         mask_array = np.asarray(mask, dtype=bool)
@@ -2510,7 +2532,7 @@ class CrystalMap:
             phase_entries=self.phase_entries,
             phase_ids=phase_ids,
             grid_shape=self.grid_shape if full_selection else None,
-            grid_kind=self.grid_kind if full_selection else None,
+            grid_kind=self.grid_kind if full_selection or self.grid_kind == "hexagonal" else None,
             row_lengths=self.row_lengths if full_selection else None,
             step_sizes=self.step_sizes,
             acquisition_geometry=self.acquisition_geometry,
@@ -3081,11 +3103,13 @@ class CrystalMap:
         CoordinateNeighborGraph
             Unique unordered pairs and their distances. ``mode`` records which
             path produced them: ``"regular_grid"`` for the fast vectorized grid
-            construction, ``"hexagonal_grid"`` for staggered logical rows,
+            construction, ``"hexagonal_grid"`` for staggered hexagonal cells,
             ``"coordinate_lattice"`` when grid shape is absent but unique 2-D
             coordinates fit the declared rectangular sampling steps, or
             ``"coordinate_radius"`` for the distance-based fallback. On a
             partial lattice higher shells follow paths of observed contacts.
+            A partial hexagonal scan requires the observed coordinates to
+            fit its declared sampling steps to establish six-neighbour contacts.
         """
 
         resolved_connectivity = self.default_connectivity if connectivity is None else connectivity
@@ -3098,12 +3122,24 @@ class CrystalMap:
         if order <= 0:
             raise ValueError("order must be strictly positive.")
         if self.grid_kind == "hexagonal" and max_distance is None:
-            assert self.row_lengths is not None
-            pairs = _vectorized_hexagonal_grid_pairs(
-                self.coordinates,
-                self.row_lengths,
-                order=order,
-            )
+            if self.row_lengths is not None:
+                pairs = _vectorized_hexagonal_grid_pairs(
+                    self.coordinates,
+                    self.row_lengths,
+                    order=order,
+                )
+            else:
+                first_shell = None
+                if self.step_sizes is not None:
+                    first_shell = _coordinate_lattice_pairs(
+                        self.coordinates, self.step_sizes, connectivity=6
+                    )
+                if first_shell is None:
+                    raise ValueError(
+                        "Partial hexagonal adjacency requires distinct coordinates on the "
+                        "staggered lattice defined by the declared sampling steps."
+                    )
+                pairs = _pairs_within_graph_order(first_shell, len(self.coordinates), order=order)
             distances = np.linalg.norm(
                 self.coordinates[pairs[:, 0]] - self.coordinates[pairs[:, 1]],
                 axis=1,

@@ -30,12 +30,23 @@ extraction to share the same adjacency substrate.
 
 ## Ragged Hexagonal Rows
 
-An EDAX/TSL `HexGrid` scan alternates `NCOLS_ODD` and `NCOLS_EVEN`. PyTex stores those counts as
-`CrystalMap.row_lengths` with `grid_kind="hexagonal"`; it does not place the scan into a
-rectangular `grid_shape`, because the padded positions are not measurements. Numerical local
-metrics consequently return one value per measured point. Display helpers may return a padded
-array, using `NaN` for scalar properties and `-1` for grain labels so the absence cannot be
-mistaken for data.
+An EDAX/TSL `HexGrid` scan alternates `NCOLS_ODD` and `NCOLS_EVEN`. PyTex stores
+complete rows as `CrystalMap.row_lengths` with `grid_kind="hexagonal"`. Numerical
+local metrics return one value per measured point. Complete rows can also be
+displayed in a padded array using `NaN` for absent scalar properties and `-1`
+for absent grain labels.
+
+After point removal the map retains its grid kind but has no complete row
+lengths. PyTex checks that each observed coordinate occupies a distinct cell
+on a staggered lattice defined by `XSTEP` and `YSTEP`. The allowed placement
+error relative to the first observed point is 0.001 of a half X step and
+0.001 of a Y step. The first shell joins immediate horizontal neighbours
+and the half-step neighbours in adjacent rows. Higher shells follow paths
+through observed cells, so a missing row disconnects the rows above and
+below it. If the coordinates or steps cannot establish that lattice, the
+six-neighbour calculation raises a diagnostic. An explicit radius is
+available through `neighbor_graph(max_distance=...)` for a distance-based
+analysis. Partial scans return flat point arrays.
 
 For the analytic 3/2/3-row fixture, the first shell has five within-row edges and four edges
 across each row boundary, hence $5+4+4=13$ unique pairs. That count and a planted six-degree

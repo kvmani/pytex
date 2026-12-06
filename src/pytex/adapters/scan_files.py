@@ -255,10 +255,10 @@ def read_ang(
 
     Notes
     -----
-    If multiphase filtering drops points, the reader deliberately drops the
-    logical grid claim too: a row with holes is no longer the complete vendor
-    topology. Hexagonal curvature/GND stencils remain unsupported even though
-    graph-backed KAM and segmentation preserve the six-neighbour scan.
+    If multiphase filtering drops points, dense row lengths are omitted.
+    Hexagonal scans keep their grid kind. Graph-backed KAM and segmentation
+    use observed coordinates on the declared sampling lattice. Hexagonal
+    curvature/GND stencils remain unsupported.
     """
 
     file_path = Path(path)
@@ -338,8 +338,8 @@ def read_ang(
                 ".ang HexGrid row metadata does not match the number of data rows "
                 f"(expected {expected_count}, found {len(data)})."
             )
+        payload["grid_kind"] = "hexagonal"
         if kept_count == len(data):
-            payload["grid_kind"] = "hexagonal"
             payload["row_lengths"] = row_lengths
 
     if len(blocks) == 1:
