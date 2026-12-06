@@ -139,7 +139,9 @@ sites because one MD atom must have one element identity.
 
 The output directory contains the raw intensity tensor and axes in `hrtem_series.npz`,
 `series.csv`, the full run parameters, an explainable simulation report, individual
-common-scale PNG files, and `defocus_thickness_tableau.png`. The NPZ intensities—not the
+common-scale PNG files, and `defocus_thickness_tableau.png`. The run parameters
+record the PyTex version and both the requested defocus and the nearest
+computed defocus used for the thickness PNGs. The NPZ intensities—not the
 display-normalised PNG files—are the quantitative result. Use `--help` for residual spherical
 aberration, fifth-order aberration, focal-spread, convergence and aperture controls. For a
 strong object or a large focal spread, use `--temporal-coherence focal_integration`.

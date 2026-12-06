@@ -382,6 +382,13 @@ The HREM capability is partitioned into decoupled layers:
 
 4. **`pytex.cli`:**
    - Command-line interfaces: `pytex hrem simulate` and `pytex hrem ctf`.
+   - `pytex hrem simulate --output image.json` writes the simulation summary
+     with the source, engine and PyTex version, the image shape in row-column
+     order, and the physical extent and sampling in X-Y order.
+     Unavailable resolution estimates are stored as JSON `null`.
+   - A PNG uses the native simulation grid and embeds the same summary in
+     its `PyTex` text field. It displays scaled intensities with the largest
+     specimen Y at the top of the raster.
 
 5. **`pytex.app.services.tem_hrem` and `src/pytex/app/static/js/panels/hrem.js`:**
    - Interactive GUI submodule integrated into the TEM Analysis workspace.

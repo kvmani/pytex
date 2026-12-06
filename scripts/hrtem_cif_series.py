@@ -24,6 +24,7 @@ from pymatgen.core import Structure
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
+from pytex._version import __version__
 from pytex.diffraction.hrem import AtomicSnapshot, DoubleCorrectionMode, MicroscopeAberrations
 from pytex.diffraction.multislice import TemporalCoherence, multislice
 
@@ -41,6 +42,9 @@ class RunParameters:
     defocus_stop_angstrom: float
     defocus_step_angstrom: float
     thickness_count: int
+    requested_thickness_defocus_angstrom: float
+    selected_thickness_defocus_angstrom: float
+    pytex_version: str
     cs_um: float
     c5_mm: float
     focal_spread_angstrom: float
@@ -222,6 +226,9 @@ def run(args: argparse.Namespace) -> Path:
         defocus_stop_angstrom=args.defocus_stop,
         defocus_step_angstrom=args.defocus_step,
         thickness_count=args.thickness_count,
+        requested_thickness_defocus_angstrom=args.thickness_defocus,
+        selected_thickness_defocus_angstrom=float(defoci[focus_index]),
+        pytex_version=__version__,
         cs_um=args.cs_um,
         c5_mm=args.c5_mm,
         focal_spread_angstrom=args.focal_spread,

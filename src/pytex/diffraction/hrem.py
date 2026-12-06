@@ -1521,7 +1521,9 @@ def _parse_extended_xyz_comment(
     return lattice, species_column, position_column, label
 
 
-def _array_png_data_url(array: np.ndarray, colormap: str) -> str:
+def _array_png_data_url(
+    array: np.ndarray, colormap: str, *, metadata: dict[str, str] | None = None
+) -> str:
     """Encode a 2-D array as a PNG data URL, one pixel per element, row 0 at the bottom."""
 
     import matplotlib
@@ -1531,7 +1533,8 @@ def _array_png_data_url(array: np.ndarray, colormap: str) -> str:
 
     buf = io.BytesIO()
     plt.imsave(
-        buf, np.asarray(array, dtype=np.float64), cmap=colormap, origin="lower", format="png"
+        buf, np.asarray(array, dtype=np.float64), cmap=colormap, origin="lower", format="png",
+        metadata=metadata,
     )
     return "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
 
@@ -1655,7 +1658,10 @@ class HREMSimulationResult:
         dist_px = np.hypot(x_coords - x0, y_coords - y0)
         return dist_px * self.pixel_size_angstrom, intensities
 
-    def to_png_base64(self, colormap: str = "gray", *, native_resolution: bool = False) -> str:
+    def to_png_base64(
+        self, colormap: str = "gray", *, native_resolution: bool = False,
+        metadata: dict[str, str] | None = None,
+    ) -> str:
         """Render the simulated image as a base64-encoded PNG data URL.
 
         With ``native_resolution`` the PNG holds exactly one pixel per
@@ -1663,9 +1669,11 @@ class HREMSimulationResult:
         viewer that zooms shows the real sampling rather than a resampled
         rendering of it. Without it, the image is drawn through matplotlib at
         a fixed figure size, as before.
+
+        Optional metadata is stored in PNG text fields.
         """
         if native_resolution:
-            return _array_png_data_url(self.image, colormap)
+            return _array_png_data_url(self.image, colormap, metadata=metadata)
         import matplotlib
 
         matplotlib.use("Agg")
@@ -1681,7 +1689,7 @@ class HREMSimulationResult:
             extent=(0, self.extent_angstrom[0], 0, self.extent_angstrom[1]),
         )
         buf = io.BytesIO()
-        fig.savefig(buf, format="png", bbox_inches="tight", pad_inches=0)
+        fig.savefig(buf, format="png", bbox_inches="tight", pad_inches=0, metadata=metadata)
         plt.close(fig)
         buf.seek(0)
         encoded = base64.b64encode(buf.read()).decode("ascii")

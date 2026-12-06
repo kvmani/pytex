@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import base64
 import json
+import math
 import subprocess
 import sys
 from pathlib import Path
@@ -253,17 +254,27 @@ def _cmd_hrem_simulate(args: argparse.Namespace) -> int:
     from pytex.diffraction.hrem import AtomicSnapshot, DoubleCorrectionMode, MicroscopeAberrations
 
     sample_type = getattr(args, "sample_type", "crystalline")
+    sample_path = Path(args.phase)
+    source: dict[str, object]
     if sample_type == "amorphous":
+        species = getattr(args, "species", "C")
         snap = AtomicSnapshot.amorphous_sample(
-            species=getattr(args, "species", "C"),
+            species=species,
             density_g_cm3=1.8,
             dimensions_angstrom=(16.0, 16.0, 10.0),
             seed=42,
         )
-    elif Path(args.phase).is_file():
-        snap = AtomicSnapshot.from_xyz(Path(args.phase).read_text(encoding="utf-8"))
+        source = {"kind": "generated", "sample_type": sample_type, "species": species, "seed": 42}
+    elif sample_path.is_file():
+        snap = AtomicSnapshot.from_xyz(sample_path)
+        source = {"kind": "xyz", "path": str(sample_path.resolve())}
     else:
         fixture = get_phase_fixture(args.phase)
+        source = {
+            "kind": "phase_fixture",
+            "phase_id": fixture.fixture_id,
+            "sample_type": sample_type,
+        }
         cs_sys = fixture.metadata.get("crystal_system", "fcc")
         phase = fixture.load_phase(crystal_frame=crystal_frame(cs_sys))
         if sample_type == "vacancy":
@@ -279,6 +290,7 @@ def _cmd_hrem_simulate(args: argparse.Namespace) -> int:
             snap, _cell, _repeats = periodic_slab(
                 phase, (zone[0], zone[1], zone[2]), (2, 2), thickness_angstrom=args.thickness
             )
+            source.update(zone_axis_uvw=zone, requested_thickness_angstrom=args.thickness)
 
     mode_map = {
         "conventional": DoubleCorrectionMode.UNCORRECTED,
@@ -331,23 +343,43 @@ def _cmd_hrem_simulate(args: argparse.Namespace) -> int:
 
     if args.output:
         out_p = Path(args.output)
+        ny, nx = result.image.shape
+        lx, ly = result.extent_angstrom
+        point_resolution = result.point_resolution_angstrom
+        information_limit = result.information_limit_angstrom
+        data = {
+            "sample": snap.label,
+            "natoms": snap.natoms,
+            "source": source,
+            "pytex_version": __version__,
+            "engine": args.engine,
+            "image_shape_yx": [ny, nx],
+            "extent_angstrom_xy": [lx, ly],
+            "sampling_angstrom_xy": [lx / nx, ly / ny],
+            "cell_angstrom": result.snapshot.cell.tolist(),
+            "periodicity": result.snapshot.periodicity,
+            "requested_sampling_angstrom": args.sampling,
+            "requested_slice_thickness_angstrom": args.slice_thickness,
+            "voltage_kv": aberr.energy_kev,
+            "mode": aberr.mode.value,
+            "defocus_angstrom": aberr.defocus_angstrom,
+            "cs_um": aberr.cs_um,
+            "focal_spread_angstrom": aberr.focal_spread_angstrom,
+            "michelson_contrast": result.michelson_contrast,
+            "weber_contrast": result.weber_contrast,
+            "point_resolution_angstrom": (
+                point_resolution if math.isfinite(point_resolution) else None
+            ),
+            "information_limit_angstrom": (
+                information_limit if math.isfinite(information_limit) else None
+            ),
+        }
+        metadata = json.dumps(data, indent=2, allow_nan=False)
         if out_p.suffix.lower() == ".json":
-            data = {
-                "sample": snap.label,
-                "natoms": snap.natoms,
-                "voltage_kv": aberr.energy_kev,
-                "mode": aberr.mode.value,
-                "defocus_angstrom": aberr.defocus_angstrom,
-                "cs_um": aberr.cs_um,
-                "michelson_contrast": result.michelson_contrast,
-                "weber_contrast": result.weber_contrast,
-                "point_resolution_angstrom": result.point_resolution_angstrom,
-                "information_limit_angstrom": result.information_limit_angstrom,
-            }
-            out_p.write_text(json.dumps(data, indent=2), encoding="utf-8")
+            out_p.write_text(metadata + "\n", encoding="utf-8")
             print(f"  Wrote JSON result: {out_p}")
         else:
-            b64 = result.to_png_base64()
+            b64 = result.to_png_base64(native_resolution=True, metadata={"PyTex": metadata})
             raw = base64.b64decode(b64.split(",", 1)[1])
             out_p.write_bytes(raw)
             print(f"  Wrote micrograph image: {out_p}")

@@ -220,10 +220,31 @@ passed. Ruff, mypy on 212 files (NumPy 2.4.6 stubs), repository integrity,
 and the zero-warning Sphinx build passed. Live detector indexing and
 refinement were outside this checkpoint.
 
-**Resume here.** Audit CLI/export for physical geometry, phase IDs and
-provenance through serialized output. Then verify end-to-end parent
-reconstruction. The experimental reconstruction gate still needs a
-measured EBSD reference with external comparison.
+**Export and reconstruction pass (Codex, 2026-12-06).** Start at `7b522dc`.
+Check the installed CLI's file exports and the scan JSON contract, then
+exercise import, segmentation, and reconstruction on known synthetic inputs.
+
+**CLI exports and scan contract.** A synthetic 8 × 10 Å input cell sampled
+at 0.5 Å gave a 16 × 20 image. The CLI PNG previously stored a 400 × 500
+rendering, and its JSON omitted the grid and source. Both exports now
+record the simulated geometry, source, engine and PyTex version. The PNG
+stores the native grid and embeds the summary. A separate fixture test
+checks that the phase ID and beam zone are retained. The CIF series
+command preserved the permuted cell dimensions and slice depths in NPZ,
+and now records which computed focus was used for the thickness PNGs.
+
+The installed CLI exposes HREM exports. The separate scan JSON API
+preserved coordinates, orientations and phase IDs 1/2/1 on a synthetic
+two-phase CTF, but the imported map carried no provenance. Vendor
+normalization now attaches the same source path, original orientation
+convention and angle unit, and import metadata that inform the manifest.
+105 checks passed across CLI, HREM, EBSD, and documentation policy.
+One optional ASE check skipped. Ruff, mypy and repository integrity passed.
+
+**Resume here.** Verify end-to-end parent reconstruction on a synthetic
+scan with independently known parent matrices and grain assignments.
+The experimental reconstruction gate still needs a measured EBSD reference
+with external comparison.
 
 ## Derivation follow-ups: Kearns, texture, EBSD OR, CBED, HRTEM, theory note, report font — COMPLETE (2026-12-03)
 

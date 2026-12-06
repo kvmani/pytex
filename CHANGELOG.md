@@ -13,6 +13,9 @@ downstream analyses depend on them.
 
 ### Fixed
 
+- HREM CLI JSON and native-resolution PNG exports carry the specimen source
+  and the simulated image geometry. Imported EBSD maps retain source
+  provenance when written to the map JSON contract.
 - The orix orientation bridge now follows orix's specimen-to-crystal default
   while preserving PyTex's crystal-to-specimen convention. Use
   `direction="crystal2lab"` for orix data that already uses the PyTex mapping.

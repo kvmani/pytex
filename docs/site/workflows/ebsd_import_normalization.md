@@ -92,6 +92,11 @@ Normalized EBSD datasets can now feed the broader manifest family directly:
 
 ## Interpretation Rule
 
+The scan readers attach provenance to the normalized map as well as returning
+the import manifest. Use `write_json_contract(scan.crystal_map, path)` to
+export the map geometry, phase assignments and source provenance together,
+and `read_json_contract(path)` to restore them.
+
 Treat `normalize_ebsd(...)` as the point where PyTex fixes scientific meaning, not as a guarantee
 that every source-system nuance has been preserved or validated. If a workflow depends on
 vendor-specific metadata, detector calibration state, or package-version-specific behavior, record

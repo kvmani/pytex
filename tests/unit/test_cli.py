@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
 import pytest
 
 from pytex.cli import build_parser
@@ -105,11 +108,15 @@ def test_cli_hrem_commands() -> None:
 
 
 
-def test_cli_hrem_simulate_runs_the_pytex_multislice(capsys: pytest.CaptureFixture[str]) -> None:
+def test_cli_hrem_simulate_runs_the_pytex_multislice(
+    capsys: pytest.CaptureFixture[str], tmp_path: Path,
+) -> None:
     parser = build_parser()
+    output = tmp_path / "micrograph.json"
     args = parser.parse_args([
         "hrem", "simulate", "--phase", "ni_fcc", "--zone-axis", "1", "1", "0",
         "--thickness", "15", "--sampling", "0.25", "--slice-thickness", "1.25",
+        "--output", str(output),
     ])
     assert args.engine == "multislice"
     assert args.zone_axis == [1, 1, 0]
@@ -117,3 +124,11 @@ def test_cli_hrem_simulate_runs_the_pytex_multislice(capsys: pytest.CaptureFixtu
     printed = capsys.readouterr().out
     assert "Engine: multislice" in printed
     assert "[110] slab" in printed
+    source = json.loads(output.read_text(encoding="utf-8"))["source"]
+    assert source == {
+        "kind": "phase_fixture",
+        "phase_id": "ni_fcc",
+        "sample_type": "crystalline",
+        "zone_axis_uvw": [1, 1, 0],
+        "requested_thickness_angstrom": 15.0,
+    }

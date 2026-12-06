@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 from numpy.testing import assert_allclose
 
+from pytex import CrystalMap, read_json_contract, write_json_contract
 from pytex.adapters import read_ang, read_ctf
 
 SINGLE_PHASE_ANG = """\
@@ -159,6 +160,24 @@ def test_read_ctf_two_phases(tmp_path: Path) -> None:
     assert_allclose(result.properties["bands"], [10.0, 9.0, 11.0])
     assert_allclose(result.properties["mean_angular_deviation"], [0.4, 0.5, 0.3])
     assert_allclose(result.properties["band_contrast"], [180.0, 170.0, 190.0])
+
+
+def test_ctf_map_json_preserves_coordinates_phase_ids_and_provenance(tmp_path: Path) -> None:
+    source = write(tmp_path, "scan.ctf", TWO_PHASE_CTF)
+    result = read_ctf(source)
+    restored = read_json_contract(write_json_contract(result.crystal_map, tmp_path / "scan.json"))
+
+    assert isinstance(restored, CrystalMap)
+    assert_allclose(restored.coordinates, [[0, 0], [0.5, 0], [0.5, 0.5]])
+    assert restored.step_sizes == (0.5, 0.5)
+    assert restored.grid_shape is None
+    assert restored.phase_ids.tolist() == [1, 2, 1]
+    assert_allclose(restored.orientations.as_bunge_euler(degrees=True)[1], [40, 50, 60])
+    assert restored.provenance is not None
+    assert restored.provenance.source_path == str(source)
+    assert restored.provenance.source_system == "hkl_ctf"
+    assert restored.provenance.metadata["source_angle_unit"] == "degree"
+    assert restored.provenance.metadata["dropped_unindexed_points"] == "1"
 
 
 def test_read_ctf_rejects_malformed_files(tmp_path: Path) -> None:

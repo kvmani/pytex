@@ -11,6 +11,7 @@ from pytex.core.conventions import PYTEX_CANONICAL_CONVENTIONS
 from pytex.core.frames import ReferenceFrame
 from pytex.core.lattice import Phase
 from pytex.core.orientation import OrientationSet
+from pytex.core.provenance import ProvenanceRecord
 from pytex.core.symmetry import SymmetrySpec
 from pytex.ebsd import CrystalMap, CrystalMapPhase
 
@@ -431,6 +432,18 @@ def _normalize_vendor_payload(
         raise ValueError(f"{source_system} payload must contain 'coordinates'.")
     convention = str(payload.get("orientation_convention", "bunge"))
     degrees = str(payload.get("angle_unit", "degree")) == "degree"
+    angle_unit = "degree" if degrees else "radian"
+    source_path = str(payload["source_file"]) if "source_file" in payload else None
+    metadata = {str(key): str(value) for key, value in dict(payload.get("metadata", {})).items()}
+    provenance = ProvenanceRecord(
+        source_system=source_system,
+        source_path=source_path,
+        metadata={
+            **metadata,
+            "source_orientation_convention": convention,
+            "source_angle_unit": angle_unit,
+        },
+    )
     phase_name_lookup, phase_id_lookup = _build_phase_lookups(phase, phases)
     manifest_phase_name: str | None
     manifest_point_group: str | None
@@ -458,6 +471,7 @@ def _normalize_vendor_payload(
                     name=phase_name,
                     symmetry=symmetry,
                     phase=resolved_phase,
+                    provenance=provenance,
                 )
             )
         phase_entries = tuple(built_entries)
@@ -469,6 +483,7 @@ def _normalize_vendor_payload(
             symmetry=None,
             convention=convention,
             degrees=degrees,
+            provenance=provenance,
         )
         manifest_phase_name = None
         manifest_point_group = None
@@ -508,6 +523,7 @@ def _normalize_vendor_payload(
             phase=resolved_phase,
             convention=convention,
             degrees=degrees,
+            provenance=provenance,
         )
         manifest_phases = ()
     crystal_map = CrystalMap(
@@ -520,15 +536,16 @@ def _normalize_vendor_payload(
         grid_kind=payload.get("grid_kind"),
         row_lengths=(tuple(payload["row_lengths"]) if "row_lengths" in payload else None),
         step_sizes=tuple(payload["step_sizes"]) if "step_sizes" in payload else None,
+        provenance=provenance,
     )
     manifest = EBSDImportManifest(
         source_system=source_system,
-        source_file=str(payload.get("source_file", f"{source_system}_in_memory")),
+        source_file=source_path if source_path is not None else f"{source_system}_in_memory",
         phase_name=manifest_phase_name,
         point_group=manifest_point_group,
         phases=manifest_phases,
         orientation_convention=convention,
-        angle_unit="degree" if degrees else "radian",
+        angle_unit=angle_unit,
         crystal_frame={
             "name": crystal_frame.name,
             "axis_1": crystal_frame.axes[0],
@@ -541,7 +558,7 @@ def _normalize_vendor_payload(
             "axis_2": specimen_frame.axes[1],
             "axis_3": specimen_frame.axes[2],
         },
-        metadata={str(key): str(value) for key, value in dict(payload.get("metadata", {})).items()},
+        metadata=metadata,
     )
     aliases = tuple(str(alias) for alias in payload.get("phase_aliases", ()))
     return NormalizedEBSDDataset(

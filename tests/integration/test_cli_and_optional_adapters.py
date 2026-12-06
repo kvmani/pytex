@@ -7,6 +7,7 @@ import sys
 import warnings
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 from pytex import (
@@ -63,6 +64,72 @@ def _subprocess_env() -> dict[str, str]:
         paths.append(existing)
     env["PYTHONPATH"] = os.pathsep.join(paths)
     return env
+
+
+@pytest.mark.parametrize("suffix", [".json", ".png"])
+def test_hrem_cli_export_retains_rectangular_grid_and_source(tmp_path: Path, suffix: str) -> None:
+    from PIL import Image
+
+    sample = tmp_path / "orthorhombic.xyz"
+    sample.write_text(
+        '2\nLattice="8 0 0 0 10 0 0 0 6" Properties=species:S:1:pos:R:3\n'
+        "Si 1 2 1\nSi 4 6 3\n",
+        encoding="utf-8",
+    )
+    output = tmp_path / f"micrograph{suffix}"
+    completed = subprocess.run(
+        [
+            sys.executable, "-m", "pytex", "hrem", "simulate",
+            "--phase", str(sample), "--sampling", "0.5", "--output", str(output),
+        ],
+        cwd=tmp_path, env=_subprocess_env(), capture_output=True, text=True, check=False,
+    )
+    assert completed.returncode == 0, completed.stderr
+    if suffix == ".png":
+        with Image.open(output) as image:
+            assert image.size == (16, 20)
+            payload = json.loads(image.info["PyTex"])
+    else:
+        payload = json.loads(output.read_text(encoding="utf-8"))
+    assert payload["image_shape_yx"] == [20, 16]
+    assert payload["extent_angstrom_xy"] == [8.0, 10.0]
+    assert payload["sampling_angstrom_xy"] == [0.5, 0.5]
+    assert payload["cell_angstrom"] == [[8, 0, 0], [0, 10, 0], [0, 0, 6]]
+    assert payload["source"] == {"kind": "xyz", "path": str(sample)}
+    assert payload["engine"] == "multislice"
+    assert payload["pytex_version"] == __version__
+
+
+def test_cif_focal_series_records_selected_thickness_focus(tmp_path: Path) -> None:
+    sample = tmp_path / "orthorhombic.cif"
+    sample.write_text(
+        NACL_CIF.replace("'F m -3 m'", "'P 1'")
+        .replace("225", "1")
+        .replace("_cell_length_a 5.6402", "_cell_length_a 6")
+        .replace("_cell_length_b 5.6402", "_cell_length_b 8")
+        .replace("_cell_length_c 5.6402", "_cell_length_c 10"),
+        encoding="utf-8",
+    )
+    output = tmp_path / "series"
+    completed = subprocess.run(
+        [
+            sys.executable, str(REPO_ROOT / "scripts" / "hrtem_cif_series.py"), str(sample),
+            "--output", str(output), "--beam-axis", "a", "--sampling", "0.5",
+            "--slice-thickness", "1.5", "--defocus-start", "-2", "--defocus-stop", "2",
+            "--defocus-step", "4", "--thickness-count", "2", "--thickness-defocus", "1.8",
+        ],
+        cwd=tmp_path, env=_subprocess_env(), capture_output=True, text=True, check=False,
+    )
+    assert completed.returncode == 0, completed.stderr
+    with np.load(output / "hrtem_series.npz") as arrays:
+        assert arrays["images"].shape == (2, 2, 20, 16)
+        np.testing.assert_allclose(arrays["extent_angstrom"], [8, 10])
+        np.testing.assert_allclose(arrays["thicknesses_angstrom"], [3, 6])
+    parameters = json.loads((output / "run_parameters.json").read_text(encoding="utf-8"))
+    assert parameters["cif"] == str(sample)
+    assert parameters["requested_thickness_defocus_angstrom"] == 1.8
+    assert parameters["selected_thickness_defocus_angstrom"] == 2.0
+    assert parameters["pytex_version"] == __version__
 
 
 def _canonical_family(indices: tuple[int, int, int] | list[int]) -> tuple[int, int, int]:
