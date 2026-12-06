@@ -468,15 +468,33 @@ idempotence passed. 154 targeted Python tests, including the pinned
 EBSD reference cases and repository integrity, passed. Ruff, mypy
 on 212 files and strict Sphinx passed.
 
+**Majority smoothing (2026-12-06, Codex Cloud).** The planted
+8-neighbour raster starts with a 15-pixel grain connected by one
+bridge pixel and a 30-pixel background grain. Six same-phase
+votes reassign the bridge to the background. The previous code
+grouped the two disconnected seven-pixel lobes under one grain.
+The final labels now split by same-phase connectivity after all
+voting sweeps. The expected three grains have 31, 7 and 7 pixels
+and areas of 186, 42 and 42 square map units. Membership and
+areas passed through the public cleanup and statistics methods.
+
+Changing one voting neighbour to another phase kept the bridge
+intact. Removing the bridge from the observed raster separated
+the two lobes in graph-backed segmentation. Majority smoothing
+requires a complete rectangular grid, as before. The 157 targeted
+Python tests, including pinned EBSD cases and repository integrity,
+passed. Ruff, mypy on 212 files and strict Sphinx passed.
+
 **Resume here.** Measured recovery and MTEX parity are open. Obtain a
 licensed, checksummed parent/child frame pair, their registration and
 indexed overlap mask, independent parent assignments and orientations
 from the measured parent, and a frozen external reconstruction with
 version, settings, frame conventions and pixel or grain correspondence.
-The next independent check is majority smoothing. Use a planted
-one-pixel bridge to check whether a label change disconnects a grain,
-and verify how the remaining connected components are counted in
-grain statistics. Preserve phase boundaries and observed adjacency.
+The next independent check is phase-specific boundary misorientation.
+Verify that boundary angles and high-angle classifications use the
+symmetry of the phase on each same-phase contact. Use planted angles
+with independently known symmetry reductions, and keep interphase
+contacts out of the numerical misorientation statistics.
 
 ## Derivation follow-ups: Kearns, texture, EBSD OR, CBED, HRTEM, theory note, report font — COMPLETE (2026-12-03)
 

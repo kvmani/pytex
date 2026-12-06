@@ -391,6 +391,33 @@ def _pairs_within_graph_order(
     return pairs
 
 
+def _connected_grain_labels(
+    point_count: int, joined_pairs: np.ndarray, *, source_labels: np.ndarray | None = None
+) -> np.ndarray:
+    """Label every observed point using the supplied undirected grain edges."""
+    adjacency = csr_matrix(
+        (
+            np.ones(joined_pairs.shape[0], dtype=np.int8),
+            (joined_pairs[:, 0], joined_pairs[:, 1]),
+        ),
+        shape=(point_count, point_count),
+    )
+    component_count, raw_labels = connected_components(
+        adjacency, directed=False, return_labels=True
+    )
+    first_member = np.full(component_count, point_count, dtype=np.int64)
+    np.minimum.at(first_member, raw_labels, np.arange(point_count, dtype=np.int64))
+    # Smoothing retains the source label order and orders its fragments by
+    # first member. Initial segmentation uses first member alone.
+    if source_labels is None:
+        ranking = np.argsort(first_member, kind="stable")
+    else:
+        ranking = np.lexsort((first_member, source_labels[first_member]))
+    renumber = np.empty(component_count, dtype=np.int64)
+    renumber[ranking] = np.arange(component_count, dtype=np.int64)
+    return np.asarray(renumber[raw_labels], dtype=np.int64)
+
+
 @dataclass(frozen=True, slots=True)
 class CrystalMapPhase:
     """One phase declared in a crystal map.
@@ -1671,10 +1698,10 @@ class GrainSegmentation:
 
         Purpose
         -------
-        Clean up salt-and-pepper labelling left by mis-indexed points, without
-        moving real boundaries. A point changes label only when at least
-        ``min_neighbor_votes`` of its neighbours agree on a different one, so a
-        genuine boundary — where votes are split — is left alone.
+        Clean up salt-and-pepper labelling left by mis-indexed points. A point
+        changes label when the most frequent label among its same-phase
+        neighbours differs from its own and has at least ``min_neighbor_votes``
+        votes. Thin features can split if their connecting pixels change label.
 
         Parameters
         ----------
@@ -1688,8 +1715,9 @@ class GrainSegmentation:
         Returns
         -------
         GrainSegmentation
-            A new segmentation on the same map, re-derived from the smoothed
-            labels. Requires a regular 2-D grid.
+            A new segmentation on the same map. Each connected component of
+            the final same-phase labels becomes a separate grain. Requires a
+            regular 2-D grid.
         """
 
         if iterations <= 0:
@@ -1719,13 +1747,16 @@ class GrainSegmentation:
                 if best_count >= min_neighbor_votes and best_label != int(labels[index]):
                     updated[index] = best_label
             labels = updated
-        smoothed = self.crystal_map._segmentation_from_labels(
-            labels,
+        same_label = labels[neighbor_pairs[:, 0]] == labels[neighbor_pairs[:, 1]]
+        component_labels = _connected_grain_labels(
+            len(labels), neighbor_pairs[same_label], source_labels=labels
+        )
+        return self.crystal_map._segmentation_from_labels(
+            component_labels,
             max_misorientation_deg=self.max_misorientation_deg,
             symmetry_aware=self.symmetry_aware,
             connectivity=self.connectivity,
         )
-        return smoothed
 
     def merge_small_grains(
         self,
@@ -3548,34 +3579,8 @@ class CrystalMap:
                 np.isfinite(angles_deg) & (angles_deg <= max_misorientation_deg)
             ]
 
-        # The flood fill is the connected components of the graph whose edges
-        # are the neighbour pairs that passed the threshold. SciPy walks that
-        # in compiled code; a Python union-find over the same edges costs a
-        # dictionary lookup per point and dominates a full-size map.
-        adjacency = csr_matrix(
-            (
-                np.ones(joined.shape[0], dtype=np.int8),
-                (joined[:, 0].astype(np.int64), joined[:, 1].astype(np.int64)),
-            ),
-            shape=(count, count),
-        )
-        component_count, raw_labels = connected_components(
-            adjacency, directed=False, return_labels=True
-        )
-
-        # Grain ids run in order of each component's lowest member, which is
-        # what the labels have always meant and what every pinned expectation
-        # downstream reads. Recovered explicitly rather than inherited from
-        # SciPy's traversal order.
-        first_member = np.full(component_count, count, dtype=np.int64)
-        np.minimum.at(first_member, raw_labels, np.arange(count, dtype=np.int64))
-        ranking = np.argsort(first_member, kind="stable")
-        renumber = np.empty(component_count, dtype=np.int64)
-        renumber[ranking] = np.arange(component_count, dtype=np.int64)
-        labels = renumber[raw_labels]
-
         return self._segmentation_from_labels(
-            labels,
+            _connected_grain_labels(count, joined),
             max_misorientation_deg=max_misorientation_deg,
             symmetry_aware=symmetry_aware,
             connectivity=graph.connectivity,

@@ -20,6 +20,10 @@ Small-grain cleanup selects the smallest grain below the size threshold that sha
 
 Grains without a same-phase neighbour remain in the result. This includes grains bounded only by other phases or isolated by scan gaps. By default cleanup continues while any eligible small grain remains. Each successful merge reduces the grain count by one. `until_stable=False` performs at most one merge and `max_iterations` caps the number of successful merges. The rule uses the segmentation's first-shell topology and can absorb adjacent grains separated by an angle above the original segmentation cutoff.
 
+## Majority Smoothing
+
+On a regular rectangular grid, `majority_smoothed` lets same-phase neighbours vote on each pixel's label. Each sweep reads the previous labels. A pixel takes the most frequent label when it reaches the vote threshold. If a bridge pixel changes label, the former grain can split. After the final sweep, each connected component of a label becomes a separate grain for size and area calculations. The connectivity used to count components is the same as the connectivity used for voting. Scans with missing grid positions use graph-backed segmentation, while majority smoothing requires a complete regular grid.
+
 ## Current Limits
 
 - No graph simplification or boundary clustering is implemented yet.

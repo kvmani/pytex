@@ -184,6 +184,70 @@ def test_merge_small_grains_skips_unmergeable_grains(masked: bool) -> None:
     np.testing.assert_array_equal(segmentation.labels, original_labels)
 
 
+@pytest.mark.parametrize("variant", ["bridge", "phase-boundary", "masked"])
+def test_majority_smoothing_counts_connected_components(variant: str) -> None:
+    crystal, specimen = _foundation()
+    fcc = _phase("fcc_demo", "m-3m", 3.5)
+    bcc = _phase("bcc_demo", "m-3m", 2.9)
+    point_ids = np.arange(45)
+    bridge = 22
+    left = [10, 11, 19, 20, 21, 28, 29]
+    right = [15, 16, 23, 24, 25, 33, 34]
+    foreground = sorted([*left, bridge, *right])
+    background = sorted(set(point_ids) - set(foreground))
+    phase_ids = np.zeros(45, dtype=np.int64)
+    other_phase = 13  # One of the six background neighbours of the bridge.
+    if variant == "phase-boundary":
+        phase_ids[other_phase] = 1
+        background.remove(other_phase)
+    if variant == "masked":
+        point_ids = point_ids[point_ids != bridge]
+    # A 20-degree dumbbell spans the centre of a 0-degree background.
+    angles = np.zeros((45, 3))
+    angles[foreground, 0] = 20.0
+    crystal_map = CrystalMap(
+        coordinates=np.column_stack((point_ids % 9 * 2.0, point_ids // 9 * 3.0)),
+        orientations=OrientationSet.from_euler_angles(
+            angles[point_ids], crystal_frame=crystal, specimen_frame=specimen
+        ),
+        map_frame=specimen,
+        phase_entries=(
+            CrystalMapPhase(phase_id=0, name=fcc.name, symmetry=fcc.symmetry, phase=fcc),
+            CrystalMapPhase(phase_id=1, name=bcc.name, symmetry=bcc.symmetry, phase=bcc),
+        ),
+        phase_ids=phase_ids[point_ids],
+        grid_shape=None if variant == "masked" else (5, 9),
+        step_sizes=(2.0, 3.0),
+    )
+    segmentation = crystal_map.segment_grains(
+        max_misorientation_deg=5.0, connectivity=8, symmetry_aware=False
+    )
+    initial_members = [point_ids[grain.member_indices].tolist() for grain in segmentation.grains]
+    if variant == "masked":
+        assert initial_members == [background, left, right]
+        with pytest.raises(ValueError, match="require a 2D grid_shape"):
+            segmentation.majority_smoothed(min_neighbor_votes=6)
+        return
+
+    if variant == "phase-boundary":
+        expected = [background, foreground, [other_phase]]
+        expected_areas = {0: 174.0, 1: 90.0, 2: 6.0}
+        assert initial_members == expected
+    else:
+        assert initial_members == [background, foreground]
+        # Six background neighbours outvote the bridge's two foreground
+        # neighbours. The remaining lobes have no edge or corner in common.
+        expected = [sorted([*background, bridge]), left, right]
+        expected_areas = {0: 186.0, 1: 42.0, 2: 42.0}
+    smoothed = segmentation.majority_smoothed(min_neighbor_votes=6)
+    assert smoothed.crystal_map is crystal_map
+    assert [grain.member_indices.tolist() for grain in smoothed.grains] == expected
+    assert smoothed.grain_areas() == expected_areas
+    np.testing.assert_array_equal(
+        segmentation.majority_smoothed(iterations=2, min_neighbor_votes=6).labels, smoothed.labels
+    )
+
+
 @pytest.mark.parametrize("step_sizes", [None, (0.8, 0.8)], ids=["inferred", "off-lattice"])
 def test_neighbor_graph_supports_irregular_coordinate_mode(
     step_sizes: tuple[float, float] | None,
