@@ -37,7 +37,7 @@ from pytex.diffraction import (
     ReflectionFamily,
     SpotAssignment,
 )
-from pytex.ebsd import CrystalMap, GrainGraph
+from pytex.ebsd import CrystalMap, Grain, GrainGraph, GrainSegmentation
 from pytex.texture import ODF
 
 
@@ -317,6 +317,77 @@ def test_grain_scalar_metrics_gos_gam_and_equivalent_diameter() -> None:
     assert set(means) == {0, 1}
     # Grain 1's mean recovers its single orientation (25, 0, 0).
     assert means[1].rotation.to_bunge_euler(degrees=True)[0] == pytest.approx(25.0, abs=1e-3)
+
+
+@pytest.mark.parametrize("grid_shape", [(1, 10), None], ids=["raster", "coordinate-graph"])
+def test_grain_average_misorientation_uses_only_defined_local_values(
+    grid_shape: tuple[int, int] | None,
+) -> None:
+    crystal, specimen, symmetry = make_foundation()
+    coordinates = np.column_stack((np.arange(10, dtype=float), np.zeros(10)))
+    orientations = OrientationSet.from_orientations(
+        [
+            Orientation(
+                Rotation.from_axis_angle([0, 0, 1], np.deg2rad(angle)),
+                crystal_frame=crystal,
+                specimen_frame=specimen,
+                symmetry=symmetry,
+            )
+            for angle in (0, 0, 2, 8, 0, 0, 0, 0, 0, 0)
+        ]
+    )
+    crystal_map = CrystalMap(
+        coordinates=coordinates,
+        orientations=orientations,
+        map_frame=specimen,
+        grid_shape=grid_shape,
+        step_sizes=(1.0, 1.0),
+    )
+    labels = np.array([0, 0, 0, 0, 1, 0, 2, 2, 1, 3])
+    grains = []
+    for grain_id in range(4):
+        members = np.flatnonzero(labels == grain_id)
+        grains.append(Grain(grain_id, members, coordinates[members].mean(axis=0), int(members[0])))
+    segmentation = GrainSegmentation(
+        crystal_map,
+        labels,
+        tuple(grains),
+        max_misorientation_deg=10.0,
+        connectivity=4,
+        symmetry_aware=False,
+    )
+
+    # Grain 0 has a 0°, 2°, 6° chain giving local means of 0°, 1°, 4°, 6°,
+    # plus an unsupported fifth point. Grain 1's points are disconnected,
+    # grain 2 has one equal-angle pair, and grain 3 is a singleton.
+    gam = segmentation.grain_average_misorientation_deg()
+    assert gam[0] == pytest.approx(11 / 4)
+    assert np.isnan(gam[1]) and np.isnan(gam[3])
+    assert gam[2] == pytest.approx(0.0)
+
+    gam_map = segmentation.gam_map_deg()
+    assert gam_map.shape == (grid_shape or (10,))
+    assert not gam_map.flags.writeable
+    np.testing.assert_allclose(
+        gam_map.ravel(), [2.75, 2.75, 2.75, 2.75, np.nan, 2.75, 0, 0, np.nan, np.nan]
+    )
+
+    legacy_gam = segmentation.grain_average_misorientation_deg(undefined_as_nan=False)
+    assert legacy_gam == pytest.approx({0: 11 / 5, 1: 0.0, 2: 0.0, 3: 0.0})
+    np.testing.assert_allclose(
+        segmentation.gam_map_deg(undefined_as_nan=False).ravel(),
+        [2.2, 2.2, 2.2, 2.2, 0, 2.2, 0, 0, 0, 0],
+    )
+
+
+def test_grain_average_misorientation_on_all_singleton_segmentation() -> None:
+    crystal_map = _two_grain_map([[0, 0, 0], [10, 0, 0], [20, 0, 0], [30, 0, 0]])
+    segmentation = crystal_map.segment_grains(max_misorientation_deg=1.0, connectivity=4)
+    assert len(segmentation.grains) == 4
+    gam = segmentation.grain_average_misorientation_deg()
+    assert len(gam) == 4
+    assert all(np.isnan(value) for value in gam.values())
+    assert np.isnan(segmentation.gam_map_deg()).all()
 
 
 def test_grain_equivalent_diameters_requires_step_sizes() -> None:

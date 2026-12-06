@@ -433,14 +433,31 @@ a numeric colorbar. The scalar proxy requires a calibrated regular
 raster and uses a fixed factor of two. 148 targeted Python tests,
 Ruff, mypy on 212 files, repository integrity and strict Sphinx passed.
 
+**Grain average misorientation (2026-12-06, Codex Cloud).** The
+public grain and map methods now average only defined same-grain KAM
+values by default. A planted chain with pair angles 0°, 2° and 6°
+gives local means 0°, 1°, 4° and 6°. A fifth grain member has no
+admissible neighbour, so the GAM is 11° / 4 = 2.75°. The opt-in
+historical mode (`undefined_as_nan=False`) gives 11° / 5 = 2.20°.
+A grain with a true zero pair returns 0°. A singleton and a grain
+with two disconnected members return NaN. The map broadcasts the
+grain value to all members, including any with undefined local KAM.
+
+Verified rectangular and coordinate-graph cases, automatic
+segmentation yielding only singletons, and generic raster and scatter
+property figures saved as PNG. No dedicated GAM workbench or export
+surface currently consumes these methods. 188 targeted Python tests,
+Ruff, mypy on 212 files, repository integrity and strict Sphinx passed.
+
 **Resume here.** Measured recovery and MTEX parity are open. Obtain a
 licensed, checksummed parent/child frame pair, their registration and
 indexed overlap mask, independent parent assignments and orientations
 from the measured parent, and a frozen external reconstruction with
 version, settings, frame conventions and pixel or grain correspondence.
-The next independent check is grain average misorientation (GAM).
-Verify its denominator for grains with members that have no
-admissible same-grain neighbours, including singleton grains.
+The next independent check is small-grain cleanup. Verify whether an
+unmergeable smallest grain ends cleanup while other small grains still
+have eligible same-phase neighbours. Preserve phase boundaries and test
+both single-merge and fixed-point behavior.
 
 ## Derivation follow-ups: Kearns, texture, EBSD OR, CBED, HRTEM, theory note, report font — COMPLETE (2026-12-03)
 

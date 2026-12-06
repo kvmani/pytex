@@ -1335,30 +1335,50 @@ class GrainSegmentation:
             self._broadcast_grain_values_to_points(self.grain_orientation_spread_deg())
         )
 
-    def grain_average_misorientation_deg(self) -> dict[int, float]:
-        """Grain Average Misorientation (GAM): mean intragranular KAM per grain."""
+    def grain_average_misorientation_deg(
+        self, *, undefined_as_nan: bool = True
+    ) -> dict[int, float]:
+        """Mean of the defined intragranular KAM values per grain, in degrees.
+
+        Each member with an admissible neighbour in the same grain and phase
+        contributes one local mean, including a defined zero. A grain with no
+        defined local values returns NaN. Set ``undefined_as_nan=False`` to
+        reproduce the historical mean with unsupported members counted as zero.
+        """
 
         kam = np.asarray(
             self.crystal_map.kernel_average_misorientation_deg(
                 symmetry_aware=self.symmetry_aware,
                 connectivity=self.connectivity,
                 segmentation=self,
+                undefined_as_nan=undefined_as_nan,
             ),
             dtype=np.float64,
         ).ravel()
-        return {grain.grain_id: float(np.mean(kam[grain.member_indices])) for grain in self.grains}
+        gam: dict[int, float] = {}
+        for grain in self.grains:
+            local_values = kam[grain.member_indices]
+            if undefined_as_nan:
+                local_values = local_values[np.isfinite(local_values)]
+            gam[grain.grain_id] = (
+                float(np.mean(local_values)) if local_values.size else float("nan")
+            )
+        return gam
 
-    def gam_map_deg(self) -> np.ndarray:
-        """Grain Average Misorientation broadcast to every pixel of its grain.
+    def gam_map_deg(self, *, undefined_as_nan: bool = True) -> np.ndarray:
+        """Broadcast each grain's GAM in degrees to all of its members.
 
-        GAM averages the *local* (kernel) misorientation inside a grain, so it
-        responds to short-wavelength gradients — geometrically necessary
-        dislocation content — where GOS responds to the total spread. The two
-        differ sharply for a grain with a single sharp subgrain wall.
+        An unsupported point in a partially defined grain carries the grain's
+        value. All members of an entirely unsupported grain carry NaN by
+        default. Set ``undefined_as_nan=False`` for the historical zero-filled
+        calculation. Returned as a grid for a regular 2-D map and per point
+        otherwise.
         """
 
         return self._reshape_to_grid_if_regular(
-            self._broadcast_grain_values_to_points(self.grain_average_misorientation_deg())
+            self._broadcast_grain_values_to_points(
+                self.grain_average_misorientation_deg(undefined_as_nan=undefined_as_nan)
+            )
         )
 
     def grain_equivalent_diameters(self) -> dict[int, float]:

@@ -136,6 +136,21 @@ gradients.
 values are comparable only at equal step size and equal order** — the quantity
 depends on the measurement grid, not only on the material.
 
+### 2.2 GAM
+
+GAM is the arithmetic mean of the defined local KAM values for a grain.
+PyTex uses the segmentation's neighbourhood and symmetry settings and
+restricts first-shell pairs to the same grain and phase. Each member with
+an admissible neighbour contributes one local mean. A genuine zero counts
+in the denominator. For example, local values of 0°, 1°, 4°, and 6° plus
+one undefined value give a GAM of 11° divided by four, or 2.75°.
+
+`GrainSegmentation.grain_average_misorientation_deg()` returns NaN for a
+grain with no defined local values, including a singleton. `gam_map_deg()`
+broadcasts the grain value to all its members, including members with
+undefined local KAM. Either method accepts `undefined_as_nan=False` to
+reproduce the historical mean that included unsupported members as zero.
+
 ## 3. GND density: from curvature to dislocations
 
 ### 3.1 The Nye route (`method="curvature"`, the default)
