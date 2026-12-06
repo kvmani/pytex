@@ -16,6 +16,7 @@ import urllib.error
 import urllib.request
 from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler
+from pathlib import Path
 from typing import Any
 from unittest import mock
 from unittest.mock import Mock
@@ -969,6 +970,21 @@ class TestFrontendIsSelfContained:
         assert (STATIC_ROOT / "index.html").is_file()
         assert (STATIC_ROOT / "app.css").is_file()
         assert (STATIC_ROOT / "js" / "main.js").is_file()
+
+
+def test_incomplete_docs_directory_falls_back_to_built_site(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    override = tmp_path / "building"
+    override.mkdir()
+    bundled = tmp_path / "docs"
+    bundled.mkdir()
+    (bundled / "index.html").write_text("ready", encoding="utf-8")
+    monkeypatch.setenv("PYTEX_DOCS_ROOT", str(override))
+    monkeypatch.setattr("pytex.app.server.STATIC_ROOT", tmp_path)
+    assert docs_root() == bundled
+    (override / "index.html").write_text("ready", encoding="utf-8")
+    assert docs_root() == override
 
 
 #: Whether a built documentation tree exists for the server to serve.

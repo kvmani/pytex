@@ -140,17 +140,17 @@ def docs_root() -> Path | None:
     env_root = os.environ.get("PYTEX_DOCS_ROOT")
     if env_root:
         candidate = Path(env_root).resolve()
-        if candidate.is_dir():
+        if (candidate / "index.html").is_file():
             return candidate
 
     bundled = STATIC_ROOT / "docs"
-    if bundled.is_dir():
+    if (bundled / "index.html").is_file():
         return bundled.resolve()
 
     repo_root = Path(__file__).resolve().parents[3]
     for rel in ("docs/_build/html", "docs/site/_build/html"):
         candidate = (repo_root / rel).resolve()
-        if candidate.is_dir():
+        if (candidate / "index.html").is_file():
             return candidate
 
     return None

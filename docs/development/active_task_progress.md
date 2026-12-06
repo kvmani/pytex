@@ -158,6 +158,14 @@ genuine fractions. Perturbing an integer by 1e-12 recovers the expected
 plane, while 1.5 raises. All 33 adapter, plotting and CLI integration tests
 passed, along with Ruff, mypy and repository integrity.
 
+**Serving teaching material while building.** Four checks failed when a
+partially built documentation directory took precedence over a working site.
+The resolver now requires an index.html before selecting an override, bundled
+site or checkout build. Verified fallback and preference with a controlled
+pair of directories, then served the built site and MathJax. All 302 server
+and release metadata tests passed. The full Sphinx build passed its zero-warning
+gate, including the repaired TEM notebook.
+
 **Resume here.** The prior full run's three Python failures passed targeted
 rechecks. Verify the fresh full Python and Chromium runs, strict Sphinx build,
 packaged documentation and server routes. Review optional-dependency skips
