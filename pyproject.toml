@@ -49,6 +49,7 @@ dependencies = [
   # the interop surfaces are meaningless in an environment that has neither.
   # Declaring them is what makes "PyTex offers a KikuchiPy bridge" a statement
   # about the installed environment rather than about the caller's homework.
+  "diffpy.structure",
   "diffsims>=0.6.1",
   # h5py backs the EDAX OIM HDF5 scan reader (`read_oh5`, for .oh5 and .h5).
   "h5py>=3.10",
@@ -252,6 +253,7 @@ packages = ["pytex"]
 module = [
   "abtem", "abtem.*",
   "ase", "ase.*",
+  "diffpy.structure", "diffpy.structure.*",
   "diffsims", "diffsims.*",
   "h5py", "h5py.*",
   "kikuchipy", "kikuchipy.*",

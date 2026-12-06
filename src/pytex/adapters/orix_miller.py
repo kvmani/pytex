@@ -50,12 +50,16 @@ def _rounded_int_rows(values: Any, *, columns: int, name: str) -> tuple[np.ndarr
 
 
 def to_orix_phase(pytex_phase: Phase) -> Any:
-    """Convert a PyTex phase to an orix ``Phase``.
-    """
+    """Export the symmetry and six cell parameters used for Miller geometry."""
+
+    from diffpy.structure import Lattice, Structure
 
     orix_phase_cls, _ = _orix_types()
+    cell = pytex_phase.lattice
+    lattice = Lattice(cell.a, cell.b, cell.c, cell.alpha_deg, cell.beta_deg, cell.gamma_deg)
     return orix_phase_cls(
         name=pytex_phase.name,
+        structure=Structure(lattice=lattice),
         point_group=pytex_phase.symmetry.point_group,
         space_group=pytex_phase.space_group_number,
     )

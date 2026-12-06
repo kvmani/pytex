@@ -4,6 +4,7 @@ from typing import Any
 
 import numpy as np
 
+from pytex.adapters.orix_miller import to_orix_phase
 from pytex.core.batches import RotationSet
 from pytex.core.frames import ReferenceFrame
 from pytex.core.lattice import CrystalDirection, CrystalPlane, MillerIndex, Phase
@@ -171,21 +172,12 @@ def from_orix_orientation(
     )
 
 
-def _to_orix_phase(phase: Phase) -> Any:
-    orix_phase_cls, _, _, _, _ = _orix_types()
-    return orix_phase_cls(
-        name=phase.name,
-        point_group=phase.symmetry.point_group,
-        space_group=phase.space_group_number,
-    )
-
-
 def to_orix_plane(plane: CrystalPlane) -> Any:
     """Convert a PyTex crystal plane to an orix ``Miller`` object.
     """
 
     _, _, _, _, orix_miller_cls = _orix_types()
-    return orix_miller_cls(hkl=plane.miller.indices, phase=_to_orix_phase(plane.phase))
+    return orix_miller_cls(hkl=plane.miller.indices, phase=to_orix_phase(plane.phase))
 
 
 def to_orix_direction(direction: CrystalDirection) -> Any:
@@ -193,7 +185,7 @@ def to_orix_direction(direction: CrystalDirection) -> Any:
     """
 
     _, _, _, _, orix_miller_cls = _orix_types()
-    return orix_miller_cls(uvw=direction.coordinates, phase=_to_orix_phase(direction.phase))
+    return orix_miller_cls(uvw=direction.coordinates, phase=to_orix_phase(direction.phase))
 
 
 def plane_from_orix_miller(miller: Any, *, phase: Phase) -> CrystalPlane:

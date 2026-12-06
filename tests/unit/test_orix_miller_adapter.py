@@ -71,3 +71,19 @@ def test_orix_rotation_adapter_preserves_scalar_first_quaternion_ordering() -> N
     ).reshape(-1, 4)
 
     assert_allclose(quaternions[0], rotation.quaternion, atol=1e-12)
+
+
+def test_exported_hexagonal_vectors_retain_direct_and_reciprocal_metric() -> None:
+    crystal = _make_phase().crystal_frame
+    phase = Phase(
+        "hexagonal",
+        lattice=Lattice(3, 3, 5, 90, 90, 120, crystal_frame=crystal),
+        symmetry=SymmetrySpec.from_point_group("6/mmm", reference_frame=crystal),
+        crystal_frame=crystal,
+    )
+    plane = MillerPlane.from_hkl([1, 0, 1], phase=phase)
+    direction = MillerDirection.from_uvw([1, 1, 1], phase=phase)
+
+    # For this cell |a + b| = a and c is perpendicular to the basal plane.
+    assert_allclose(to_orix_miller_direction(direction).norm, np.sqrt(9 + 25))
+    assert_allclose(to_orix_miller_plane(plane).norm, np.sqrt(4 / 27 + 1 / 25))

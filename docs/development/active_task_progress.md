@@ -119,6 +119,12 @@ All three now share the elastic averaging normalization. At both 1e-250 and
 the ODF retains its original support weights. Texture, elasticity and fitting
 checks passed (114), as did Ruff and mypy.
 
+**Miller-vector interoperability.** Both orix export paths omitted the cell
+parameters. For a hexagonal cell with a = 3 Å and c = 5 Å, the exported [111]
+direction had length 1.414 Å instead of √34 Å. Export the measured cell metric
+with the symmetry. Analytical direct and reciprocal lengths now pass alongside
+round trips, plotting and adapter tests (26 passed). Ruff and mypy passed.
+
 **Resume here.** Diffraction and OR received targeted reviews only. Next review
 the EBSD import → grain adjacency → reconstruction path with synthetic grains of
 known topology and imported coordinates. Then check texture normalization against
