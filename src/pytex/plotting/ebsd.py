@@ -214,13 +214,17 @@ def plot_kam_map(
     stored deformation and subgrain structure. See
     :meth:`~pytex.ebsd.CrystalMap.kernel_average_misorientation_deg` for the
     threshold and neighbourhood choices, which materially change what the map
-    shows.
+    shows. Points without an admissible neighbour use a separate swatch.
+    Defined zeroes remain on the numeric colour scale.
 
     Returns
     -------
     Any
-        The Matplotlib axes, with a labelled colorbar in degrees.
+        The Matplotlib figure, with a labelled colorbar in degrees when
+        any KAM values are defined.
     """
+
+    from matplotlib.patches import Patch
 
     plt, _ = _matplotlib()
     register_pytex_colormaps()
@@ -233,7 +237,10 @@ def plot_kam_map(
         threshold_deg=threshold_deg,
         statistic=statistic,
         segmentation=segmentation,
+        undefined_as_nan=True,
     )
+    undefined_colour = "#9aa6b2"
+    colormap = plt.get_cmap(cmap).with_extremes(bad=undefined_colour)
     if ax is None:
         fig, axes = plt.subplots(
             figsize=tuple(common["figure"]["figsize"]),
@@ -250,19 +257,42 @@ def plot_kam_map(
             origin="lower",
             extent=_regular_grid_extent(crystal_map),
             interpolation="nearest",
-            cmap=cmap,
+            cmap=colormap,
         )
     else:
+        x, y = crystal_map.coordinates[:, :2].T
         image = axes.scatter(
-            crystal_map.coordinates[:, 0],
-            crystal_map.coordinates[:, 1],
+            x,
+            y,
             c=values,
             s=float(common["marker"]["size"]) * 1.2,
-            cmap=cmap,
-            edgecolors="none",
+            cmap=colormap,
+            plotnonfinite=True,
+            # The default ramp can assign white to a defined zero on white paper.
+            edgecolors=common["colors"]["foreground"],
+            linewidths=0.35,
         )
-    colorbar = fig.colorbar(image, ax=axes)
-    colorbar.set_label("KAM (deg)")
+        # Use the declared cell width on a single row or column. Autoscaling
+        # a constant coordinate can leave too little space to show the markers.
+        if crystal_map.step_sizes is not None:
+            dx, dy = crystal_map.step_sizes[:2]
+            if axes.get_autoscalex_on() and np.ptp(x) == 0.0:
+                axes.set_xlim(x[0] - dx / 2, x[0] + dx / 2)
+                axes.set_xticks([x[0]])
+            if axes.get_autoscaley_on() and np.ptp(y) == 0.0:
+                axes.set_ylim(y[0] - dy / 2, y[0] + dy / 2)
+                axes.set_yticks([y[0]])
+    defined_count = np.count_nonzero(np.isfinite(values))
+    if defined_count:
+        colorbar = fig.colorbar(image, ax=axes)
+        colorbar.set_label("KAM (deg)")
+    if defined_count < values.size:
+        axes.legend(
+            handles=[Patch(facecolor=undefined_colour, label="No admissible neighbours")],
+            loc="upper center",
+            bbox_to_anchor=(0.5, 0.0),
+            borderaxespad=3.0,
+        )
     _overlay_boundaries(
         axes,
         crystal_map,

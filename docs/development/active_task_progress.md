@@ -399,15 +399,30 @@ checks exercised synthetic inputs, the live workbench and JSON/CSV
 exports. 292 targeted Python tests, six Chromium checks, Ruff, mypy
 on 212 files, repository integrity and strict Sphinx passed.
 
+**Standalone KAM figures (2026-12-06, Codex Cloud).** The public
+Matplotlib plot now uses the NaN-aware KAM path. Raster cells and
+scatter points without an admissible neighbour use a separate
+legend swatch, with defined zeroes on the numeric scale. Scatter
+markers have an outline on white paper. Single-row and single-column
+scans use the declared step in the constant direction so markers
+fit inside the plot. Figures with no defined estimate have a swatch
+and no numeric colorbar. The Python numerical default is unchanged.
+
+Verified five cases through `plot_kam_map` on Matplotlib 3.10.8
+with Agg. The cases covered fully defined, partially undefined and
+entirely undefined dense rasters, plus partially and entirely
+undefined scatter maps. Saved PNG pixels and SVG labels retained
+the distinction. 171 targeted Python tests, Ruff, mypy on 212
+files, repository integrity and strict Sphinx passed.
+
 **Resume here.** Measured recovery and MTEX parity are open. Obtain a
 licensed, checksummed parent/child frame pair, their registration and
 indexed overlap mask, independent parent assignments and orientations
 from the measured parent, and a frozen external reconstruction with
 version, settings, frame conventions and pixel or grain correspondence.
-The next independent check is the standalone Matplotlib KAM map and
-its saved figures. Verify that an undefined estimate and a defined
-zero are visibly distinct while preserving the Python numerical
-method's default.
+The next independent check is the scalar KAM-to-GND method. Verify
+whether it reports zero density when all KAM neighbours are excluded,
+and whether its plots distinguish that case from a defined zero.
 
 ## Derivation follow-ups: Kearns, texture, EBSD OR, CBED, HRTEM, theory note, report font — COMPLETE (2026-12-03)
 

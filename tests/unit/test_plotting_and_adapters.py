@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -51,6 +52,7 @@ from pytex import (
     to_orix_symmetry,
     validate_ebsd_import_manifest,
 )
+from pytex.adapters import read_ang
 
 
 def make_foundation() -> tuple[ReferenceFrame, ReferenceFrame, SymmetrySpec]:
@@ -457,6 +459,84 @@ def test_plot_kam_map_defaults_to_pytex_misorientation_ramp() -> None:
     crystal_map, _ = make_crystal_map()
     figure = plot_kam_map(crystal_map)
     assert figure.axes[0].images[0].get_cmap().name == "pytex.misorientation"
+
+
+@pytest.mark.parametrize(
+    ("regular", "threshold", "expected"),
+    [
+        (True, None, [0, 0, 1, 2, 1, 10, 20]),
+        (True, 5.0, [0, 0, 1, 2, 1, 0, np.nan]),
+        (True, 5.0, [np.nan, np.nan]),
+        (False, 5.0, [0, 0, 2, 2, np.nan, np.nan, np.nan]),
+        (False, 5.0, [np.nan, np.nan, np.nan]),
+    ],
+    ids=["dense-defined", "dense-partial", "dense-undefined", "sparse-partial", "sparse-undefined"],
+)
+def test_plot_kam_map_masks_undefined_values_in_saved_figures(
+    tmp_path: Path, regular: bool, threshold: float | None, expected: list[float]
+) -> None:
+    import matplotlib as mpl
+    import matplotlib.pyplot as plt
+    from PIL import Image
+
+    fixture = Path(__file__).parents[2] / "fixtures" / "ebsd" / "synthetic_masked_kam.ang"
+    crystal_map = read_ang(fixture).crystal_map
+    valid = np.isfinite(expected)
+    if not np.any(valid):
+        keep = [8, 9] if regular else [6, 8, 9]
+        crystal_map = crystal_map.select_points(np.isin(crystal_map.coordinates[:, 0], keep))
+    if regular:
+        x = np.arange(len(expected), dtype=float)
+        crystal_map = replace(
+            crystal_map,
+            coordinates=np.column_stack((x, np.zeros_like(x))),
+            grid_shape=(1, len(expected)),
+        )
+
+    figure = plot_kam_map(
+        crystal_map,
+        threshold_deg=threshold,
+        style_overrides={"common": {"figure": {"grid_alpha": 0.0}}},
+    )
+    try:
+        axes = figure.axes[0]
+        artist = axes.images[0] if regular else axes.collections[0]
+        values = artist.get_array().ravel()
+        np.testing.assert_array_equal(np.ma.getmaskarray(values), ~valid)
+        assert_allclose(values[valid], np.asarray(expected)[valid], atol=1e-6)
+        if not regular:
+            assert_allclose(artist.get_offsets(), crystal_map.coordinates)
+            assert axes.get_ylim() == pytest.approx((-0.5, 0.5))
+        assert len(figure.axes) == 1 + int(np.any(valid))
+
+        png = tmp_path / "kam.png"
+        figure.savefig(png, dpi=figure.dpi)
+        with Image.open(png) as loaded:
+            rgb = np.asarray(loaded.convert("RGB"))
+        locations = axes.transData.transform(crystal_map.coordinates).astype(int)
+        pixels = rgb[rgb.shape[0] - 1 - locations[:, 1], locations[:, 0]]
+        # The saved image retains the bad-data swatch at every undefined point.
+        if not np.all(valid):
+            missing = np.rint(np.asarray(artist.cmap.get_bad()[:3]) * 255).astype(int)
+            assert_allclose(pixels[~valid], np.broadcast_to(missing, pixels[~valid].shape), atol=1)
+            assert not np.any(np.all(pixels[valid] == missing, axis=1))
+        if np.any(valid):
+            zero_index = expected.index(0)
+            assert not np.array_equal(pixels[zero_index], pixels[np.nanargmax(expected)])
+            if not regular:
+                x, y = locations[zero_index]
+                y = rgb.shape[0] - 1 - y
+                marker = rgb[y - 12 : y + 13, x - 12 : x + 13]
+                assert np.any(marker < 80)  # The outline keeps white zero visible on paper.
+
+        svg = tmp_path / "kam.svg"
+        with mpl.rc_context({"svg.fonttype": "none"}):
+            figure.savefig(svg)
+        saved = svg.read_text(encoding="utf-8")
+        assert ("KAM (deg)" in saved) == np.any(valid)
+        assert ("No admissible neighbours" in saved) == (not np.all(valid))
+    finally:
+        plt.close(figure)
 
 
 def test_map_plots_accept_scale_bar() -> None:

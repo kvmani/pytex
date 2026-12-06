@@ -73,6 +73,14 @@ For multiphase maps, PyTex preserves the full coordinate graph but only evaluate
 same-phase pairs. This keeps topology visible without mixing physically incompatible crystal
 symmetries into one local-angular metric.
 
+## Standalone figures
+
+`plot_kam_map(crystal_map, threshold_deg=5.0)` plots defined values
+on the KAM color scale. Retained points without an admissible neighbour
+use a separate swatch labelled “No admissible neighbours”. The same
+distinction is preserved when saving the figure. When every estimate
+is undefined, the figure shows the swatch and has no numeric colorbar.
+
 ## Workbench maps and exports
 
 The KAM map marks retained points without an estimate with a separate
