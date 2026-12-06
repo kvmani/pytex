@@ -138,14 +138,21 @@ coplanar cell. Reject them at construction using the strict spherical triangle
 inequalities. Lattice, fitting, domain model and Miller tests passed (144),
 along with Ruff, mypy and repository integrity.
 
-**Resume here.** Diffraction and OR received targeted reviews only. Next review
-the EBSD import → grain adjacency → reconstruction path with synthetic grains of
-known topology and imported coordinates. Then check texture normalization against
-uniform and single-component reference cases. Remaining coverage includes the
-core frame/units contracts, TEM, FIB, properties, adapters, plotting and export,
-CLI and the remaining teaching workflows. For each area trace one public entry
-point through computation and output, compare with a reference case, record
-reproducible findings and checks here, and push each substantial change.
+**TEM navigation notebook.** The synthetic truth matrix in tutorial 24 was
+slightly strained. Construct a proper 36° axis-angle orientation directly.
+The executed notebook recovered the planted +37° diffraction rotation to four
+decimal places and reported zero symmetry-reduced orientation error. Its
+mirrored-pattern exercise detected a 22° beam-axis deviation.
+
+**Resume here.** The prior full run's three Python failures passed targeted
+rechecks. Verify the fresh full Python and Chromium runs, strict Sphinx build,
+packaged documentation and server routes. Review optional-dependency skips
+separately. Coverage so far includes the interactive ReO₃ viewer, diffraction,
+OR pair validation, hexagonal EBSD topology, solid-angle integration, component
+fits, physical units and rotations, elastic averages, FIB/TEM tilts and the
+orix lattice metric. Remaining review includes vector import across adapters,
+CLI/export and end-to-end reconstruction. Use the repository history and these
+reference cases when resuming.
 
 ## Derivation follow-ups: Kearns, texture, EBSD OR, CBED, HRTEM, theory note, report font — COMPLETE (2026-12-03)
 
