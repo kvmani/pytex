@@ -255,10 +255,12 @@ def read_ang(
 
     Notes
     -----
-    If multiphase filtering drops points, dense row lengths are omitted.
-    Hexagonal scans keep their grid kind. Graph-backed KAM and segmentation
-    use observed coordinates on the declared sampling lattice. Hexagonal
-    curvature/GND stencils remain unsupported.
+    EDAX/TSL confidence values -1 (unindexed) and -2 (skipped) mark rows
+    without an orientation. A single phase declaration alone supplies no
+    missing-point mask. If filtering drops points, dense row lengths are
+    omitted. Hexagonal scans keep their grid kind for graph-backed KAM
+    and segmentation using the declared sampling lattice. Curvature/GND
+    stencils require a rectangular raster.
     """
 
     file_path = Path(path)
@@ -282,24 +284,36 @@ def read_ang(
         raise ValueError(".ang data rows require at least phi1, PHI, phi2, x, y columns.")
     euler_rad = data[:, 0:3]
     coordinates = data[:, 3:5]
-    phase_column = (
-        data[:, 7].astype(np.int64) if data.shape[1] > 7 else np.zeros(len(data), dtype=np.int64)
-    )
 
-    declared_ids = {block.phase_id for block in blocks}
-    dropped_points = 0
-    if len(blocks) == 1:
-        keep_mask = np.ones(len(data), dtype=bool)
-    else:
+    keep_mask = np.ones(len(data), dtype=bool)
+    if len(blocks) > 1:
+        phase_column = (
+            data[:, 7].astype(np.int64)
+            if data.shape[1] > 7
+            else np.zeros(len(data), dtype=np.int64)
+        )
+        declared_ids = {block.phase_id for block in blocks}
         keep_mask = np.isin(phase_column, sorted(declared_ids))
-        dropped_points = int(np.count_nonzero(~keep_mask))
         if not np.any(keep_mask):
             raise ValueError(".ang data phase column does not reference any declared phase block.")
+
+    skipped_count = 0
+    if data.shape[1] > 6:
+        # Wright & De Graef, International Tables for Crystallography, §9.2.1.
+        # Phase 0 is valid in a single-phase scan and carries no mask by itself.
+        confidence_index = data[:, 6]
+        skipped = confidence_index == -2
+        skipped_count = int(np.count_nonzero(skipped))
+        keep_mask &= (confidence_index != -1) & ~skipped
+    kept_count = int(np.count_nonzero(keep_mask))
+    if kept_count == 0:
+        raise ValueError(f".ang file '{file_path}' contains no indexed points.")
 
     metadata = {
         "reader": "pytex.adapters.scan_files.read_ang",
         "grid": grid_kind,
-        "dropped_unindexed_points": str(dropped_points),
+        "dropped_unindexed_points": str(len(data) - kept_count),
+        "dropped_skipped_points": str(skipped_count),
         "frame_policy": "vendor specimen frame, no axis remapping applied",
     }
     for key in ("XSTEP", "YSTEP", "NCOLS_ODD", "NCOLS_EVEN", "NROWS", "OPERATOR", "SAMPLEID"):
@@ -322,9 +336,8 @@ def read_ang(
     n_rows = int(header.get("NROWS", "0") or 0)
     n_cols_odd = int(header.get("NCOLS_ODD", "0") or 0)
     n_cols_even = int(header.get("NCOLS_EVEN", "0") or 0)
-    kept_count = int(np.count_nonzero(keep_mask))
     if normalized_grid_kind == "sqrgrid":
-        if n_rows > 0 and n_cols_odd > 0 and n_rows * n_cols_odd == kept_count:
+        if n_rows > 0 and n_cols_odd > 0 and n_rows * n_cols_odd == kept_count == len(data):
             payload["grid_shape"] = (n_rows, n_cols_odd)
     elif n_rows <= 0 or n_cols_odd <= 0 or n_cols_even <= 0:
         raise ValueError(

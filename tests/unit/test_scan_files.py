@@ -4,7 +4,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from numpy.testing import assert_allclose
+from numpy.testing import assert_allclose, assert_array_equal
 
 from pytex import CrystalMap, read_json_contract, write_json_contract
 from pytex.adapters import read_ang, read_ctf
@@ -108,21 +108,98 @@ def test_read_ang_single_phase(tmp_path: Path) -> None:
     assert result.header_metadata["GRID"] == "SqrGrid"
 
 
-def test_read_ang_multiphase_drops_unindexed_rows(tmp_path: Path) -> None:
-    result = read_ang(write(tmp_path, "scan.ang", MULTI_PHASE_ANG))
+@pytest.mark.parametrize("skip_declared_phase", [False, True], ids=["phase-only", "phase-and-ci"])
+def test_read_ang_multiphase_drops_unindexed_rows(
+    tmp_path: Path, skip_declared_phase: bool
+) -> None:
+    content = MULTI_PHASE_ANG
+    if skip_declared_phase:
+        content = content.replace("0.950  1", "-2.000  1")
+    result = read_ang(write(tmp_path, "scan.ang", content))
     crystal_map = result.crystal_map
-    assert len(crystal_map.orientations) == 3
+    point_count = 2 if skip_declared_phase else 3
+    assert len(crystal_map.orientations) == point_count
     assert crystal_map.is_multiphase
     names = {entry.phase_id: entry.name for entry in crystal_map.phase_entries}
     assert names == {1: "Nickel", 2: "Zirconium"}
     groups = {entry.phase_id: entry.point_group for entry in crystal_map.phase_entries}
     assert groups == {1: "m-3m", 2: "6/mmm"}
     assert crystal_map.phase_ids is not None
-    assert crystal_map.phase_ids.tolist() == [1, 2, 1]
-    assert result.manifest.metadata["dropped_unindexed_points"] == "1"
-    assert len(result.properties["confidence_index"]) == 3
+    assert crystal_map.phase_ids.tolist() == ([2, 1] if skip_declared_phase else [1, 2, 1])
+    assert result.manifest.metadata["dropped_unindexed_points"] == str(4 - point_count)
+    assert result.manifest.metadata["dropped_skipped_points"] == str(int(skip_declared_phase))
+    assert len(result.properties["confidence_index"]) == point_count
     # grid_shape must not be claimed once rows were dropped
     assert crystal_map.grid_shape is None
+
+
+@pytest.mark.parametrize(
+    ("indexed_phase", "unindexed_phase"),
+    [(0, 0), (1, -1)],
+    ids=["edax-tsl-phase-zero", "orix-0.15-phase-one"],
+)
+def test_read_ang_single_phase_filters_confidence_sentinels(
+    tmp_path: Path, indexed_phase: int, unindexed_phase: int
+) -> None:
+    # Wright & De Graef, International Tables for Crystallography, §9.2.1
+    # specify CI -1 and -2. orix 0.15.0 writes phase 1 with valid CI and
+    # phase -1 with CI -1 in a generated single-phase file.
+    header, rows = SINGLE_PHASE_ANG.rsplit("#\n", 1)
+    source_rows = [row.split() for row in rows.splitlines()]
+    source_rows[0][6] = "0.000"
+    source_rows[0][7] = source_rows[3][7] = str(indexed_phase)
+    for row, confidence in zip(source_rows[1:3], ("-1.000", "-2.000"), strict=True):
+        row[:3] = ["12.56637"] * 3
+        row[6:8] = [confidence, str(unindexed_phase)]
+    source = write(
+        tmp_path, "masked.ang", header + "#\n" + "\n".join(" ".join(row) for row in source_rows)
+    )
+
+    scan = read_ang(source)
+    assert scan.manifest.metadata["dropped_unindexed_points"] == "2"
+    assert scan.manifest.metadata["dropped_skipped_points"] == "1"
+    assert scan.manifest.phase_name == "Nickel"
+    assert_array_equal(scan.properties["image_quality"], [60.0, 45.0])
+    restored = read_json_contract(write_json_contract(scan.crystal_map, tmp_path / "map.json"))
+    assert isinstance(restored, CrystalMap)
+    assert restored.grid_shape is None
+    assert restored.step_sizes == (1.0, 1.0)
+    assert_array_equal(restored.coordinates, [[0, 0], [1, 1]])
+    assert_allclose(restored.orientations.as_bunge_euler(degrees=True)[1], [15, 60, 90], atol=1e-3)
+    assert_array_equal(restored.get_property("confidence_index"), [0.0, 0.8])
+    assert restored.provenance is not None
+    assert restored.provenance.source_path == str(source)
+    assert restored.provenance == scan.crystal_map.provenance
+    assert restored.provenance.metadata["dropped_unindexed_points"] == "2"
+    assert restored.provenance.metadata["dropped_skipped_points"] == "1"
+    assert restored.provenance.metadata["operator"] == "tester"
+    assert restored.neighbor_pairs().shape == (0, 2)
+
+
+def test_read_ang_single_phase_retains_rows_without_confirmed_sentinel(tmp_path: Path) -> None:
+    # Mixed phase codes alone supply no missing-point mask for a one-phase file.
+    ambiguous = SINGLE_PHASE_ANG.replace("0.900  0  1  0.600", "0.900  1  1  0.600")
+    ambiguous = ambiguous.replace("0.850  0  1  0.700", "0.850  -1  1  0.700")
+    scan = read_ang(write(tmp_path, "ambiguous.ang", ambiguous))
+    assert scan.crystal_map.grid_shape == (2, 2)
+    assert scan.manifest.metadata["dropped_unindexed_points"] == "0"
+    assert_array_equal(scan.properties["confidence_index"], [0.95, 0.9, 0.85, 0.8])
+
+
+def test_read_ang_single_phase_without_confidence_column_retains_rows(tmp_path: Path) -> None:
+    header, rows = SINGLE_PHASE_ANG.rsplit("#\n", 1)
+    legacy = header + "#\n" + "\n".join(" ".join(row.split()[:6]) for row in rows.splitlines())
+    scan = read_ang(write(tmp_path, "legacy.ang", legacy))
+    assert scan.crystal_map.grid_shape == (2, 2)
+    assert scan.manifest.metadata["dropped_unindexed_points"] == "0"
+    assert "confidence_index" not in scan.properties
+
+
+def test_read_ang_single_phase_rejects_scan_with_only_unindexed_rows(tmp_path: Path) -> None:
+    only_unindexed = SINGLE_PHASE_ANG.replace("0.950", "-1.000").replace("0.900", "-2.000")
+    only_unindexed = only_unindexed.replace("0.850", "-1.000").replace("0.800  0", "-1.000  0")
+    with pytest.raises(ValueError, match="contains no indexed points"):
+        read_ang(write(tmp_path, "no-indexed.ang", only_unindexed))
 
 
 def test_read_ang_rejects_unknown_grids_and_unknown_symmetry(tmp_path: Path) -> None:

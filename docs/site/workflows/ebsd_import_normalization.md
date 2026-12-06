@@ -23,6 +23,26 @@ step.
 - per-point phase identifiers for multiphase crystal maps
 - reproducible manifest IO through stable JSON schemas
 
+## Missing Observations In EDAX/TSL ANG
+
+`read_ang` expects the EDAX/TSL column layout. When the confidence index (CI)
+column is present, exactly `-1` marks an unindexed row and `-2` marks a
+skipped row. Both are omitted from the orientation map. In a single-phase
+scan, phase zero can identify a valid orientation, and a TSL-compatible
+export can also use phase one. The confidence value supplies the missing-point
+mask in either case. Zero confidence is retained as measured. If the CI
+column is absent, the sole declared phase is assigned to the rows without
+inferring an unindexed mask from phase codes or angles. The same confidence
+sentinels apply on multiphase scans, which additionally require a declared
+phase ID. See [Wright and De Graef, *International Tables for Crystallography*, §9.2.1](https://onlinelibrary.wiley.com/iucr/itc/Cc/wf5160/)
+and the [orix 0.15.0 ANG writer](https://github.com/pyxem/orix/blob/v0.15.0/orix/io/plugins/ang.py#L510-L543).
+
+The manifest and serialized map provenance report all omitted rows in
+`dropped_unindexed_points` and the skipped subset in
+`dropped_skipped_points`. Retained coordinates and property arrays describe
+the observed points. Unrecognized ANG column layouts require their own
+format interpretation.
+
 ## What Is Verified Today
 
 The current validation surface checks three different things separately:

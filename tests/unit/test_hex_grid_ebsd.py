@@ -138,7 +138,7 @@ def test_hex_topology_invariants_and_explicit_connectivity_errors() -> None:
     ],
     ids=["one-hole", "missing-row", "missing-row-and-column-contact", "odd-row-origin"],
 )
-@pytest.mark.parametrize("method", ["select-points", "ang-import"])
+@pytest.mark.parametrize("method", ["select-points", "ang-import", "single-phase-ang-import"])
 def test_masked_hex_graph_retains_only_observed_contacts(
     tmp_path: Path,
     removed: tuple[int, ...],
@@ -149,15 +149,19 @@ def test_masked_hex_graph_retains_only_observed_contacts(
     full = read_ang(_FIXTURE).crystal_map
     keep = ~np.isin(np.arange(len(full.orientations)), removed)
     observed = np.flatnonzero(keep)
-    if method == "ang-import":
+    if method != "select-points":
         lines = _FIXTURE.read_text(encoding="utf-8").splitlines()
         headers = [line for line in lines if line.startswith("#")]
-        # With multiple declared phases, 0 does not identify a phase.
-        headers += ["# Phase 2", "# MaterialName: Zirconium", "# Symmetry: 62"]
+        if method == "ang-import":
+            # With multiple declared phases, 0 does not identify a phase.
+            headers += ["# Phase 2", "# MaterialName: Zirconium", "# Symmetry: 62"]
         rows = []
         for cell, line in enumerate(line for line in lines if not line.startswith("#")):
             columns = line.split()
-            columns[7] = "1" if keep[cell] else "0"
+            if method == "ang-import":
+                columns[7] = "1" if keep[cell] else "0"
+            elif not keep[cell]:
+                columns[6] = "-1.000"
             columns[5] = str(60 + cell)
             rows.append(" ".join(columns))
         path = tmp_path / "masked.ang"
@@ -166,7 +170,8 @@ def test_masked_hex_graph_retains_only_observed_contacts(
         crystal_map = scan.crystal_map
         assert scan.header_metadata["GRID"] == "HexGrid"
         assert scan.manifest.metadata["dropped_unindexed_points"] == str(len(removed))
-        assert_array_equal(crystal_map.phase_ids, np.ones(len(observed), dtype=int))
+        if method == "ang-import":
+            assert_array_equal(crystal_map.phase_ids, np.ones(len(observed), dtype=int))
         assert_array_equal(crystal_map.get_property("image_quality"), 60 + observed)
     else:
         crystal_map = full.select_points(keep)
@@ -179,7 +184,7 @@ def test_masked_hex_graph_retains_only_observed_contacts(
     assert restored.provenance == crystal_map.provenance
     assert restored.provenance.metadata["grid"] == "HexGrid"
     assert restored.provenance.metadata["ncols_odd"] == "3"
-    drops = len(removed) if method == "ang-import" else 0
+    drops = 0 if method == "select-points" else len(removed)
     assert restored.provenance.metadata["dropped_unindexed_points"] == str(drops)
     assert restored.grid_kind == "hexagonal"
     assert restored.grid_shape is None and restored.row_lengths is None

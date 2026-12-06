@@ -319,15 +319,38 @@ not establish a distinct staggered lattice. An explicit radius
 remains available. 219 targeted tests, Ruff, mypy on 212 files,
 repository integrity and a strict Sphinx build passed.
 
+**Single-phase ANG indexing (2026-12-06, Codex Cloud).**
+The EDAX/TSL format description in Wright and De Graef §9.2.1
+identifies CI -1 as unindexed, CI -2 as skipped and phase zero as a
+valid single-phase assignment. An actual orix 0.15.0 export used
+phase one for indexed rows and phase -1 with CI -1 for the missing
+row. PyTex previously left that row in the map. The reader now
+omits the two documented CI sentinels, retains valid phase-zero
+and phase-one rows including CI zero, and leaves the single-phase
+mask unset when CI is absent. A phase code alone supplies no
+single-phase missing-point evidence.
+[International Tables](https://onlinelibrary.wiley.com/iucr/itc/Cc/wf5160/),
+[orix 0.15.0 writer](https://github.com/pyxem/orix/blob/v0.15.0/orix/io/plugins/ang.py#L510-L543).
+
+Tests checked synthetic cases based on the EDAX/TSL format description,
+single-phase hexagonal contacts after omission, and preserved source
+paths and drop counts after JSON reload. The live orix export through
+`read_scan` retained three points and omitted one. The existing
+total drop count includes the new separately recorded skipped count.
+149 targeted tests, Ruff, mypy on 212 files, repository integrity
+and strict Sphinx passed. The evidence covers the EDAX/TSL column
+layout and the tested compatible writer. Other ANG layouts require
+their own format evidence.
+
 **Resume here.** Measured recovery and MTEX parity are open. Obtain a
 licensed, checksummed parent/child frame pair, their registration and
 indexed overlap mask, independent parent assignments and orientations
 from the measured parent, and a frozen external reconstruction with
 version, settings, frame conventions and pixel or grain correspondence.
-The next independent check is the single-phase ANG import convention
-for unindexed rows. Verify an unambiguous sentinel against documented
-format evidence or a licensed fixture before altering phase filtering.
-The existing single-phase fixture uses phase zero for valid points.
+The next independent check is the workbench ANG upload and export path.
+Verify that a single-phase hexagonal scan with omitted rows retains
+its observed graph, source metadata and dropped counts through import
+and export.
 
 ## Derivation follow-ups: Kearns, texture, EBSD OR, CBED, HRTEM, theory note, report font — COMPLETE (2026-12-03)
 
