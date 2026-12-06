@@ -4,7 +4,7 @@ from typing import Any
 
 import numpy as np
 
-from pytex.adapters.orix_miller import to_orix_phase
+from pytex.adapters.orix_miller import _rounded_int_rows, to_orix_phase
 from pytex.core.batches import RotationSet
 from pytex.core.frames import ReferenceFrame
 from pytex.core.lattice import CrystalDirection, CrystalPlane, MillerIndex, Phase
@@ -189,16 +189,20 @@ def to_orix_direction(direction: CrystalDirection) -> Any:
 
 
 def plane_from_orix_miller(miller: Any, *, phase: Phase) -> CrystalPlane:
-    """Convert an orix ``Miller`` object to a PyTex crystal plane on a phase.
-    """
+    """Convert an orix ``Miller`` object to a PyTex crystal plane on a phase."""
 
-    hkil = np.asarray(getattr(miller, "hkil", []), dtype=np.int64).reshape(-1)
-    if hkil.size == 4:
-        return CrystalPlane.from_miller_bravais(tuple(int(value) for value in hkil), phase=phase)
-    hkl = np.asarray(getattr(miller, "hkl", []), dtype=np.int64).reshape(-1)
-    if hkl.size != 3:
-        raise ValueError("Expected an orix Miller plane with hkl or hkil indices.")
-    return CrystalPlane(miller=MillerIndex(hkl, phase=phase), phase=phase)
+    hkil = getattr(miller, "hkil", None)
+    if hkil is not None:
+        rows, scalar = _rounded_int_rows(hkil, columns=4, name="orix Miller.hkil")
+        if scalar:
+            return CrystalPlane.from_miller_bravais(rows[0], phase=phase)
+    else:
+        rows, scalar = _rounded_int_rows(
+            getattr(miller, "hkl", []), columns=3, name="orix Miller.hkl"
+        )
+        if scalar:
+            return CrystalPlane(miller=MillerIndex(rows[0], phase=phase), phase=phase)
+    raise ValueError("Expected a single orix Miller plane.")
 
 
 def direction_from_orix_miller(miller: Any, *, phase: Phase) -> CrystalDirection:

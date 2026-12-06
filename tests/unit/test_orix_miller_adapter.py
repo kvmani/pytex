@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import numpy as np
+import pytest
 from numpy.testing import assert_allclose, assert_array_equal
 
 from pytex import (
@@ -16,6 +19,7 @@ from pytex import (
     Rotation,
     SymmetrySpec,
     from_orix_miller,
+    plane_from_orix_miller,
     to_orix_miller_direction,
     to_orix_miller_plane,
     to_orix_phase,
@@ -87,3 +91,17 @@ def test_exported_hexagonal_vectors_retain_direct_and_reciprocal_metric() -> Non
     # For this cell |a + b| = a and c is perpendicular to the basal plane.
     assert_allclose(to_orix_miller_direction(direction).norm, np.sqrt(9 + 25))
     assert_allclose(to_orix_miller_plane(plane).norm, np.sqrt(4 / 27 + 1 / 25))
+
+
+@pytest.mark.parametrize("attr, indices", [("hkl", [1, 2, 1]), ("hkil", [1, 2, -3, 1])])
+def test_plane_import_distinguishes_roundoff_from_fractional_indices(
+    attr: str, indices: list[int],
+) -> None:
+    phase = _make_phase()
+    values = np.array(indices, dtype=float)
+    values[0] -= 1e-12
+    incoming = SimpleNamespace(**{attr: values})
+    assert_array_equal(plane_from_orix_miller(incoming, phase=phase).miller.indices, [1, 2, 1])
+    values[0] = 1.5
+    with pytest.raises(ValueError, match="integer Miller indices"):
+        plane_from_orix_miller(incoming, phase=phase)
