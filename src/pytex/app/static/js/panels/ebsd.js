@@ -570,7 +570,7 @@ export function mount(context, { colouring = 'ipf' } = {}) {
             'different symmetries are not colour-comparable.',
         }),
       );
-    } else {
+    } else if (data.colouring === 'grain') {
       legend.append(
         el('p.field__help', {
           text: 'One arbitrary hue per grain. The colours carry no orientation meaning.',
@@ -578,6 +578,11 @@ export function mount(context, { colouring = 'ipf' } = {}) {
       );
     }
 
+    const undefinedKAM = data.kam_coverage?.undefined_point_count ?? 0;
+    if (data.colouring === 'kam' && undefinedKAM) {
+      legend.append(swatch(data.kam_undefined_colour,
+        `${undefinedKAM.toLocaleString()} points with undefined KAM`));
+    }
     if ((data.boundaries ?? []).length) {
       legend.append(
         el('div.legend__row', {}, [

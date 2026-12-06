@@ -3339,6 +3339,59 @@ test('Scan summary reports source, retained and confidence counts separately', a
   expect(browserErrors).toEqual([]);
 });
 
+test('KAM exports distinguish zeroes from points without admissible neighbours', async ({ page }) => {
+  test.setTimeout(90_000);
+  const browserErrors = await openWorkbench(page);
+  await openPanel(page, 'KAM');
+  const fixture = 'fixtures/ebsd/synthetic_masked_kam.ang';
+  await page.setInputFiles('#rail-body input[type="file"]', fixture);
+
+  const stage = page.locator('#stage');
+  const downloadJSON = async () => {
+    const [download] = await Promise.all([
+      page.waitForEvent('download'),
+      stage.locator('.result-head__exports').getByRole('button', { name: 'JSON', exact: true })
+        .click(),
+    ]);
+    return JSON.parse(readFileSync(await download.path(), 'utf8'));
+  };
+
+  await expect(stage.locator('.legend')).toContainText('3 points with undefined KAM');
+  const map = await downloadJSON();
+  expect(map.data.kam_coverage).toEqual({ defined_point_count: 4, undefined_point_count: 3 });
+  expect(map.data.kam_values_deg.slice(0, 2)).toEqual([0, 0]);
+  expect(map.data.kam_values_deg[2]).toBeCloseTo(2);
+  expect(map.data.kam_values_deg[3]).toBeCloseTo(2);
+  expect(map.data.kam_values_deg.slice(4)).toEqual([null, null, null]);
+
+  await openPanel(page, 'Distributions');
+  await page.getByRole('combobox', { name: /^Distribution of/ }).selectOption('kam');
+  await page.getByRole('button', { name: 'Plot the distribution', exact: true }).click();
+  await expect(stage.locator('.plot__status')).toContainText('3 undefined KAM points omitted');
+  const histogram = await downloadJSON();
+  expect(histogram.data.kam_coverage).toEqual(map.data.kam_coverage);
+  expect(histogram.data.statistics.count).toBe(4);
+  expect(histogram.data.statistics.mean).toBeCloseTo(1);
+  expect(histogram.data.counts.filter((count) => count > 0)).toEqual([2, 2]);
+
+  const allUndefined = readFileSync(fixture, 'utf8')
+    .replace('\n0.000000000 0 0 1 0', '\n0.349065850 0 0 1 0')
+    .replace('\n0.034906585 0 0 4 0', '\n0.349065850 0 0 4 0');
+  await page.setInputFiles('#rail-body input[type="file"]', {
+    name: 'undefined-kam.ang', mimeType: 'text/plain', buffer: Buffer.from(allUndefined),
+  });
+  await expect(stage.locator('.plot__status')).toContainText('7 points without admissible neighbours');
+  await expect(stage.locator('svg[aria-label="Kernel average misorientation distribution"]')).toHaveCount(0);
+  const emptyHistogram = await downloadJSON();
+  expect(emptyHistogram.data.edges).toEqual([]);
+  expect(emptyHistogram.data.counts).toEqual([]);
+  expect(emptyHistogram.data.statistics.mean).toBeNull();
+  expect(emptyHistogram.data.kam_coverage).toEqual({
+    defined_point_count: 0, undefined_point_count: 7,
+  });
+  expect(browserErrors).toEqual([]);
+});
+
 test('the About panel states the build, the author and the licence', async ({ page }) => {
   const browserErrors = await openWorkbench(page);
 

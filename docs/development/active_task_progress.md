@@ -382,14 +382,32 @@ the threshold control and the downloaded JSON.
 290 targeted Python tests, four Chromium checks, Ruff, mypy on
 212 files, repository integrity and strict Sphinx passed.
 
+**Workbench KAM distributions and exports (2026-12-06, Codex Cloud).**
+Verified a masked ANG row with seven retained points. Two points
+had a zero-angle neighbour, two had a 2° neighbour, one was isolated
+and two had only an edge above the 5° threshold. The old histogram
+counted five zeroes. The workbench now displays a separate swatch for
+undefined estimates and exports nulls in the KAM map JSON. Map and
+grain means use defined estimates, and grain rows record their counts.
+The histogram and CSV count two zeroes and two positive values. JSON
+records four defined and three undefined points. A scan with no
+admissible comparisons has no histogram bins and no numeric mean.
+
+The Python KAM method exposes `undefined_as_nan=True` for both mean
+and maximum aggregation and retains its historical default. The
+checks exercised synthetic inputs, the live workbench and JSON/CSV
+exports. 292 targeted Python tests, six Chromium checks, Ruff, mypy
+on 212 files, repository integrity and strict Sphinx passed.
+
 **Resume here.** Measured recovery and MTEX parity are open. Obtain a
 licensed, checksummed parent/child frame pair, their registration and
 indexed overlap mask, independent parent assignments and orientations
 from the measured parent, and a frozen external reconstruction with
 version, settings, frame conventions and pixel or grain correspondence.
-The next independent check is KAM distributions and their exports
-on a masked scan. Verify how the denominator treats a point with
-no admissible neighbor and a point with a measured zero misorientation.
+The next independent check is the standalone Matplotlib KAM map and
+its saved figures. Verify that an undefined estimate and a defined
+zero are visibly distinct while preserving the Python numerical
+method's default.
 
 ## Derivation follow-ups: Kearns, texture, EBSD OR, CBED, HRTEM, theory note, report font — COMPLETE (2026-12-03)
 

@@ -108,7 +108,15 @@ _GRAIN_COLUMNS = (
             "reference orientation. One number per grain, where GROD is one per pixel."
         ),
     ),
-    Column("mean_kam_deg", "Mean KAM", units="°", numeric=True, digits=4),
+    Column(
+        "mean_kam_deg",
+        "Mean KAM",
+        units="°",
+        numeric=True,
+        digits=4,
+        help_text="Mean over grain members with at least one admissible neighbour.",
+    ),
+    Column("kam_defined_count", "KAM points", numeric=True),
     Column(
         "mean_phi1_deg",
         "phi1",
@@ -449,6 +457,8 @@ def _boundary_lines(network: Any, crystal_map: Any) -> list[dict[str, Any]]:
 #: fill it. Mid grey rather than black or white, so it is legible as "no
 #: measurement here" against both a dark IPF colour and a pale one.
 _EMPTY_CELL = np.array([44, 48, 56], dtype=np.uint8)
+_UNDEFINED_KAM_COLOUR = "#9aa6b2"
+_UNDEFINED_KAM_RGB = tuple(bytes.fromhex(_UNDEFINED_KAM_COLOUR[1:]))
 
 
 class _Raster:
@@ -854,17 +864,28 @@ def _map(request: dict[str, Any]) -> dict[str, Any]:
         detail={"grains": len(segmentation.grains), "threshold_deg": threshold},
     )
 
-    kam = np.asarray(
-        crystal_map.kernel_average_misorientation_deg(
-            threshold_deg=float(request["kam_threshold_deg"]),
-            order=int(request["kam_order"]),
-        ),
-        dtype=float,
-    ).reshape(points)
+    kam = _workbench_kam(crystal_map, request)
+    kam_defined = np.isfinite(kam)
+    kam_count = int(np.count_nonzero(kam_defined))
+    kam_data: dict[str, Any] = {
+        "kam_coverage": {
+            "defined_point_count": kam_count,
+            "undefined_point_count": points - kam_count,
+        }
+    }
     grod = np.asarray(segmentation.grod_map_deg(), dtype=float).reshape(points)
 
     rgb, scale = _colour_field(request, crystal_map, segmentation, kam, grod, ipf_colors)
     rgb = _modulate(request, crystal_map, rgb)
+    if colouring == "kam":
+        rgb[~kam_defined] = _UNDEFINED_KAM_RGB
+        kam_data["kam_undefined_colour"] = _UNDEFINED_KAM_COLOUR
+        kam_data["kam_values_deg"] = [
+            float(value) if valid else None
+            for value, valid in zip(kam, kam_defined, strict=True)
+        ]
+        if kam_count == 0:
+            scale = None
 
     network = segmentation.boundary_network(high_angle_threshold_deg=high_angle)
     lines = _boundary_lines(network, crystal_map) if request.get("show_boundaries") else []
@@ -927,6 +948,7 @@ def _map(request: dict[str, Any]) -> dict[str, Any]:
             "ipf_direction": str(request["ipf_direction"]),
             "modulate_by": str(request["modulate_by"]),
             **scan_data,
+            **kam_data,
         },
         inputs={
             "dataset": entry.id,
@@ -945,6 +967,17 @@ def _map(request: dict[str, Any]) -> dict[str, Any]:
         citations=(_CITATION_RANDLE_ENGLER, _CITATION_NOLZE_IPF, _CITATION_WRIGHT_KAM),
     )
     return result.to_json()
+
+
+def _workbench_kam(crystal_map: Any, request: dict[str, Any]) -> np.ndarray:
+    return np.asarray(
+        crystal_map.kernel_average_misorientation_deg(
+            threshold_deg=float(request["kam_threshold_deg"]),
+            order=int(request["kam_order"]),
+            undefined_as_nan=True,
+        ),
+        dtype=float,
+    ).reshape(-1)
 
 
 _SUMMARY_COLUMNS = (
@@ -1390,8 +1423,8 @@ _DISTRIBUTION_QUANTITIES = {
     "kam": (
         "Kernel average misorientation",
         "deg",
-        "Per point: the mean misorientation to its neighbours, excluding pairs above the KAM "
-        "threshold so grain boundaries do not enter it. Local plastic gradient.",
+        "Mean misorientation over admissible neighbours at each point. The histogram counts "
+        "points with an estimate, including defined zeroes.",
     ),
     "grod": (
         "Grain reference orientation deviation",
@@ -1439,7 +1472,7 @@ _DISTRIBUTION_QUANTITIES = {
         "random reference is computed too, from randomly paired points of this scan rather than "
         "from a formula, so it carries this material's own symmetry.\n\n"
         "**Point quantities** — KAM, GROD, and the measured channels — have one entry per "
-        "measurement point, and are the same numbers the corresponding map is coloured by. "
+        "point where the quantity is defined, using the same values as the corresponding map. "
         "Reading the map and this histogram together is how a colour scale is judged: a map "
         "whose range is set by a handful of outlying pixels shows a nearly uniform field, and "
         "the histogram says so at a glance."
@@ -1517,6 +1550,8 @@ def _distribution(request: dict[str, Any]) -> dict[str, Any]:
 
     weights: np.ndarray | None = None
     reference: dict[str, Any] | None = None
+    kam_data: dict[str, Any] = {}
+    kam_inputs: dict[str, Any] = {}
 
     if quantity in {"grain_diameter", "grain_area", "grain_aspect_ratio"}:
         segmentation = crystal_map.segment_grains(max_misorientation_deg=threshold)
@@ -1537,13 +1572,11 @@ def _distribution(request: dict[str, Any]) -> dict[str, Any]:
         population = "boundary segments"
         reference = _random_pair_reference(crystal_map, bins=bins)
     elif quantity == "kam":
-        values = np.asarray(
-            crystal_map.kernel_average_misorientation_deg(
-                threshold_deg=float(request["kam_threshold_deg"]),
-                order=int(request["kam_order"]),
-            ),
-            dtype=float,
-        ).reshape(-1)
+        values = _workbench_kam(crystal_map, request)
+        kam_inputs = {
+            "kam_threshold_deg": float(request["kam_threshold_deg"]),
+            "kam_order": int(request["kam_order"]),
+        }
         population = "points"
     elif quantity == "grod":
         segmentation = crystal_map.segment_grains(max_misorientation_deg=threshold)
@@ -1567,14 +1600,53 @@ def _distribution(request: dict[str, Any]) -> dict[str, Any]:
     values = values[finite]
     if weights is not None:
         weights = weights[finite]
-    if values.size == 0:
+    undefined_count = 0
+    if quantity == "kam":
+        undefined_count = int(finite.size - values.size)
+        kam_data["kam_coverage"] = {
+            "defined_point_count": int(values.size),
+            "undefined_point_count": undefined_count,
+        }
+    elif values.size == 0:
         raise InvalidInputError(
             f"No {label.lower()} values to histogram in this scan.",
             details={"field": "quantity"},
             hint="A segmentation that finds one grain leaves nothing to distribute.",
         )
 
-    counts, edges = _histogram(values, bins=bins, weights=weights)
+    unit_text = f" {units}" if units else ""
+    statistics: dict[str, float | None]
+    if values.size:
+        counts, edges = _histogram(values, bins=bins, weights=weights)
+        statistics = {
+            "count": int(values.size),
+            "mean": float(np.average(values, weights=weights)),
+            "median": float(np.median(values)),
+            "std": float(np.std(values)),
+            "minimum": float(np.min(values)),
+            "maximum": float(np.max(values)),
+            "p10": float(np.percentile(values, 10.0)),
+            "p90": float(np.percentile(values, 90.0)),
+        }
+        summary = (
+            f"{values.size:,} {population}, mean {statistics['mean']:.4g}{unit_text}, "
+            f"median {statistics['median']:.4g}{unit_text}, spanning "
+            f"{statistics['minimum']:.4g} to {statistics['maximum']:.4g}{unit_text} in "
+            f"{bins} bins."
+        )
+    else:
+        counts = edges = np.empty(0, dtype=float)
+        statistics = dict.fromkeys(("mean", "median", "std", "minimum", "maximum", "p10", "p90"))
+        statistics["count"] = 0
+        summary = "No KAM estimates are available."
+    if undefined_count:
+        summary += f" KAM is undefined at {undefined_count:,} points without admissible neighbours."
+    if reference:
+        summary += (
+            " The random reference is the same measurement on randomly paired points of "
+            "this scan, so it carries this material's own symmetry rather than a formula's."
+        )
+
     total = float(counts.sum())
     centres = 0.5 * (edges[:-1] + edges[1:])
     cumulative = np.cumsum(counts)
@@ -1590,32 +1662,9 @@ def _distribution(request: dict[str, Any]) -> dict[str, Any]:
         for index, centre in enumerate(centres)
     ]
 
-    statistics = {
-        "count": int(values.size),
-        "mean": float(np.average(values, weights=weights)),
-        "median": float(np.median(values)),
-        "std": float(np.std(values)),
-        "minimum": float(np.min(values)),
-        "maximum": float(np.max(values)),
-        "p10": float(np.percentile(values, 10.0)),
-        "p90": float(np.percentile(values, 90.0)),
-    }
-
-    unit_text = f" {units}" if units else ""
     result = AppResult(
         title=f"{label} distribution: {entry.title}",
-        summary=(
-            f"{statistics['count']:,} {population}, mean {statistics['mean']:.4g}{unit_text}, "
-            f"median {statistics['median']:.4g}{unit_text}, spanning "
-            f"{statistics['minimum']:.4g} to {statistics['maximum']:.4g}{unit_text} in "
-            f"{bins} bins."
-            + (
-                " The random reference is the same measurement on randomly paired points of "
-                "this scan, so it carries this material's own symmetry rather than a formula's."
-                if reference
-                else ""
-            )
-        ),
+        summary=summary,
         table=ResultTable(
             columns=(
                 Column("centre", "Bin centre", units=units, numeric=True, digits=4),
@@ -1646,6 +1695,7 @@ def _distribution(request: dict[str, Any]) -> dict[str, Any]:
             "reference": reference,
             "grain_threshold_deg": threshold,
             "dataset": entry.describe(),
+            **kam_data,
         },
         inputs={
             "dataset": entry.id,
@@ -1653,6 +1703,7 @@ def _distribution(request: dict[str, Any]) -> dict[str, Any]:
             "bins": bins,
             "grain_threshold_deg": threshold,
             "grid_points": int(request["grid_points"]),
+            **kam_inputs,
         },
         notes=(note,),
         citations=(_CITATION_RANDLE_ENGLER, _CITATION_WRIGHT_KAM),
@@ -2062,6 +2113,8 @@ def _grain_rows(crystal_map: Any, segmentation: Any, kam: np.ndarray) -> list[di
     rows = []
     for grain in segmentation.grains:
         members = np.asarray(grain.member_indices, dtype=np.int64)
+        grain_kam = kam[members]
+        finite_kam = grain_kam[np.isfinite(grain_kam)]
         area = areas.get(grain.grain_id, float(grain.size))
         rows.append(
             {
@@ -2070,7 +2123,8 @@ def _grain_rows(crystal_map: Any, segmentation: Any, kam: np.ndarray) -> list[di
                 "area_um2": area,
                 "equivalent_diameter_um": float(2.0 * np.sqrt(area / np.pi)),
                 "grain_orientation_spread_deg": float(spreads.get(int(grain.grain_id), 0.0)),
-                "mean_kam_deg": float(kam[members].mean()) if members.size else 0.0,
+                "mean_kam_deg": float(finite_kam.mean()) if finite_kam.size else None,
+                "kam_defined_count": int(finite_kam.size),
                 **orientations[int(grain.grain_id)],
             }
         )
@@ -2147,12 +2201,20 @@ def _summary(
             f"Colour is IPF along {request['ipf_direction']}, folded into each phase's fundamental "
             "sector so symmetrically equivalent orientations share a colour."
         )
-    else:
+    elif str(request["colouring"]) == "grain":
         parts.append("Colour is grain identity, one arbitrary hue per grain.")
-    parts.append(
-        f"KAM averages {kam.mean():.3f}° and reaches {kam.max():.3f}°; GROD reaches "
-        f"{grod.max():.3f}°."
-    )
+    finite_kam = kam[np.isfinite(kam)]
+    if finite_kam.size:
+        parts.append(
+            f"KAM averages {finite_kam.mean():.3f}° and reaches {finite_kam.max():.3f}° "
+            f"over {finite_kam.size:,} points with admissible neighbours."
+        )
+    undefined_count = kam.size - finite_kam.size
+    if undefined_count:
+        parts.append(
+            f"KAM is undefined at {undefined_count:,} points without admissible neighbours."
+        )
+    parts.append(f"GROD reaches {grod.max():.3f}°.")
     modulation = str(request["modulate_by"])
     if modulation != "none":
         parts.append(f"Brightness is modulated by {_SCALAR_CHANNELS[modulation][1].lower()}.")

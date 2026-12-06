@@ -3239,6 +3239,7 @@ class CrystalMap:
         threshold_deg: float | None = None,
         statistic: str = "mean",
         segmentation: GrainSegmentation | None = None,
+        undefined_as_nan: bool = False,
     ) -> np.ndarray:
         """Kernel Average Misorientation, in degrees.
 
@@ -3270,14 +3271,18 @@ class CrystalMap:
             Restrict averaging to same-grain pairs. Stricter and more physical
             than a threshold, and required for the GAM definition. Must be a
             segmentation of this same map instance.
+        undefined_as_nan : bool
+            Mark points with no admissible neighbour as NaN. The default
+            preserves the historical zero fill.
 
         Returns
         -------
         np.ndarray
             Degrees, shaped to the grid for a regular 2-D map and per point
-            otherwise; read-only. Points with no admissible neighbour report
-            zero. Pairs that cross a phase boundary are never included, since a
-            misorientation between different phases is not defined here.
+            otherwise; read-only. An admissible zero-angle pair contributes a
+            defined value of zero. Pairs that cross a phase boundary are never
+            included, since a misorientation between different phases is not
+            defined here.
         """
 
         if threshold_deg is not None and threshold_deg < 0.0:
@@ -3334,6 +3339,8 @@ class CrystalMap:
                 )
         else:
             values = maxima
+        if undefined_as_nan:
+            values[counts == 0] = np.nan
         if self.grid_shape is not None and len(self.grid_shape) == 2:
             rows, cols = self._require_regular_2d_grid()
             values = values.reshape((rows, cols))

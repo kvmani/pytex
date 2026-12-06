@@ -114,8 +114,13 @@ input : neighbour shell `order`, connectivity, threshold_deg, statistic, segment
 3  drop pairs above threshold_deg                  -- if given
    or drop pairs whose ends are in different grains -- if a segmentation is given
 4  per point: mean (or max) of the surviving pair misorientations
-5  points with no admissible neighbour report zero
+5  mark points with no admissible neighbour as undefined
 ```
+
+For the Python method, `undefined_as_nan=True` represents undefined values
+as NaN. The default zero fill preserves existing callers. The workbench
+keeps defined zeroes in the histogram and tracks undefined estimates
+separately.
 
 **Boundary filtering in local misorientation evaluation.** Without boundary
 filtering in step 3, pixels adjacent to grain boundaries incorporate high-angle

@@ -10,6 +10,8 @@ which is what lets the assertions be about numbers rather than about shapes.
 from __future__ import annotations
 
 import base64
+import csv
+import io
 import json
 from pathlib import Path
 
@@ -17,6 +19,7 @@ import numpy as np
 import pytest
 
 from pytex import CrystalMap, from_json_contract
+from pytex.adapters import read_ang
 from pytex.app import REGISTRY
 from pytex.app.errors import InvalidInputError
 from pytex.app.export import export_result
@@ -65,6 +68,7 @@ SQUARE_CTF = (
 )
 
 HEX_ANG = "fixtures/ebsd/synthetic_hex_grid.ang"  # a staggered scan, read from the repository
+MASKED_KAM_ANG = Path("fixtures/ebsd/synthetic_masked_kam.ang")
 
 
 def analyse(name: str, text: str, **overrides: object) -> dict:
@@ -308,6 +312,71 @@ def test_scan_summary_accepts_an_all_zero_confidence_channel() -> None:
         "fraction": 1.0,
     }
     assert result["data"]["channels"]["confidence_index"]["mean"] == 0.0
+
+
+@pytest.mark.parametrize("statistic", ["mean", "max"])
+def test_kam_api_can_mask_undefined_estimates_without_changing_the_default(statistic: str) -> None:
+    crystal_map = read_ang(MASKED_KAM_ANG).crystal_map
+    np.testing.assert_array_equal(crystal_map.coordinates[:, 0], [0, 1, 3, 4, 6, 8, 9])
+    expected = [0.0, 0.0, 2.0, 2.0, np.nan, np.nan, np.nan]
+    values = crystal_map.kernel_average_misorientation_deg(
+        threshold_deg=5.0, statistic=statistic, undefined_as_nan=True
+    )
+    np.testing.assert_allclose(values, expected, atol=1e-6)
+    legacy_values = crystal_map.kernel_average_misorientation_deg(
+        threshold_deg=5.0, statistic=statistic
+    )
+    np.testing.assert_allclose(legacy_values, np.nan_to_num(expected), atol=1e-6)
+
+
+def test_kam_map_and_distribution_export_only_defined_estimates() -> None:
+    source = MASKED_KAM_ANG.read_text(encoding="utf-8")
+    result = analyse(MASKED_KAM_ANG.name, source, colouring="kam")
+    data = json.loads(export_result(result, fmt="json")[0])["data"]
+    assert data["kam_coverage"] == {"defined_point_count": 4, "undefined_point_count": 3}
+    assert data["kam_values_deg"][:4] == pytest.approx([0, 0, 2, 2], abs=1e-6)
+    assert data["kam_values_deg"][4:] == [None, None, None]
+    pixels = image_pixels(result)[0]
+    assert len({tuple(pixels[i]) for i in (0, 4, 6, 12)}) == 4
+    defined_grains = [grain for grain in data["grains"] if grain["kam_defined_count"] > 0]
+    assert [grain["mean_kam_deg"] for grain in defined_grains] == pytest.approx([0, 2], abs=1e-6)
+    assert len(data["grains"]) == 5
+    assert all(grain["mean_kam_deg"] is None for grain in data["grains"][2:])
+
+    distribution = REGISTRY.call(
+        "ebsd.distribution",
+        {"scan_file": {"name": MASKED_KAM_ANG.name, "text": source}, "quantity": "kam", "bins": 4},
+    )
+    data = json.loads(export_result(distribution, fmt="json")[0])["data"]
+    assert data["kam_coverage"] == {"defined_point_count": 4, "undefined_point_count": 3}
+    assert data["counts"] == [2, 0, 0, 2]
+    assert data["statistics"]["count"] == 4
+    assert data["statistics"]["mean"] == pytest.approx(1, abs=1e-6)
+    csv_text = export_result(distribution, fmt="csv")[0].decode("utf-8-sig")
+    rows = csv.DictReader(io.StringIO(csv_text))
+    assert [float(row["Count"]) for row in rows] == [2, 0, 0, 2]
+
+
+def test_a_scan_with_no_admissible_kam_neighbours_exports_no_bins() -> None:
+    source = MASKED_KAM_ANG.read_text(encoding="utf-8")
+    source = source.replace("\n0.000000000 0 0 1 0", "\n0.349065850 0 0 1 0")
+    map_data = analyse("undefined.ang", source, colouring="kam", kam_threshold_deg=1.0)["data"]
+    assert map_data["kam_values_deg"] == [None] * 7
+    assert map_data["colour_scale"] is None
+    result = REGISTRY.call(
+        "ebsd.distribution",
+        {
+            "scan_file": {"name": "undefined.ang", "text": source},
+            "quantity": "kam",
+            "kam_threshold_deg": 1.0,
+        },
+    )
+    data = result["data"]
+    assert data["kam_coverage"] == {"defined_point_count": 0, "undefined_point_count": 7}
+    assert data["statistics"]["count"] == 0
+    assert data["statistics"]["mean"] is None
+    assert data["edges"] == data["counts"] == []
+    assert result["table"]["rows"] == []
 
 
 def test_an_imported_map_refuses_to_claim_a_known_answer() -> None:

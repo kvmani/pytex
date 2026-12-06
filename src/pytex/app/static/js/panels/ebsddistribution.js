@@ -136,6 +136,13 @@ export function mount(context) {
     const data = state.result.data;
     const edges = data.edges;
     const counts = data.counts;
+    const undefinedKAM = data.kam_coverage?.undefined_point_count ?? 0;
+    if (!counts.length) {
+      frame.setContent(null);
+      frame.setStatus(`${undefinedKAM.toLocaleString()} points without admissible neighbours`);
+      legend.replaceChildren();
+      return;
+    }
     const total = counts.reduce((sum, value) => sum + value, 0) || 1;
     const fractions = counts.map((value) => value / total);
     const reference = data.reference?.fractions ?? null;
@@ -298,6 +305,7 @@ export function mount(context) {
         `10th to 90th percentile ${formatNumber(statistics.p10, 4)} to ` +
         `${formatNumber(statistics.p90, 4)}${unit} · ` +
         `${statistics.count.toLocaleString()} ${data.population}` +
+        (undefinedKAM ? ` · ${undefinedKAM.toLocaleString()} undefined KAM points omitted` : '') +
         (data.weighted_by_length ? ' · weighted by boundary length' : ''),
     );
   }

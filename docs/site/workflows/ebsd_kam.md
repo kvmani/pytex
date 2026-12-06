@@ -53,8 +53,14 @@ kam = crystal_map.kernel_average_misorientation_deg(
     threshold_deg=5.0,
     symmetry_aware=True,
     statistic="mean",
+    undefined_as_nan=True,
 )
 ```
+
+KAM is undefined when a point has no admissible neighbour. A zero-angle
+comparison with an admissible neighbour contributes a defined zero.
+Use `undefined_as_nan=True` for analyses that need to distinguish these
+cases. The Python method defaults to zero fill for compatibility.
 
 For `grid_kind="hexagonal"`, the default follows the six-neighbour graph and returns one
 value per measured point. On partial scans, the coordinates and declared steps must
@@ -66,6 +72,20 @@ established for an unstructured map, PyTex infers a neighborhood radius from the
 For multiphase maps, PyTex preserves the full coordinate graph but only evaluates KAM on
 same-phase pairs. This keeps topology visible without mixing physically incompatible crystal
 symmetries into one local-angular metric.
+
+## Workbench maps and exports
+
+The KAM map marks retained points without an estimate with a separate
+swatch. KAM map JSON reports `kam_values_deg` in retained scan order,
+with `null` for undefined values. The grain table reports the mean and
+the number of defined KAM values contributing to it. A mean based on
+zero contributing points is unavailable.
+
+The histogram and its CSV count only defined KAM estimates, including
+zeroes. Its JSON also reports the defined and undefined point counts
+in `kam_coverage`. A scan with no defined KAM estimates has no histogram
+bins. Positions already dropped by the scan reader are outside both
+coverage counts.
 
 ## Related Material
 
