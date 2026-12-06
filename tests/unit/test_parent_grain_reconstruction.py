@@ -1,10 +1,13 @@
 from __future__ import annotations
 
 from itertools import pairwise
+from pathlib import Path
 
 import numpy as np
 import pytest
 
+from pytex import CrystalMap, ProvenanceRecord, read_json_contract, write_json_contract
+from pytex.adapters import read_ctf
 from pytex.core import (
     FrameDomain,
     Handedness,
@@ -18,7 +21,7 @@ from pytex.core import (
     SymmetrySpec,
 )
 from pytex.core.transformation import _symmetry_reduced_angle_between_deg
-from pytex.experimental import reconstruct_parent_grains
+from pytex.experimental import reconstruct_parent_grains, reconstruct_parent_grains_from_graph
 
 
 def _phases() -> tuple[Phase, Phase, ReferenceFrame]:
@@ -194,9 +197,6 @@ def test_reconstruction_validates_inputs() -> None:
 
 
 def test_reconstruction_from_ebsd_grain_graph() -> None:
-    from pytex.ebsd import CrystalMap
-    from pytex.experimental import reconstruct_parent_grains_from_graph
-
     parent_phase, child_phase, specimen = _phases()
     ks = OrientationRelationship.from_kurdjumov_sachs_correspondence(
         parent_phase=parent_phase, child_phase=child_phase
@@ -252,6 +252,88 @@ def test_reconstruction_from_ebsd_grain_graph() -> None:
     assert result.parent_count == 2
     assert result.cluster_sizes.tolist() == [2, 2]
     assert result.max_deviation_deg == pytest.approx(0.0, abs=1e-6)
+
+
+def test_reconstruction_from_serialized_ctf_recovers_analytic_parents(tmp_path: Path) -> None:
+    parent_base, child_base, specimen = _phases()
+    parent_frame, child_frame = parent_base.crystal_frame, child_base.crystal_frame
+    parent = Phase(
+        "orthorhombic_parent",
+        lattice=Lattice(3, 4, 5, 90, 90, 90, crystal_frame=parent_frame),
+        symmetry=SymmetrySpec.from_point_group("222", reference_frame=parent_frame),
+        crystal_frame=parent_frame,
+    )
+    child = Phase(
+        "triclinic_product",
+        lattice=Lattice(3, 4, 5, 82, 87, 93, crystal_frame=child_frame),
+        symmetry=SymmetrySpec.from_point_group("-1", reference_frame=child_frame),
+        crystal_frame=child_frame,
+    )
+    relationship_provenance = ProvenanceRecord.minimal("analytic OR")
+    relationship = OrientationRelationship(
+        name="analytic 30 degree OR",
+        parent_phase=parent,
+        child_phase=child,
+        parent_to_child_rotation=Rotation.from_axis_angle([0, 0, 1], np.pi / 6),
+        provenance=relationship_provenance,
+    )
+    # For P = Rz(p) and R = Rz(30°), the identity and Rx(180°) parent
+    # operators give C = Rz(p-30°) and C = Rz(p+30°) Rx(180°), respectively.
+    # The scan uses two variants of each of the parents at p=20° and p=55°.
+    columns = [(350, 0), (50, 180), (25, 0), (85, 180)]
+    rows = [
+        f"1\t{x}\t{y}\t{phi1}\t{phi}\t0"
+        for y in range(2)
+        for x, (phi1, phi) in enumerate(columns)
+    ]
+    source = tmp_path / "synthetic_parents.ctf"
+    source.write_text(
+        "Channel Text File\n"
+        "XCells\t4\nYCells\t2\nXStep\t1\nYStep\t1\n"
+        "Phases\t1\n3;4;5\t82;87;93\ttriclinic_product\t1\n"
+        "Phase\tX\tY\tEuler1\tEuler2\tEuler3\n"
+        + "\n".join(rows) + "\n",
+        encoding="utf-8",
+    )
+    scan = read_ctf(
+        source, crystal_frame=child_frame, specimen_frame=specimen,
+        map_frame=specimen, phase=child,
+    )
+    restored = read_json_contract(write_json_contract(scan.crystal_map, tmp_path / "scan.json"))
+    assert isinstance(restored, CrystalMap)
+    segmentation = restored.segment_grains(max_misorientation_deg=2.0, connectivity=4)
+    graph = segmentation.grain_graph()
+    result = reconstruct_parent_grains_from_graph(graph, relationship, tolerance_deg=1.0)
+
+    assert result.grain_ids is not None
+    assert result.edges_tested == 3
+    assert result.edges_linked == 2
+    assert result.parent_count == 2
+    assert sorted(result.cluster_sizes.tolist()) == [2, 2]
+    grain_to_parent = dict(zip(result.grain_ids, result.parent_labels, strict=True))
+    pixel_labels = np.array([grain_to_parent[label] for label in segmentation.labels.ravel()])
+    assert _partitions_equal(pixel_labels, np.tile([0, 0, 1, 1], 2))
+    assert result.max_deviation_deg == pytest.approx(0.0, abs=1e-6)
+
+    # The four proper orthorhombic sign patterns are known independently.
+    equivalent_signs = np.array([[1, 1, 1], [1, -1, -1], [-1, 1, -1], [-1, -1, 1]])
+    matrices = result.parent_orientations.as_matrices()
+    for index, degrees in enumerate((20, 55)):
+        angle = np.deg2rad(degrees)
+        cosine, sine = np.cos(angle), np.sin(angle)
+        expected = np.array([[cosine, -sine, 0], [sine, cosine, 0], [0, 0, 1]])
+        actual = matrices[pixel_labels[2 * index]]
+        assert min(np.linalg.norm(actual - expected * signs) for signs in equivalent_signs) < 1e-8
+
+    assert restored.provenance is not None
+    assert restored.provenance.source_path == str(source)
+    assert result.provenance == restored.provenance
+    assert result.parent_orientations.provenance == restored.provenance
+    override = ProvenanceRecord.minimal("explicit reconstruction source")
+    result_with_override = reconstruct_parent_grains_from_graph(
+        graph, relationship, tolerance_deg=1.0, provenance=override,
+    )
+    assert result_with_override.provenance == override
 
 
 def test_lath_martensite_structure_full_24_variant_parent() -> None:
@@ -631,9 +713,6 @@ def test_chance_link_probability_tracks_the_tolerance_and_warns_when_unreliable(
 
 def test_chance_link_probability_survives_the_grain_graph_entry_point() -> None:
     """The map-facing wrapper must carry the diagnostic through, not drop it."""
-
-    from pytex.ebsd import CrystalMap
-    from pytex.experimental import reconstruct_parent_grains_from_graph
 
     parent_phase, child_phase, specimen = _phases()
     ks = OrientationRelationship.from_kurdjumov_sachs_correspondence(

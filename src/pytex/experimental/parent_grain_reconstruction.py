@@ -372,6 +372,8 @@ def reconstruct_parent_grains(
     child indices, the nominal relationship, and the edge tolerance.
 
     Output: a ``ParentGrainReconstructionResult`` (see its ``describe()``).
+    Provenance is taken from the caller, the child observations, or the
+    nominal relationship, in that order.
     """
 
     if not _child_semantics_match(child_orientations, relationship):
@@ -481,13 +483,14 @@ def reconstruct_parent_grains(
     labels = final_labels
 
     parent_phase = relationship.parent_phase
+    source = provenance or child_orientations.provenance or relationship.provenance
     parent_set = OrientationSet.from_matrices(
         parent_matrices,
         crystal_frame=parent_phase.crystal_frame,
         specimen_frame=child_orientations.specimen_frame,
         symmetry=parent_phase.symmetry,
         phase=parent_phase,
-        provenance=provenance or relationship.provenance,
+        provenance=source,
     )
     return ParentGrainReconstructionResult(
         relationship_name=relationship.name,
@@ -499,7 +502,7 @@ def reconstruct_parent_grains(
         edges_linked=int(np.count_nonzero(linked)),
         tolerance_deg=float(tolerance_deg),
         chance_link_probability=_chance_link_probability(fingerprint, float(tolerance_deg)),
-        provenance=provenance or relationship.provenance,
+        provenance=source,
     )
 
 
@@ -559,7 +562,7 @@ def reconstruct_parent_grains_from_graph(
         adjacency,
         relationship,
         tolerance_deg=tolerance_deg,
-        provenance=provenance,
+        provenance=provenance or graph.provenance or segmentation.crystal_map.provenance,
     )
     return ParentGrainReconstructionResult(
         relationship_name=result.relationship_name,

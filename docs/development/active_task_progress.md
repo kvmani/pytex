@@ -241,10 +241,25 @@ convention and angle unit, and import metadata that inform the manifest.
 105 checks passed across CLI, HREM, EBSD, and documentation policy.
 One optional ASE check skipped. Ruff, mypy and repository integrity passed.
 
-**Resume here.** Verify end-to-end parent reconstruction on a synthetic
-scan with independently known parent matrices and grain assignments.
-The experimental reconstruction gate still needs a measured EBSD reference
-with external comparison.
+**Synthetic file-to-graph reconstruction.** A 2 × 4 CTF scan encoded two
+variants of each of two analytic parent orientations, at 20° and 55° about
+Z. After scan import and map JSON export/reload, segmentation found four
+child grains. Reconstruction accepted two of the three boundaries and
+recovered the exact two-parent partition and both orientations modulo
+proper orthorhombic symmetry. The result formerly used the nominal OR's
+provenance even when the graph carried the original scan. The graph
+entry point now keeps the scan provenance in the report and estimated
+orientations, with an explicit caller override. The workflow page now
+documents the experimental map-scale entry point. 72 targeted tests,
+Ruff, mypy on 212 files, repository integrity, and a zero-warning
+Sphinx build passed.
+
+**Resume here.** The next reconstruction gate is measured-data validation.
+Use a redistributable product-phase EBSD scan with independently established
+prior-parent assignments, then compare grain assignments and parent
+orientations against an external reconstruction such as MTEX. The tracked
+EBSD fixture is synthetic and this Cloud environment has no MATLAB
+executable. Measured recovery and MTEX parity remain open.
 
 ## Derivation follow-ups: Kearns, texture, EBSD OR, CBED, HRTEM, theory note, report font — COMPLETE (2026-12-03)
 
