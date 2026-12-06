@@ -223,7 +223,10 @@ This study is synthetic and deliberately narrow. It does **not** establish:
   variant counts are untested, and fingerprint size is known to matter;
 - behavior on measured grain topology — the map-scale sweep uses square parent blocks with
   four-connected adjacency, which captures the density that matters but not the irregular grain
-  shapes, size distribution, or boundary lengths of a real map;
+  shapes, size distribution, or boundary lengths of a real map. A separate synthetic
+  CTF regression uses a 3 × 5 raster with irregular grain outlines and unequal scan
+  steps of 0.5 × 2.0 µm. It checks the four grain-contact lengths from shared pixel
+  faces and recovers the planted two-parent partition and orientations;
 - (Small parents were expected to be the weak case and measured otherwise — see below. The
   singleton caveat in `describe()` still applies for a different reason: a parent with no
   orientation-consistent neighbour at all is symmetry-ambiguous regardless of the clustering.)

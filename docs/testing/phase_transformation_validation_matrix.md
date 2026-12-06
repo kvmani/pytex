@@ -57,6 +57,24 @@ orientations. It checks grid segmentation, the exact parent partition, the
 recovered orientations modulo parent symmetry, and source provenance.
 Measured-data and MTEX comparison remain open.
 
+## Measured benchmark candidates (2026-12-06)
+
+| Candidate | Independent measurements and reuse | External output and compatibility |
+| --- | --- | --- |
+| [Taylor et al. data, v1.0.0](https://zenodo.org/records/8348372) | The record lists CC BY 4.0. The authors measured austenite at 1000 °C before tracking martensitic and bainitic transformation. The independently acquired parent map is the physical reference, subject to registration and indexing uncertainty. [Paper](https://doi.org/10.1016/j.scriptamat.2023.115924) | The 10.4 GB 7z lists CTF frames, a format PyTex supports. The benchmark frame identities, registration, and a matching machine-readable external parent map or assignment table are unverified. |
+| [Collins et al. supplement, v1](https://zenodo.org/records/10469461) | The record lists CC BY 4.0 and the study measured high-temperature austenite and room-temperature BCC in the same region of SA-540 steel. [Paper](https://eprints.whiterose.ac.uk/id/eprint/213188/) | The published reconstruction used AZtecCrystal 3.1. Its output is a candidate separate software comparison if a registered numeric export is available. The 189 MB archive inventory and exact EBSD formats were inaccessible from Cloud. |
+| [Niessen et al. MTEX supplement, v1](https://zenodo.org/records/4727072) | The record lists CC BY 4.0 and provides scripts and a mixed-phase TRIP measurement in `.cpr/.crc`. PyTex's native scan reader does not accept that format. | The paper and tutorials show MTEX estimates. The supplement's file list contains scripts and input data. A frozen numeric reconstruction paired with independent full parent assignments was not identified. [Paper](https://doi.org/10.1107/S1600576721011560) |
+
+The Cloud proxy returned HTTP 403 for both steel archives. No archive contents
+or numerical measured reconstruction were verified. Resume with a specific
+parent/child frame pair, reuse terms and checksums, a shared coordinate
+registration and indexed overlap mask, and independently derived parent labels
+and orientations from the measured parent map. For the software comparison,
+obtain a frozen external result for those same child pixels or grains, with its
+tool version, settings, orientation convention, and a mapping to the common
+coordinates. Report measured-parent recovery separately from agreement with
+the external estimate. Different tools may number the same grains differently.
+
 ## Current Posture
 
 PyTex now has explicit transformation primitives, a dedicated manifest contract, named literature

@@ -13,6 +13,9 @@ downstream analyses depend on them.
 
 ### Fixed
 
+- Grain graph boundary lengths on a rectangular EBSD map now use the shared
+  pixel face length. For unequal scan steps, this corrects the lengths used
+  by boundary-character statistics.
 - HREM CLI JSON and native-resolution PNG exports carry the specimen source
   and the simulated image geometry. Imported EBSD maps retain source
   provenance when written to the map JSON contract.

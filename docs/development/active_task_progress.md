@@ -254,12 +254,33 @@ documents the experimental map-scale entry point. 72 targeted tests,
 Ruff, mypy on 212 files, repository integrity, and a zero-warning
 Sphinx build passed.
 
-**Resume here.** The next reconstruction gate is measured-data validation.
-Use a redistributable product-phase EBSD scan with independently established
-prior-parent assignments, then compare grain assignments and parent
-orientations against an external reconstruction such as MTEX. The tracked
-EBSD fixture is synthetic and this Cloud environment has no MATLAB
-executable. Measured recovery and MTEX parity remain open.
+**Measured benchmark screening (2026-12-06).** Taylor et al. (Zenodo
+8348372) is the closest physical-validation candidate. The CC BY 4.0
+record lists in-situ CTF frames and the paper documents independent
+high-temperature austenite measurements before transformation. The Cloud
+proxy returned HTTP 403 on the 10.4 GB archive. Collins et al. (Zenodo
+10469461) is another CC BY 4.0 candidate with same-region parent and child
+measurements and a published AZtecCrystal comparison. Its archive was
+also blocked by the proxy. No matching frozen numeric MTEX output was
+verified. The candidate dispositions and compatibility limits are recorded
+in the [phase-transformation validation matrix](../testing/phase_transformation_validation_matrix.md).
+
+**Independent synthetic fallback.** Extended the file-to-graph CTF check to
+a 3 × 5 raster with irregular grain outlines and 0.5 × 2.0 µm pixels.
+PyTex used the distance between centres for shared rectangular faces,
+reporting a 5.5 µm contact where three vertical and two horizontal faces
+give 7 µm. The graph now uses the physical face lengths. All four analytic
+contact lengths, the two-parent partition, and both symmetry-equivalent
+parent orientations passed. 125 targeted tests, Ruff, mypy, repository
+integrity, and a strict Sphinx build passed.
+
+**Resume here.** Measured recovery and MTEX parity are open. Obtain a
+licensed, checksummed parent/child frame pair, their registration and
+indexed overlap mask, independent parent assignments and orientations
+from the measured parent, and a frozen external reconstruction with
+version, settings, frame conventions and pixel or grain correspondence.
+The independent fallback can extend the synthetic robustness sweep
+across irregular grain sizes and orientation scatter.
 
 ## Derivation follow-ups: Kearns, texture, EBSD OR, CBED, HRTEM, theory note, report font — COMPLETE (2026-12-03)
 

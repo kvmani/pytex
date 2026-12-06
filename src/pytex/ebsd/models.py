@@ -1484,10 +1484,11 @@ class GrainSegmentation:
 
         Purpose
         -------
-        Extract every pixel face that straddles two grains, with its
-        misorientation, length, and midpoint — the raw material for
-        boundary-character statistics, CSL classification, and boundary
-        plotting.
+        Extract neighbour contacts that straddle two grains, with their
+        misorientations, lengths, and midpoints for boundary-character
+        statistics, CSL classification, and boundary plotting. On a
+        rectangular grid, shared faces are measured along the interface.
+        Hexagonal, diagonal and coordinate-graph contacts use centre separation.
 
         Parameters
         ----------
@@ -1535,6 +1536,15 @@ class GrainSegmentation:
             left_coordinates = coordinates[boundary_pairs[:, 0]]
             right_coordinates = coordinates[boundary_pairs[:, 1]]
             lengths = np.linalg.norm(left_coordinates - right_coordinates, axis=1)
+            grid_shape = self.crystal_map.grid_shape
+            if grid_shape is not None and len(grid_shape) == 2:
+                dx, dy = self._grid_step_sizes()
+                left_rows, left_cols = np.divmod(boundary_pairs[:, 0], grid_shape[1])
+                right_rows, right_cols = np.divmod(boundary_pairs[:, 1], grid_shape[1])
+                # Column neighbours share a vertical face, and row
+                # neighbours share a horizontal face.
+                lengths[left_rows == right_rows] = dy
+                lengths[left_cols == right_cols] = dx
             midpoints = 0.5 * (left_coordinates + right_coordinates)
             keep = misorientation_deg >= min_misorientation_deg
             for position in np.flatnonzero(keep):

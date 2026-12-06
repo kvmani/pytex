@@ -254,7 +254,24 @@ def test_reconstruction_from_ebsd_grain_graph() -> None:
     assert result.max_deviation_deg == pytest.approx(0.0, abs=1e-6)
 
 
-def test_reconstruction_from_serialized_ctf_recovers_analytic_parents(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("child_pixels", "steps", "boundary_lengths"),
+    [
+        ([[0, 1, 2, 3], [0, 1, 2, 3]], (1.0, 1.0), {(0, 1): 2, (1, 2): 2, (2, 3): 2}),
+        (
+            [[0, 0, 1, 2, 2], [0, 1, 1, 2, 3], [0, 0, 1, 3, 3]],
+            (0.5, 2.0),
+            {(0, 1): 7, (1, 2): 4, (1, 3): 2, (2, 3): 3},
+        ),
+    ],
+    ids=["equal-width-strips", "irregular-grains-rectangular-pixels"],
+)
+def test_reconstruction_from_serialized_ctf_recovers_analytic_parents(
+    tmp_path: Path,
+    child_pixels: list[list[int]],
+    steps: tuple[float, float],
+    boundary_lengths: dict[tuple[int, int], float],
+) -> None:
     parent_base, child_base, specimen = _phases()
     parent_frame, child_frame = parent_base.crystal_frame, child_base.crystal_frame
     parent = Phase(
@@ -280,16 +297,17 @@ def test_reconstruction_from_serialized_ctf_recovers_analytic_parents(tmp_path: 
     # For P = Rz(p) and R = Rz(30°), the identity and Rx(180°) parent
     # operators give C = Rz(p-30°) and C = Rz(p+30°) Rx(180°), respectively.
     # The scan uses two variants of each of the parents at p=20° and p=55°.
-    columns = [(350, 0), (50, 180), (25, 0), (85, 180)]
+    angles = [(350, 0), (50, 180), (25, 0), (85, 180)]
+    dx, dy = steps
     rows = [
-        f"1\t{x}\t{y}\t{phi1}\t{phi}\t0"
-        for y in range(2)
-        for x, (phi1, phi) in enumerate(columns)
+        f"1\t{x * dx}\t{y * dy}\t{angles[child_id][0]}\t{angles[child_id][1]}\t0"
+        for y, row in enumerate(child_pixels)
+        for x, child_id in enumerate(row)
     ]
     source = tmp_path / "synthetic_parents.ctf"
     source.write_text(
         "Channel Text File\n"
-        "XCells\t4\nYCells\t2\nXStep\t1\nYStep\t1\n"
+        f"XCells\t{len(child_pixels[0])}\nYCells\t{len(child_pixels)}\nXStep\t{dx}\nYStep\t{dy}\n"
         "Phases\t1\n3;4;5\t82;87;93\ttriclinic_product\t1\n"
         "Phase\tX\tY\tEuler1\tEuler2\tEuler3\n"
         + "\n".join(rows) + "\n",
@@ -303,16 +321,30 @@ def test_reconstruction_from_serialized_ctf_recovers_analytic_parents(tmp_path: 
     assert isinstance(restored, CrystalMap)
     segmentation = restored.segment_grains(max_misorientation_deg=2.0, connectivity=4)
     graph = segmentation.grain_graph()
+    planted_children = np.asarray(child_pixels).ravel()
+    assert _partitions_equal(segmentation.labels.ravel(), planted_children)
+    grain_to_child = dict(zip(segmentation.labels.ravel(), planted_children, strict=True))
+    # Count shared faces independently of PyTex. The irregular interface
+    # between grains 0 and 1 has three vertical and two horizontal faces, so its
+    # length is 3 * 2 + 2 * 0.5 = 7, measured along the interfaces.
+    actual_lengths = {
+        tuple(sorted((grain_to_child[edge.left_grain_id], grain_to_child[edge.right_grain_id]))): (
+            edge.total_length
+        )
+        for edge in graph.edges
+    }
+    assert actual_lengths == boundary_lengths
     result = reconstruct_parent_grains_from_graph(graph, relationship, tolerance_deg=1.0)
 
     assert result.grain_ids is not None
-    assert result.edges_tested == 3
+    assert result.edges_tested == len(boundary_lengths)
     assert result.edges_linked == 2
     assert result.parent_count == 2
     assert sorted(result.cluster_sizes.tolist()) == [2, 2]
     grain_to_parent = dict(zip(result.grain_ids, result.parent_labels, strict=True))
     pixel_labels = np.array([grain_to_parent[label] for label in segmentation.labels.ravel()])
-    assert _partitions_equal(pixel_labels, np.tile([0, 0, 1, 1], 2))
+    planted_parents = planted_children // 2
+    assert _partitions_equal(pixel_labels, planted_parents)
     assert result.max_deviation_deg == pytest.approx(0.0, abs=1e-6)
 
     # The four proper orthorhombic sign patterns are known independently.
@@ -322,7 +354,7 @@ def test_reconstruction_from_serialized_ctf_recovers_analytic_parents(tmp_path: 
         angle = np.deg2rad(degrees)
         cosine, sine = np.cos(angle), np.sin(angle)
         expected = np.array([[cosine, -sine, 0], [sine, cosine, 0], [0, 0, 1]])
-        actual = matrices[pixel_labels[2 * index]]
+        actual = matrices[pixel_labels[planted_parents == index][0]]
         assert min(np.linalg.norm(actual - expected * signs) for signs in equivalent_signs) < 1e-8
 
     assert restored.provenance is not None
