@@ -142,7 +142,7 @@ NI_111_KIKUCHI_BAND_WIDTH = WorkedExample(
         "either to check a detector calibration or to identify a phase from band widths alone. A "
         "Kikuchi band is bounded by the two Kossel cones of its lattice plane, so its angular width "
         "is exactly 2*theta_B and Bragg's law makes that a direct measurement of the interplanar "
-        "spacing: wide bands mean large d-spacings. The widest band of nickel comes from {111}."
+        "spacing. At fixed beam energy, smaller spacings give wider bands. Here we measure {111}."
     ),
     setup=KIKUCHI_SETUP,
     code=(
@@ -152,13 +152,13 @@ NI_111_KIKUCHI_BAND_WIDTH = WorkedExample(
         "band = pattern.band_for_plane((1, 1, 1))\n"
         "result = float(np.degrees(band.angular_width_rad))"
     ),
-    expected=2.4187,
+    expected=2.4188757,
     unit="deg",
     tolerance=2e-3,
     reference=(
-        "d_111 = 3.52387 / sqrt(3) = 2.034510 angstrom. The relativistic electron wavelength at "
-        "20 kV is 0.085883 angstrom, so sin(theta_B) = lambda / (2 d) = 0.0211066, giving "
-        "theta_B = 1.20936 degrees and a band width of 2*theta_B = 2.4187 degrees. This is the "
+        "d_111 = 3.52387 / sqrt(3) = 2.034507 angstrom. The relativistic electron wavelength at "
+        "20 kV is 0.0858851 angstrom, so sin(theta_B) = lambda / (2 d) = 0.0211071, giving "
+        "theta_B = 1.209438 degrees and a band width of 2*theta_B = 2.418876 degrees. This is the "
         "familiar ~2.4 degree width of the strongest nickel bands in a 20 kV EBSD pattern."
     ),
     citation=(

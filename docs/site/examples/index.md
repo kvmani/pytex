@@ -36,7 +36,7 @@ The complete set of computed-versus-expected values at a glance:
 | `core-orientation-equal-volume-charts-agree-on-the-so3-volume` | [1.000000000000, 1.000000000000, 1.000000000000] | [1.000000000000, 1.000000000000, 1.000000000000] | &mdash; | ✅ |
 | `core-orientation-ideal-indices-invert-the-plane-direction-construction` | [1.000000000, 1.000000000, 2.000000000, 1.000000000, 1.000000000, -1.000000000, 0.000000000, 0.000000000] | [1.000000000, 1.000000000, 2.000000000, 1.000000000, 1.000000000, -1.000000000, 0.000000000, 0.000000000] | &mdash; | ✅ |
 | `diffraction-ni-111-two-theta` | 44.496 | 44.496 | deg | ✅ |
-| `diffraction-ni-111-kikuchi-band-width` | 2.4188 | 2.4187 | deg | ✅ |
+| `diffraction-ni-111-kikuchi-band-width` | 2.4189 | 2.4189 | deg | ✅ |
 | `diffraction-gnomonic-zone-axis-radius` | 1.000000000000 | 1.000000000000 | &mdash; | ✅ |
 | `diffraction-ebsd-specimen-normal-radius` | 0.363970234266 | 0.363970234266 | &mdash; | ✅ |
 | `diffraction-march-dollase-family-factor` | 2.309132723130 | 2.309132723130 | &mdash; | ✅ |
@@ -179,10 +179,10 @@ The complete set of computed-versus-expected values at a glance:
 | `workbench-crystal-viewer-euler-round-trip` | < 1e-08 | 0.00e+00 | deg | ✅ |
 | `workbench-hexagonal-index-conversion` | [2, -1, -1, 0, 1, 0, -1, 0] | [2, -1, -1, 0, 1, 0, -1, 0] | &mdash; | ✅ |
 | `hrem-scherzer-optics-300kv` | [19.688, 53.245, 1.892] | [19.688, 53.245, 1.892] | &mdash; | ✅ |
-| `hrem-ctf-scherzer-zero-crossing` | < 1e-12 | 0.00e+00 | &mdash; | ✅ |
+| `hrem-ctf-scherzer-zero-crossing` | 0.00e+00 | 0.00e+00 | &mdash; | ✅ |
 | `hrem-double-corrected-information-limit` | 0.00e+00 | 0.00e+00 | &mdash; | ✅ |
 | `hrem-ncsi-contrast-inversion` | [1, 1] | [1, 1] | &mdash; | ✅ |
-| `hrem-astigmatism-equivalent-defocus` | [0.00e+00, 0.00e+00] | [0.00e+00, 0.00e+00] | Å | ✅ |
+| `hrem-astigmatism-equivalent-defocus` | [0.00e+00, 2.22e-16] | [0.00e+00, 0.00e+00] | Å | ✅ |
 | `hrem-astigmatic-resolution-split` | 90.0 | 90.0 | deg | ✅ |
 | `multislice-projected-potential-integral` | 279.414 | 279.414 | V Å^3 | ✅ |
 | `multislice-silicon-mean-inner-potential` | 13.954 | 13.954 | V | ✅ |

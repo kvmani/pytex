@@ -100,7 +100,7 @@ result = float(abs(np.sin(chi)))
 
 | Quantity | Computed (live) | Expected (reference) | Unit | Deviation | Tolerance | Status |
 | --- | --- | --- | --- | --- | --- | --- |
-| `hrem-ctf-scherzer-zero-crossing` | < 1e-12 | 0.00e+00 | &mdash; | < 1e-12 | 1e-12 | ✅ pass |
+| `hrem-ctf-scherzer-zero-crossing` | 0.00e+00 | 0.00e+00 | &mdash; | < 1e-12 | 1e-12 | ✅ pass |
 
 **Why this value**: An exact analytical identity: Delta f + 0.5 Cs lambda^2 q^2 = 0 implies chi(q_cross) = 0 and sin(chi) = 0 to machine precision.
 
@@ -267,7 +267,7 @@ result = [
 
 | Quantity | Computed (live) | Expected (reference) | Unit | Deviation | Tolerance | Status |
 | --- | --- | --- | --- | --- | --- | --- |
-| `hrem-astigmatism-equivalent-defocus` | [0.00e+00, 0.00e+00] | [0.00e+00, 0.00e+00] | Å | < 1e-12 | 1e-12 | ✅ pass |
+| `hrem-astigmatism-equivalent-defocus` | [0.00e+00, 2.22e-16] | [0.00e+00, 0.00e+00] | Å | < 1e-12 | 1e-12 | ✅ pass |
 
 **Why this value**: An exact algebraic identity of the wave aberration function: at theta = phi_12 the C_12 term reduces to pi lambda q^2 C_12, which is the defocus term with Delta f -> Delta f + C_12, so the two lenses have identical chi and hence identical zero crossings.
 

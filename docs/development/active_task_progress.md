@@ -125,6 +125,13 @@ direction had length 1.414 Å instead of √34 Å. Export the measured cell metr
 with the symmetry. Analytical direct and reciprocal lengths now pass alongside
 round trips, plotting and adapter tests (26 passed). Ruff and mypy passed.
 
+**Nickel Kikuchi teaching example.** Corrected the direction of the band-width
+dependence on plane spacing at fixed energy. Independently evaluating the
+relativistic wavelength and Bragg angle for cubic nickel (a = 3.52387 Å)
+gives a {111} width of 2.418876° at 20 kV. Refreshed the generated diffraction
+and HREM pages and their index. All 187 worked-example and component-fitting
+checks passed, including the two documentation checks from the full run.
+
 **Resume here.** Diffraction and OR received targeted reviews only. Next review
 the EBSD import → grain adjacency → reconstruction path with synthetic grains of
 known topology and imported coordinates. Then check texture normalization against
