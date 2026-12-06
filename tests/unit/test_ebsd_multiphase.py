@@ -232,6 +232,82 @@ def test_merge_small_grains_skips_unmergeable_grains(masked: bool) -> None:
     np.testing.assert_array_equal(segmentation.labels, original_labels)
 
 
+@pytest.mark.parametrize(
+    ("phase_id", "symmetry_aware", "angles", "boundary_angles", "extra_contact", "merged_label"),
+    [
+        pytest.param(7, True, (20, 95), (20, 5), False, 1, id="cubic-reduction"),
+        pytest.param(23, True, (20, 95), (20, 95), False, 0, id="triclinic-control"),
+        pytest.param(7, False, (20, 95), (20, 95), False, 0, id="raw-angle"),
+        pytest.param(7, True, (20, 20), (20, 20), False, 0, id="exact-angle-tie"),
+        pytest.param(7, True, (95, 5), (5, 5), False, 0, id="symmetry-equivalent-tie"),
+        pytest.param(7, True, (20, 95), (20, 5), True, 0, id="contact-count-first"),
+    ],
+)
+def test_merge_small_grains_ranks_same_phase_contact_targets(
+    phase_id: int,
+    symmetry_aware: bool,
+    angles: tuple[float, float],
+    boundary_angles: tuple[float, float],
+    extra_contact: bool,
+    merged_label: int,
+) -> None:
+    crystal, specimen = _foundation()
+    cubic = SymmetrySpec.from_point_group("432", reference_frame=crystal)
+    triclinic = SymmetrySpec.identity(reference_frame=crystal)
+    foreign_phase = 23 if phase_id == 7 else 7
+    left_angle, right_angle = angles
+    # Pixel 2 is a singleton between two larger same-phase candidates.
+    # Pixel 5 is directly adjacent and has the same orientation in a different
+    # phase. Same-phase pixel 6 has the same orientation across a physical gap.
+    coordinates = [(0, 1), (1, 1), (2, 1), (3, 1), (4, 1), (2, 0), (8, 1)]
+    phases = [phase_id, phase_id, phase_id, phase_id, phase_id, foreign_phase, phase_id]
+    point_angles = [left_angle, left_angle, 0.0, right_angle, right_angle, 0.0, 0.0]
+    initial_labels = [0, 0, 1, 2, 2, 3, 4]
+    expected_contacts = {(1, 2): boundary_angles[0], (2, 3): boundary_angles[1]}
+    if extra_contact:
+        coordinates.extend([(2, 2), (1, 2)])
+        phases.extend([phase_id, phase_id])
+        point_angles.extend([left_angle, left_angle])
+        initial_labels.extend([0, 0])
+        expected_contacts[2, 7] = boundary_angles[0]
+
+    crystal_map = CrystalMap(
+        coordinates=np.array(coordinates, dtype=float),
+        orientations=OrientationSet.from_quaternions(
+            [
+                Rotation.from_axis_angle([0, 0, 1], np.deg2rad(angle)).quaternion
+                for angle in point_angles
+            ],
+            crystal_frame=crystal,
+            specimen_frame=specimen,
+        ),
+        map_frame=specimen,
+        phase_entries=(
+            CrystalMapPhase(7, "cubic", cubic),
+            CrystalMapPhase(23, "triclinic", triclinic),
+        ),
+        phase_ids=phases,
+        step_sizes=(1.0, 1.0),
+    )
+    segmentation = crystal_map.segment_grains(
+        max_misorientation_deg=2.0, connectivity=4, symmetry_aware=symmetry_aware
+    )
+    np.testing.assert_array_equal(segmentation.labels, initial_labels)
+    contacts = {
+        (s.left_index, s.right_index): s.misorientation_deg
+        for s in segmentation.boundary_network().segments
+    }
+    assert contacts == pytest.approx(expected_contacts)
+
+    cleaned = segmentation.merge_small_grains(min_size=2)
+    expected = [0, 0, merged_label, 1, 1, 2, 3]
+    if extra_contact:
+        expected.extend([0, 0])
+    np.testing.assert_array_equal(cleaned.labels, expected)
+    assert cleaned.crystal_map is crystal_map
+    np.testing.assert_array_equal(segmentation.labels, initial_labels)
+
+
 @pytest.mark.parametrize("variant", ["bridge", "phase-boundary", "masked"])
 def test_majority_smoothing_counts_connected_components(variant: str) -> None:
     crystal, specimen = _foundation()

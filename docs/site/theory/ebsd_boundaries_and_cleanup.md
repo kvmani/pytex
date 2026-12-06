@@ -17,8 +17,10 @@ PyTex can aggregate the boundary network into a grain graph by grouping boundary
 Small-grain cleanup selects the smallest grain below the size threshold that shares a same-phase neighbour edge with another grain. Equal-size candidates are selected in grain-id order. The target is chosen by:
 
 1. highest count of shared same-phase neighbour pairs,
-2. lowest mean boundary misorientation as a tie-breaker,
+2. lowest mean boundary misorientation, reduced by the shared phase symmetry when the segmentation is symmetry-aware,
 3. lowest grain id as a final deterministic tie-breaker.
+
+Mean angles within $10^{-10}$ degrees of the minimum tie on grain id. In a cubic phase, two equally connected targets 20° and 95° about a fourfold axis from the source have reduced angles of 20° and 5°. The second target wins in symmetry-aware mode. The first target wins in raw-angle mode or in a triclinic phase. A higher shared contact count takes precedence over this angular comparison.
 
 Grains without a same-phase neighbour remain in the result. This includes grains bounded only by other phases or isolated by scan gaps. By default cleanup continues while any eligible small grain remains. Each successful merge reduces the grain count by one. `until_stable=False` performs at most one merge and `max_iterations` caps the number of successful merges. The rule uses the segmentation's first-shell topology and can absorb adjacent grains separated by an angle above the original segmentation cutoff.
 

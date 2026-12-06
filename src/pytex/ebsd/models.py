@@ -1773,8 +1773,10 @@ class GrainSegmentation:
         Select the smallest grain below ``min_size`` with a same-phase
         neighbour, breaking size ties by grain id. Merge it into the
         same-phase neighbour with the most shared neighbour pairs. Break
-        target ties by lower mean misorientation, then by grain id. Grains
-        without an eligible neighbour remain in the segmentation.
+        target ties by lower mean misorientation, using the phase symmetry
+        if the segmentation is symmetry-aware. For means within 1e-10 degrees
+        of the minimum, use the lowest grain id. Grains without an eligible
+        neighbour remain in the segmentation.
 
         Parameters
         ----------
@@ -1827,40 +1829,32 @@ class GrainSegmentation:
             )
             if grain is None:
                 return current
-            adjacency: dict[int, tuple[int, float]] = {}
-            for left_index, right_index in neighbor_pairs[boundary_mask]:
-                left_label = int(current.labels[int(left_index)])
-                right_label = int(current.labels[int(right_index)])
-                if left_label == grain.grain_id:
-                    target_label = right_label
-                    source_index = int(left_index)
-                    target_index = int(right_index)
-                elif right_label == grain.grain_id:
-                    target_label = left_label
-                    source_index = int(right_index)
-                    target_index = int(left_index)
-                else:
-                    continue
-                misorientation_deg = float(
-                    np.rad2deg(
-                        current.crystal_map.orientations[source_index].distance_to(
-                            current.crystal_map.orientations[target_index],
-                            symmetry_aware=current.symmetry_aware,
-                        )
+            source_contacts = boundary_mask & np.any(pair_labels == grain.grain_id, axis=1)
+            contact_labels = pair_labels[source_contacts]
+            targets = np.where(
+                contact_labels[:, 0] == grain.grain_id, contact_labels[:, 1], contact_labels[:, 0]
+            )
+            contact_counts = np.bincount(targets)
+            most_contacts = contact_counts.max()
+            candidate_labels = np.flatnonzero(contact_counts == most_contacts)
+            if candidate_labels.size > 1:
+                tied_contacts = contact_counts[targets] == most_contacts
+                angles = np.rad2deg(
+                    self.crystal_map._pair_misorientation_rad(
+                        neighbor_pairs[source_contacts][tied_contacts],
+                        symmetry_aware=self.symmetry_aware,
                     )
                 )
-                count, total = adjacency.get(target_label, (0, 0.0))
-                adjacency[target_label] = (count + 1, total + misorientation_deg)
-            target_label = min(
-                adjacency,
-                key=lambda label: (
-                    -adjacency[label][0],
-                    adjacency[label][1] / adjacency[label][0],
-                    label,
-                ),
-            )
+                angle_sums = np.bincount(
+                    targets[tied_contacts], weights=angles, minlength=contact_counts.size
+                )
+                mean_angles = angle_sums[candidate_labels] / most_contacts
+                mean_angles = np.where(np.isfinite(mean_angles), mean_angles, np.inf)
+                angle_cutoff = mean_angles.min() + _BOUNDARY_ANGLE_ROUNDOFF_DEG
+                candidate_labels = candidate_labels[mean_angles <= angle_cutoff]
             labels = current.labels.copy()
-            labels[grain.member_indices] = target_label
+            # Candidates remain in grain-id order for the final tie-break.
+            labels[grain.member_indices] = candidate_labels[0]
             iterations += 1
 
 

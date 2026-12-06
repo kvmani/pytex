@@ -501,15 +501,30 @@ Verified 237 targeted Python tests, including the uploaded CTF
 and pinned EBSD cases, two Chromium checks, Ruff, mypy on 212
 files, repository integrity and strict Sphinx.
 
+**Small-grain merge tie-breaker (2026-12-06, Codex Cloud).** Cleanup
+selects the largest shared same-phase contact count first and uses
+the boundary network's phase-aware angle calculation when counts
+tie. In a planted [001] case, cubic targets at raw angles of 20°
+and 95° have reduced angles of 20° and 5°. The 5° target wins
+under cubic reduction. The other target wins with raw angles, in
+the triclinic control, or when it has two contacts against one.
+Exact angle ties and the equivalent cubic 95°/5° tie resolve to
+the lowest grain id, with a 1e-10 degree allowance for round-off.
+
+The six public cleanup cases preserved a touching different-phase
+singleton and an isolated same-phase singleton. 171 targeted Python
+tests, including pinned EBSD cases and repository integrity, passed.
+Ruff, mypy on 212 files and strict Sphinx passed.
+
 **Resume here.** Measured recovery and MTEX parity are open. Obtain a
 licensed, checksummed parent/child frame pair, their registration and
 indexed overlap mask, independent parent assignments and orientations
 from the measured parent, and a frozen external reconstruction with
 version, settings, frame conventions and pixel or grain correspondence.
-The next independent check is the small-grain merge tie-breaker.
-Use a planted equal-contact case where the raw and phase-reduced
-angles rank eligible targets differently. Verify symmetry-aware and
-raw-angle modes while preserving the shared-contact and grain-id rules.
+The next independent check is phase-specific grain reference orientation
+and GROD. Use independently known member angles for which the
+phase-reduced and raw medoids differ. Verify the representative is
+a measured member and check the deviations in contrasting phases.
 
 ## Derivation follow-ups: Kearns, texture, EBSD OR, CBED, HRTEM, theory note, report font — COMPLETE (2026-12-03)
 
