@@ -112,6 +112,13 @@ estimate projected onto the fraction simplex. It retains nonnegative fractions
 summing to one. All four component fitting tests, Ruff and mypy passed.
 The other two failures were stale generated documentation; see the follow-up.
 
+**Orientation weights.** Component and fibre fractions used an absolute zero
+tolerance on the sum, and the ODF could overflow when summing large weights.
+All three now share the elastic averaging normalization. At both 1e-250 and
+5e307 overall scale a 3:1 cube/Goss population gives the same fractions, and
+the ODF retains its original support weights. Texture, elasticity and fitting
+checks passed (114), as did Ruff and mypy.
+
 **Resume here.** Diffraction and OR received targeted reviews only. Next review
 the EBSD import → grain adjacency → reconstruction path with synthetic grains of
 known topology and imported coordinates. Then check texture normalization against

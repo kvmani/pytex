@@ -107,3 +107,21 @@ def is_rotation_matrix(matrix: ArrayLike, *, atol: float = 1e-8) -> bool:
     return np.allclose(array.T @ array, identity, atol=atol, rtol=0.0) and np.isclose(
         np.linalg.det(array), 1.0, atol=atol, rtol=0.0
     )
+
+
+def normalized_orientation_weights(count: int, weights: ArrayLike | None) -> np.ndarray:
+    """Scale nonnegative orientation weights to unit total without overflow."""
+    if count == 0:
+        raise ValueError("At least one orientation is required.")
+    if weights is None:
+        return np.full(count, 1.0 / count, dtype=np.float64)
+    values = np.asarray(weights, dtype=np.float64)
+    if values.shape != (count,):
+        raise ValueError("weights must provide one value per orientation.")
+    if not np.all(np.isfinite(values)) or np.any(values < 0.0):
+        raise ValueError("weights must be finite and non-negative.")
+    maximum = float(values.max())
+    if maximum == 0.0:
+        raise ValueError("weights must not sum to zero.")
+    scaled = values / maximum
+    return scaled / float(scaled.sum())

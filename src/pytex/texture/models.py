@@ -7,7 +7,12 @@ from typing import Literal
 import numpy as np
 from numpy.typing import ArrayLike
 
-from pytex.core._arrays import as_float_array, normalize_vector, normalize_vectors
+from pytex.core._arrays import (
+    as_float_array,
+    normalize_vector,
+    normalize_vectors,
+    normalized_orientation_weights,
+)
 from pytex.core.batches import VectorSet
 from pytex.core.conventions import FrameDomain
 from pytex.core.frames import ReferenceFrame
@@ -1807,7 +1812,7 @@ class ODF:
         weights = as_float_array(self.weights, shape=(len(self.orientations),))
         if np.any(~np.isfinite(weights)) or np.any(weights < 0.0):
             raise ValueError("ODF weights must be finite and non-negative.")
-        if np.isclose(float(np.sum(weights)), 0.0):
+        if not np.any(weights > 0):
             raise ValueError("ODF weights must sum to a positive value.")
         if (
             self.specimen_symmetry is not None
@@ -1879,7 +1884,7 @@ class ODF:
         volume fractions read directly as fractions.
         """
 
-        normalized = self.weights / np.sum(self.weights)
+        normalized = normalized_orientation_weights(len(self.weights), self.weights)
         normalized = np.ascontiguousarray(normalized)
         normalized.setflags(write=False)
         return normalized

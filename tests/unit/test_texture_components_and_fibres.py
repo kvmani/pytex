@@ -12,6 +12,7 @@ from pytex.core import (
     SymmetrySpec,
 )
 from pytex.texture import (
+    ODF,
     STANDARD_BCC_ROLLING_COMPONENTS,
     STANDARD_FCC_ROLLING_COMPONENTS,
     DeLaValleePoussinKernel,
@@ -179,3 +180,16 @@ def test_kernel_bandwidth_scales_inversely_with_halfwidth() -> None:
         DeLaValleePoussinKernel(halfwidth_deg=0.0)
     with pytest.raises(ValueError, match="threshold"):
         DeLaValleePoussinKernel(halfwidth_deg=10.0).bandwidth(threshold=2.0)
+
+@pytest.mark.parametrize("scale", [1e-250, 5e307])
+def test_volume_fractions_are_independent_of_weight_units(scale: float) -> None:
+    orientations = make_set(np.array([[0, 0, 0], [0, 45, 0]]))
+    weights = np.array([3.0, 1.0]) * scale
+    assert_allclose(ODF.from_orientations(orientations, weights=weights).normalized_weights,
+                    [0.75, 0.25])
+    fractions = component_volume_fractions(orientations, tolerance_deg=10, weights=weights)
+    assert fractions["cube"] == pytest.approx(0.75)
+    fibre = Fibre.gamma_bcc()
+    assert fibre.volume_fraction(orientations, weights=weights) == pytest.approx(
+        fibre.volume_fraction(orientations, weights=[3, 1])
+    )

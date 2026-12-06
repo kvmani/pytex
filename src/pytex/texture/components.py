@@ -14,6 +14,7 @@ from typing import Any
 import numpy as np
 from numpy.typing import ArrayLike
 
+from pytex.core._arrays import normalized_orientation_weights
 from pytex.core.frames import ReferenceFrame
 from pytex.core.lattice import Phase
 from pytex.core.orientation import Orientation, OrientationSet, Rotation
@@ -268,18 +269,7 @@ def component_volume_fractions(
     count = len(orientations)
     if count == 0:
         raise ValueError("component_volume_fractions requires at least one orientation.")
-    if weights is None:
-        weight_values = np.full(count, 1.0 / count, dtype=np.float64)
-    else:
-        weight_values = np.asarray(weights, dtype=np.float64)
-        if weight_values.shape != (count,):
-            raise ValueError("weights must provide one value per orientation.")
-        if np.any(weight_values < 0.0):
-            raise ValueError("weights must be non-negative.")
-        total = float(weight_values.sum())
-        if np.isclose(total, 0.0):
-            raise ValueError("weights must not sum to zero.")
-        weight_values = weight_values / total
+    weight_values = normalized_orientation_weights(count, weights)
 
     component_orientations = [
         component.orientation(

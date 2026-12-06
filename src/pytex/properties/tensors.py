@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 from numpy.typing import ArrayLike
 
-from pytex.core._arrays import is_rotation_matrix
+from pytex.core._arrays import is_rotation_matrix, normalized_orientation_weights
 
 if TYPE_CHECKING:
     from pytex.core.orientation import OrientationSet
@@ -430,23 +430,6 @@ class ComplianceTensor(ElasticTensor):
         return float(ratio[0]) if scalar_n and scalar_m else np.ascontiguousarray(ratio)
 
 
-def _normalized_weights(count: int, weights: ArrayLike | None) -> np.ndarray:
-    if count == 0:
-        raise ValueError("At least one orientation is required.")
-    if weights is None:
-        return np.full(count, 1.0 / count, dtype=np.float64)
-    values = np.asarray(weights, dtype=np.float64)
-    if values.shape != (count,):
-        raise ValueError("weights must provide one value per orientation.")
-    if not np.all(np.isfinite(values)) or np.any(values < 0.0):
-        raise ValueError("weights must be finite and non-negative.")
-    maximum = float(values.max())
-    if maximum == 0.0:
-        raise ValueError("weights must not sum to zero.")
-    scaled = values / maximum
-    return scaled / float(scaled.sum())
-
-
 def homogenize_elastic(
     stiffness: StiffnessTensor,
     orientations: OrientationSet,
@@ -469,7 +452,7 @@ def homogenize_elastic(
     if scheme not in {"voigt", "reuss", "hill"}:
         raise ValueError("scheme must be one of 'voigt', 'reuss', or 'hill'.")
     matrices = orientations.as_matrices()
-    weight_values = _normalized_weights(matrices.shape[0], weights)
+    weight_values = normalized_orientation_weights(matrices.shape[0], weights)
     crystal_stiffness = stiffness.tensor
     crystal_compliance = stiffness.compliance().tensor
     rotated_c = np.einsum(
