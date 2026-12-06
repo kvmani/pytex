@@ -3020,16 +3020,12 @@ dl.detail dd {
    * and the disc is drawn with `preserveAspectRatio`, so a box that is wider
    * than it is tall costs a band of empty space at each side and nothing else.
    *
-   * The share fell from 26vh to 13.5vh when the Kikuchi map joined the pole
-   * figure and the inverse pole figure: three cells, their captions and the
-   * map's status line have to live inside one column that does not scroll,
-   * since a figure reached only by scrolling is a figure nobody watches move.
-   * Measured at 1440x900, where the three cells now come to exactly the column's
-   * own height.
+   * Leave room for the controls and for the map's status to wrap. Their
+   * heights vary with the browser's fonts and with the selected zone axis.
    */
   .crystal-workspace .orient__canvas {
     aspect-ratio: auto;
-    height: clamp(6rem, 13.5vh, 9.5rem);
+    height: clamp(6rem, 12vh, 9.5rem);
   }
 }
 

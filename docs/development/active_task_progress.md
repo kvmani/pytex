@@ -166,15 +166,40 @@ pair of directories, then served the built site and MathJax. All 302 server
 and release metadata tests passed. The full Sphinx build passed its zero-warning
 gate, including the repaired TEM notebook.
 
-**Resume here.** The prior full run's three Python failures passed targeted
-rechecks. Verify the fresh full Python and Chromium runs, strict Sphinx build,
-packaged documentation and server routes. Review optional-dependency skips
-separately. Coverage so far includes the interactive ReO₃ viewer, diffraction,
-OR pair validation, hexagonal EBSD topology, solid-angle integration, component
-fits, physical units and rotations, elastic averages, FIB/TEM tilts and the
-orix lattice metric. Remaining review includes vector import across adapters,
-CLI/export and end-to-end reconstruction. Use the repository history and these
-reference cases when resuming.
+**Full validation and Crystal Viewer.** On baseline `34854f9`, Python 3.12
+passed 9,369 tests at 92.47% coverage (87% required). There were 16 skips:
+seven optional abTEM checks, two optional ASE checks, six example invocations
+that require user inputs, and the offline asset check before the bundle was
+built. The strict Sphinx build executed 37 tutorial notebooks with zero
+Sphinx warnings.
+
+The single-worker Playwright run on Cloud Chromium 156 passed 76 of 79
+journeys. The feedback journey hit the sandbox's read-only home directory.
+For its rerun, the app used a writable temporary store through
+`PYTEX_APP_CONFIG` with mail relay disabled. The orientation trace showed
+the test reading the pre-drag angles while the new readout was pending.
+The viewer now marks the readout busy as soon as a refresh is scheduled
+and ignores responses superseded by a new request. The desktop orientation
+dock also needed extra height for wrapped text. Its figures now reserve
+more room for the controls and map status. All seven focused Chromium
+checks passed after the changes, including the three original failures.
+
+The documentation bundle contained 595 files. All 302 server and release
+metadata tests passed with it in place, including the previously skipped
+offline asset check. The installed wheel, served from outside the checkout,
+returned HTTP 200 for the manifest, documentation index, TEM tilt theory
+page and local MathJax. Ruff and repository integrity passed. With the
+Cloud image's NumPy 2.3.5, mypy reported eight diagnostics in four unchanged
+Python files. With the supported NumPy 2.4.6 stubs it passed on all 212 files.
+
+**Resume here.** Begin the adapter pass with physical axis checks for
+orix's default lab-to-crystal orientations and a reciprocal-basis direction
+on a noncubic lattice. Review normalization using an actual orix
+`CrystalMap` with a nonzero phase ID. The current bridge fails on its
+rotation wrapper, and a PyTex map constructed with a sole explicit phase ID
+of 3 but no per-point IDs generates IDs of 0. Follow with CLI/export and
+end-to-end parent reconstruction. The experimental reconstruction gate
+still needs a measured EBSD reference with external comparison.
 
 ## Derivation follow-ups: Kearns, texture, EBSD OR, CBED, HRTEM, theory note, report font — COMPLETE (2026-12-03)
 

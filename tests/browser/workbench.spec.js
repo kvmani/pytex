@@ -2961,12 +2961,14 @@ test('the pole figure leaves a fly-by trail and the view states its Bunge angles
   await expect.poll(() => trailDots.count()).toBeGreaterThan(atRest);
 
   // And the readout states Bunge angles, whichever convention the picker holds.
+  const orientationReadout = page.locator('.orient__readout');
   const readout = page.locator('.orient__bunge');
+  await expect(orientationReadout).not.toHaveAttribute('aria-busy', 'true');
   await expect(readout).toContainText('Bunge (φ₁, Φ, φ₂)', { timeout: 30_000 });
   const inBunge = await readout.textContent();
 
   await page.locator('#rail-body select[aria-label="Euler-angle convention"]').selectOption('matthies');
-  await expect(readout).toContainText('Bunge (φ₁, Φ, φ₂)');
+  await expect(orientationReadout).not.toHaveAttribute('aria-busy', 'true');
   // The same orientation, so the same Bunge triple: switching how the angles are
   // *entered* must not change what the view is.
   await expect.poll(async () => readout.textContent()).toBe(inBunge);
@@ -3459,6 +3461,7 @@ test('offers named ideal orientations and applies one', async ({ page }) => {
 test('keeps the structure and both orientation figures on screen together', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const browserErrors = await openWorkbench(page);
+  await expect(page.locator('.orient__cell').last().locator('.field__hint')).toContainText('bands,');
 
   // The dock is a column beside the structure at this width, and both figures
   // fit in it: the point of the layout is that nothing has to be scrolled to to

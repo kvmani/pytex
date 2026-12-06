@@ -573,11 +573,15 @@ export function orientationDock({ camera, setCamera, request, showError }) {
   function scheduleReadout({ immediate = false } = {}) {
     if (!state.orientation) return;
     window.clearTimeout(state.readoutTimer);
-    state.readoutTimer = window.setTimeout(() => void requestReadout(), immediate ? 0 : READOUT_DELAY);
+    const token = (state.readoutToken += 1);
+    readout.setAttribute('aria-busy', 'true');
+    state.readoutTimer = window.setTimeout(
+      () => void requestReadout(token),
+      immediate ? 0 : READOUT_DELAY,
+    );
   }
 
-  async function requestReadout() {
-    const token = (state.readoutToken += 1);
+  async function requestReadout(token) {
     try {
       const result = await call('crystal.orientation', {
         ...request(),
@@ -587,10 +591,13 @@ export function orientationDock({ camera, setCamera, request, showError }) {
       if (token !== state.readoutToken) return;
       showReadout(result);
     } catch (error) {
+      if (token !== state.readoutToken) return;
       // A readout is a courtesy, not the picture: a failed one leaves the
       // figures alone and says so in place of the numbers, rather than raising
       // a toast for every frame of a drag that crossed a bad state.
       readout.textContent = error?.message ? `Readout unavailable: ${error.message}` : 'Readout unavailable.';
+    } finally {
+      if (token === state.readoutToken) readout.removeAttribute('aria-busy');
     }
   }
 
