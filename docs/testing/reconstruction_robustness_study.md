@@ -212,6 +212,35 @@ expected number of chance links across the tested edges reaches one:
 
 That diagnostic needs no ground truth, so it is available on real data.
 
+## Controlled scatter on irregular grain outlines
+
+The file-to-graph CTF regression crosses three layouts with four perturbation
+levels. The layouts include equal-width strips, irregular 3 × 5 grains, and a
+5 × 7 raster in which one two-pixel grain shares a parent with an
+eighteen-pixel grain. The two irregular layouts use 0.5 × 2.0 µm pixels,
+and their boundary lengths follow from counting shared pixel faces.
+
+The analytic parents are rotated by 20° and 55° about specimen Z. Each
+parent has two child variants with equal and opposite grain-mean offsets
+of magnitude $s$ about that axis. A symmetric pixel ramp within each
+grain runs from $-s/4$ to $s/4$ about its biased mean. It leaves the
+grain mean unchanged even for unequal numbers of pixels. The
+same-parent boundary mismatch is therefore $2s$ for this construction.
+
+| Grain-mean offset $s$ (deg) | Sibling mismatch (deg) | Clusters at 1° tolerance, in all three layouts |
+| --- | --- | --- |
+| 0.00 | 0.00 | Two planted parents, each recovered exactly modulo symmetry |
+| 0.25 | 0.50 | Two planted parents, each recovered exactly modulo symmetry |
+| 0.45 | 0.90 | Two planted parents, each recovered exactly modulo symmetry |
+| 0.60 | 1.20 | Four single-grain clusters, each retaining its planted angle offset |
+
+All 12 tests import the CTF, reload the serialized map, and check
+segmentation, boundary lengths, cluster labels, and matrices. Within
+the acceptance range, the largest per-grain residual equals $s$.
+Above tolerance, the singleton residuals are zero even though the
+parent partition is fragmented. The angular bounds describe these
+particular rotations, graph layouts, and the tested 1° tolerance.
+
 ## Limitations
 
 This study is synthetic and deliberately narrow. It does **not** establish:
@@ -223,10 +252,8 @@ This study is synthetic and deliberately narrow. It does **not** establish:
   variant counts are untested, and fingerprint size is known to matter;
 - behavior on measured grain topology — the map-scale sweep uses square parent blocks with
   four-connected adjacency, which captures the density that matters but not the irregular grain
-  shapes, size distribution, or boundary lengths of a real map. A separate synthetic
-  CTF regression uses a 3 × 5 raster with irregular grain outlines and unequal scan
-  steps of 0.5 × 2.0 µm. It checks the four grain-contact lengths from shared pixel
-  faces and recovers the planted two-parent partition and orientations;
+  shapes, size distribution, or boundary lengths of a real map. The irregular
+  raster tests above probe controlled one-axis offsets on three planted layouts;
 - (Small parents were expected to be the weak case and measured otherwise — see below. The
   singleton caveat in `describe()` still applies for a different reason: a parent with no
   orientation-consistent neighbour at all is symmetry-ambiguous regardless of the clustering.)

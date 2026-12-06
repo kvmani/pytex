@@ -52,10 +52,12 @@ This document is the authoritative validation ledger for PyTex phase-transformat
 | Map-scale parent-grain reconstruction (experimental v1) | Synthetic planted-parent recovery: three KS parents with five children each are re-grouped exactly (cross-parent edges rejected), parents recovered to 0 deg; 0.3-deg-noise case keeps the partition with residuals at the noise level. Multi-parent stress fixture: six randomly oriented parents whose cross-parent boundaries are asserted >8 deg from the fingerprint are partitioned exactly, where the previous angle-only edge test merged them | foundational | `pytex.experimental.reconstruct_parent_grains(...)`: full-rotation fingerprint edge test (axis and angle — see the row above; the earlier angle-only test is a fixed defect, recorded in the CHANGELOG as a scientific behavior change), union-find clustering followed by a single-parent consistency vote that splits coincidentally joined clusters, then quaternion-eigen-mean parent refinement; `describe()` states ambiguity caveats. Operating envelope characterized in [Reconstruction Robustness Study](reconstruction_robustness_study.md): zero false links across 48 sparse-adjacency cells (~700 trials) AND across the map-scale sweep, parent accuracy tracking sigma/sqrt(n), and a two-sided tolerance rule (>= 4x scatter, but <= ~1 deg for cubic-cubic KS on dense graphs). **Map scale:** with connectivity-only clustering the default 3.0 deg tolerance recovered only 69.7 of 100 parents under KS, because genuinely ambiguous cross-parent boundaries — not edge-test errors, whose rate is zero — merged parents. Adding the single-parent consistency vote raises that to 99.7 of 100 with 95% of grains in pure clusters, and to an exact partition at <= 1.0 deg for both KS and Burgers. Results now report `chance_link_probability` and `describe()` warns when the expected chance-link count reaches one. Literature fixtures (martensite→austenite, alpha→beta Ti) and MTEX `calcParent2Child` parity remain ahead before stabilization; the parity campaign is defined but its MTEX side is ungenerated (no MATLAB available in the development environment). |
 
 The synthetic file-to-graph regression in `tests/unit/test_parent_grain_reconstruction.py`
-also imports and serializes a 2 × 4 CTF scan with two analytic parent
-orientations. It checks grid segmentation, the exact parent partition, the
-recovered orientations modulo parent symmetry, and source provenance.
-Measured-data and MTEX comparison remain open.
+also imports and serializes CTF scans with two analytic parent orientations.
+Three raster layouts and four controlled scatter levels check grain sizes
+from 2 to 18 pixels, physical boundary lengths, parent partitions and
+orientations, and the expected splits above tolerance. The [robustness
+study](reconstruction_robustness_study.md#controlled-scatter-on-irregular-grain-outlines)
+records the tested limits. Measured-data and MTEX comparison remain open.
 
 ## Measured benchmark candidates (2026-12-06)
 

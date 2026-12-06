@@ -255,6 +255,11 @@ def test_reconstruction_from_ebsd_grain_graph() -> None:
 
 
 @pytest.mark.parametrize(
+    ("scatter_deg", "join_siblings"),
+    [(0.0, True), (0.25, True), (0.45, True), (0.60, False)],
+    ids=["exact", "half-degree-edge", "near-limit-edge", "above-limit-edge"],
+)
+@pytest.mark.parametrize(
     ("child_pixels", "steps", "boundary_lengths"),
     [
         ([[0, 1, 2, 3], [0, 1, 2, 3]], (1.0, 1.0), {(0, 1): 2, (1, 2): 2, (2, 3): 2}),
@@ -263,14 +268,27 @@ def test_reconstruction_from_ebsd_grain_graph() -> None:
             (0.5, 2.0),
             {(0, 1): 7, (1, 2): 4, (1, 3): 2, (2, 3): 3},
         ),
+        (
+            [
+                [0, 0, 0, 0, 2, 2, 2],
+                [0, 0, 0, 0, 2, 2, 2],
+                [0, 0, 0, 1, 2, 2, 3],
+                [0, 0, 0, 1, 2, 3, 3],
+                [0, 0, 0, 0, 2, 3, 3],
+            ],
+            (0.5, 2.0),
+            {(0, 1): 5, (0, 2): 6, (1, 2): 4, (2, 3): 7},
+        ),
     ],
-    ids=["equal-width-strips", "irregular-grains-rectangular-pixels"],
+    ids=["equal-width-strips", "irregular-grains", "two-pixel-sliver"],
 )
 def test_reconstruction_from_serialized_ctf_recovers_analytic_parents(
     tmp_path: Path,
     child_pixels: list[list[int]],
     steps: tuple[float, float],
     boundary_lengths: dict[tuple[int, int], float],
+    scatter_deg: float,
+    join_siblings: bool,
 ) -> None:
     parent_base, child_base, specimen = _phases()
     parent_frame, child_frame = parent_base.crystal_frame, child_base.crystal_frame
@@ -297,12 +315,20 @@ def test_reconstruction_from_serialized_ctf_recovers_analytic_parents(
     # For P = Rz(p) and R = Rz(30°), the identity and Rx(180°) parent
     # operators give C = Rz(p-30°) and C = Rz(p+30°) Rx(180°), respectively.
     # The scan uses two variants of each of the parents at p=20° and p=55°.
-    angles = [(350, 0), (50, 180), (25, 0), (85, 180)]
+    child_grid = np.asarray(child_pixels)
+    angles = np.array([[350., 0.], [50., 180.], [25., 0.], [85., 180.]])[child_grid]
+    grain_biases = scatter_deg * np.array([1., -1., 1., -1.])
+    for child_id, bias in enumerate(grain_biases):
+        mask = child_grid == child_id
+        # Specimen Z offsets add to phi1. The symmetric, zero-mean pixel
+        # ramp keeps the grain mean at its planted bias for every grain size.
+        pixel_offsets = np.linspace(-scatter_deg / 4, scatter_deg / 4, np.count_nonzero(mask))
+        angles[mask, 0] += bias + pixel_offsets
     dx, dy = steps
     rows = [
-        f"1\t{x * dx}\t{y * dy}\t{angles[child_id][0]}\t{angles[child_id][1]}\t0"
-        for y, row in enumerate(child_pixels)
-        for x, child_id in enumerate(row)
+        f"1\t{x * dx}\t{y * dy}\t{phi1:.9f}\t{phi:.1f}\t0"
+        for y, row in enumerate(angles)
+        for x, (phi1, phi) in enumerate(row)
     ]
     source = tmp_path / "synthetic_parents.ctf"
     source.write_text(
@@ -321,7 +347,7 @@ def test_reconstruction_from_serialized_ctf_recovers_analytic_parents(
     assert isinstance(restored, CrystalMap)
     segmentation = restored.segment_grains(max_misorientation_deg=2.0, connectivity=4)
     graph = segmentation.grain_graph()
-    planted_children = np.asarray(child_pixels).ravel()
+    planted_children = child_grid.ravel()
     assert _partitions_equal(segmentation.labels.ravel(), planted_children)
     grain_to_child = dict(zip(segmentation.labels.ravel(), planted_children, strict=True))
     # Count shared faces independently of PyTex. The irregular interface
@@ -338,23 +364,28 @@ def test_reconstruction_from_serialized_ctf_recovers_analytic_parents(
 
     assert result.grain_ids is not None
     assert result.edges_tested == len(boundary_lengths)
-    assert result.edges_linked == 2
-    assert result.parent_count == 2
-    assert sorted(result.cluster_sizes.tolist()) == [2, 2]
+    # Each sibling edge has a 2*scatter_deg mismatch. The 1 degree limit
+    # accepts 0.9 degrees but rejects 1.2 degrees, splitting both parents.
+    assert result.edges_linked == (2 if join_siblings else 0)
+    assert sorted(result.cluster_sizes.tolist()) == ([2, 2] if join_siblings else [1] * 4)
     grain_to_parent = dict(zip(result.grain_ids, result.parent_labels, strict=True))
     pixel_labels = np.array([grain_to_parent[label] for label in segmentation.labels.ravel()])
-    planted_parents = planted_children // 2
-    assert _partitions_equal(pixel_labels, planted_parents)
-    assert result.max_deviation_deg == pytest.approx(0.0, abs=1e-6)
+    expected_groups = planted_children // 2 if join_siblings else planted_children
+    assert _partitions_equal(pixel_labels, expected_groups)
+    max_residual = scatter_deg if join_siblings else 0.0
+    assert result.max_deviation_deg == pytest.approx(max_residual, abs=1e-6)
 
     # The four proper orthorhombic sign patterns are known independently.
     equivalent_signs = np.array([[1, 1, 1], [1, -1, -1], [-1, 1, -1], [-1, -1, 1]])
     matrices = result.parent_orientations.as_matrices()
-    for index, degrees in enumerate((20, 55)):
+    expected_angles = (
+        [20.0, 55.0] if join_siblings else np.repeat([20., 55.], 2) + grain_biases
+    )
+    for index, degrees in enumerate(expected_angles):
         angle = np.deg2rad(degrees)
         cosine, sine = np.cos(angle), np.sin(angle)
         expected = np.array([[cosine, -sine, 0], [sine, cosine, 0], [0, 0, 1]])
-        actual = matrices[pixel_labels[planted_parents == index][0]]
+        actual = matrices[pixel_labels[expected_groups == index][0]]
         assert min(np.linalg.norm(actual - expected * signs) for signs in equivalent_signs) < 1e-8
 
     assert restored.provenance is not None

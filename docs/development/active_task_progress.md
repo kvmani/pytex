@@ -274,13 +274,25 @@ contact lengths, the two-parent partition, and both symmetry-equivalent
 parent orientations passed. 125 targeted tests, Ruff, mypy, repository
 integrity, and a strict Sphinx build passed.
 
+**Controlled scatter on uneven grains.** The CTF file-to-graph regression
+now crosses three layouts with four grain-mean offsets. Child grains span
+2–18 pixels, including a two-pixel sibling beside an eighteen-pixel one.
+Opposite offsets of 0, 0.25, and 0.45° about specimen Z preserve the two
+parent clusters and the analytic parent orientations at a 1° tolerance.
+Offsets of 0.60° create 1.20° sibling mismatch and four singleton clusters
+with zero internal residual. The test also adds bounded, symmetric
+within-grain pixel offsets and checks the underlying segmentation and
+physical boundary lengths. All 12 cases passed. The 58 targeted tests,
+Ruff, mypy, repository integrity, and strict Sphinx also passed.
+
 **Resume here.** Measured recovery and MTEX parity are open. Obtain a
 licensed, checksummed parent/child frame pair, their registration and
 indexed overlap mask, independent parent assignments and orientations
 from the measured parent, and a frozen external reconstruction with
 version, settings, frame conventions and pixel or grain correspondence.
-The independent fallback can extend the synthetic robustness sweep
-across irregular grain sizes and orientation scatter.
+The next independent fallback is a synthetic missing-pixel test that
+checks whether masking changes grain connectivity and parent recovery
+when the imported raster falls back to coordinate-graph topology.
 
 ## Derivation follow-ups: Kearns, texture, EBSD OR, CBED, HRTEM, theory note, report font — COMPLETE (2026-12-03)
 
