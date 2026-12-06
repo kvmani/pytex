@@ -14,6 +14,8 @@ from pytex import (
     ReferenceFrame,
     Rotation,
     SymmetrySpec,
+    from_json_contract,
+    to_json_contract,
 )
 
 
@@ -85,6 +87,27 @@ def test_multiphase_crystal_map_tracks_phase_assignments_and_selection() -> None
     assert selected.orientations.phase == fcc
     assert selected.grid_shape is None
     assert any("graph mode" in note for note in selected.validate())
+
+
+def test_single_explicit_phase_uses_its_nonzero_id_when_assignments_are_omitted() -> None:
+    crystal, specimen = _foundation()
+    phase = _phase("bcc_demo", "m-3m", 2.9)
+    entry = CrystalMapPhase(phase_id=3, name=phase.name, symmetry=phase.symmetry, phase=phase)
+    crystal_map = CrystalMap(
+        coordinates=np.array([[0., 0.], [1., 0.]]),
+        orientations=OrientationSet.from_quaternions(
+            [[1., 0., 0., 0.], [1., 0., 0., 0.]], crystal_frame=crystal, specimen_frame=specimen,
+        ),
+        map_frame=specimen,
+        phase_entries=(entry,),
+    )
+    np.testing.assert_array_equal(crystal_map.phase_ids, [3, 3])
+    assert crystal_map.phase_entry_for_index(0) == entry
+    np.testing.assert_array_equal(crystal_map.phase_mask(3), [True, True])
+    assert crystal_map.select_phase(3).orientations.phase == phase
+    restored = from_json_contract(to_json_contract(crystal_map))
+    assert isinstance(restored, CrystalMap)
+    np.testing.assert_array_equal(restored.phase_ids, [3, 3])
 
 
 def test_multiphase_texture_outputs_require_phase_selector() -> None:

@@ -84,6 +84,14 @@ phase_table = dataset.crystal_map.resolved_phase_entries
 phase_ids = dataset.crystal_map.phase_id_array
 ```
 
+For real orix maps, `normalize_ebsd` reads the quaternion data from the map's
+rotation wrapper and translates specimen-to-crystal orientations to the
+canonical PyTex mapping. Source phase IDs such as 3 and 7 stay attached to
+their points. The adapter records the scan unit and removes pixels marked
+`-1` (unindexed) before assigning phases, recording the removed count in
+the manifest. Maps with missing raster cells use graph topology.
+An array-backed map payload continues to supply PyTex-convention quaternions.
+
 Texture extraction from such a map requires an explicit `phase=` selector:
 
 ```python
@@ -93,7 +101,7 @@ odf = dataset.crystal_map.to_odf(phase="ferrite")
 ## Why The Adapter Boundary Is Explicit
 
 - PyTex keeps one canonical frame and symmetry model
-- optional dependencies remain optional
+- orix is loaded when a bridge needs it
 - JSON contracts and manifests remain reconstructible without hidden ORIX state
 
 ## What Is Not Being Claimed
@@ -108,8 +116,11 @@ odf = dataset.crystal_map.to_odf(phase="ferrite")
 
 - The validated ORIX boundary is strongest on Miller, rotation, orientation, symmetry, and phase
   transfer, not on the full ORIX workflow stack.
-- KikuchiPy-facing normalization is validated primarily through PyTex canonicalization behavior and
-  xmap-like payload normalization, not through a full dependency-pinned external environment matrix.
+- Normalization is tested with actual orix maps, including a missing raster
+  cell and nonconsecutive phase IDs, alongside array-backed payload tests.
+- The bridge expects one rotation per point and a name and point group for
+  each indexed phase. Laboratory indexing and refinement remain separate
+  validation tasks.
 - If you need release-specific package interoperability guarantees, treat the tests above as the
   current controlling evidence and add environment-pinned integration coverage before making
   stronger claims.

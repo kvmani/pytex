@@ -207,12 +207,23 @@ Scalar directions preserve their basis and fractional components. On a
 All 57 targeted adapter, CLI and documentation policy tests passed. Ruff,
 mypy on 212 files (NumPy 2.4.6 stubs), and repository integrity passed.
 
-**Resume here.** Review normalization using an actual orix
-`CrystalMap` with nonzero phase IDs. The current bridge fails on its
-rotation wrapper, and a PyTex map constructed with a sole explicit phase ID
-of 3 but no per-point IDs generates IDs of 0. Follow with CLI/export and
-end-to-end parent reconstruction. The experimental reconstruction gate
-still needs a measured EBSD reference with external comparison.
+**Real orix map normalization.** Tested the public `normalize_ebsd` entry
+point with orix 0.15.0 rotation wrappers and phase IDs 3 and 7. It now reads
+the quaternion data, translates the physical orientation mapping, and
+preserves the declared phase IDs and scan unit. The unindexed pixel case
+retains the other coordinates and reports the removal in the manifest.
+The complete map keeps its 2 × 2 raster and the map with a missing cell
+uses graph topology. A PyTex map with a single declared phase ID of 3 now
+uses 3 for implicit assignments, including through its JSON contract.
+110 targeted adapter, EBSD, scan import, CLI and documentation policy tests
+passed. Ruff, mypy on 212 files (NumPy 2.4.6 stubs), repository integrity,
+and the zero-warning Sphinx build passed. Live detector indexing and
+refinement were outside this checkpoint.
+
+**Resume here.** Audit CLI/export for physical geometry, phase IDs and
+provenance through serialized output. Then verify end-to-end parent
+reconstruction. The experimental reconstruction gate still needs a
+measured EBSD reference with external comparison.
 
 ## Derivation follow-ups: Kearns, texture, EBSD OR, CBED, HRTEM, theory note, report font — COMPLETE (2026-12-03)
 

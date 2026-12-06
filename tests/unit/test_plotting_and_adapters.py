@@ -545,6 +545,50 @@ def test_orix_orientation_adapters_preserve_physical_axes() -> None:
     )
 
 
+@pytest.mark.parametrize("with_unindexed", [False, True])
+def test_normalize_ebsd_reads_real_orix_map(with_unindexed: bool) -> None:
+    from orix.crystal_map import CrystalMap as OrixCrystalMap
+    from orix.crystal_map import Phase as OrixPhase
+    from orix.crystal_map import PhaseList
+    from orix.quaternion import Rotation as OrixRotation
+
+    crystal, specimen, phase = make_phase()
+    xmap = OrixCrystalMap(
+        rotations=OrixRotation.from_euler(
+            [[90, 0, 0], [270, 0, 0], [0, 0, 0], [0, 0, 0]], degrees=True,
+        ),
+        phase_id=np.array([3, 7, -1 if with_unindexed else 3, 7]),
+        x=np.array([0., 2., 0., 2.]),
+        y=np.array([0., 0., 3., 3.]),
+        phase_list=PhaseList(
+            phases=[
+                OrixPhase(name=phase.name, point_group="432"),
+                OrixPhase(name="titanium", point_group="6/mmm"),
+            ],
+            ids=[3, 7],
+        ),
+        scan_unit="um",
+    )
+
+    dataset = normalize_ebsd(xmap, frames=(crystal, specimen, specimen), phases={3: phase})
+    crystal_map = dataset.crystal_map
+    expected_ids = [3, 7, 7] if with_unindexed else [3, 7, 3, 7]
+    assert crystal_map.phase_ids.tolist() == expected_ids
+    assert [entry.phase_id for entry in crystal_map.phase_entries] == [3, 7]
+    assert crystal_map.phase_entry_for_index(0).phase == phase
+    assert crystal_map.phase_entry_for_index(1).symmetry.point_group == "6/mmm"
+    assert_allclose(
+        crystal_map.orientations.as_matrices()[:2] @ [1, 0, 0],
+        [[0, 1, 0], [0, -1, 0]],
+        atol=1e-12,
+    )
+    assert crystal_map.grid_shape == (None if with_unindexed else (2, 2))
+    assert crystal_map.step_sizes == (2., 3.)
+    assert_allclose(crystal_map.select_phase(7).coordinates, [[2, 0], [2, 3]])
+    assert dataset.manifest.metadata["scan_unit"] == "um"
+    assert dataset.manifest.metadata["dropped_unindexed_points"] == str(int(with_unindexed))
+
+
 def test_kikuchipy_workflow_wrappers_normalize_hough_and_refinement_results() -> None:
     crystal, specimen, phase = make_phase()
 
@@ -601,6 +645,11 @@ def test_kikuchipy_workflow_wrappers_normalize_hough_and_refinement_results() ->
         phase=phase,
     )
     assert dataset.manifest.phase_name == phase.name
+    assert_allclose(
+        dataset.crystal_map.orientations.as_matrices()[1] @ [1, 0, 0],
+        [np.sqrt(0.5), np.sqrt(0.5), 0],
+        atol=1e-8,
+    )
     result = index_hough(
         signal,
         phase_list=object(),

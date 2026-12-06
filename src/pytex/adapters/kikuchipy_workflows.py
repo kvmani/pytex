@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
 
@@ -11,6 +12,7 @@ from pytex.adapters.ebsd import (
     normalize_kikuchipy_dataset,
 )
 from pytex.adapters.manifests import ExperimentManifest
+from pytex.adapters.orix import _convert_orientation_direction
 from pytex.core.frames import ReferenceFrame
 from pytex.core.lattice import Phase
 from pytex.core.orientation import OrientationSet
@@ -120,25 +122,32 @@ def _phase_table_payload(xmap: Any) -> tuple[tuple[dict[str, str], ...], np.ndar
     if phase_ids_raw is None or phase_table_raw is None:
         return (), None
     phase_ids = np.asarray(phase_ids_raw, dtype=np.int64).reshape(-1)
+    phase_items: Iterable[tuple[Any, Any]]
     if isinstance(phase_table_raw, dict):
-        phase_items = [(int(key), value) for key, value in phase_table_raw.items()]
+        phase_items = phase_table_raw.items()
     else:
-        phase_items = list(enumerate(phase_table_raw))
+        # orix PhaseList retains source IDs as (id, Phase) pairs.
+        phase_items = (
+            entry if isinstance(entry, tuple) and len(entry) == 2 else (index, entry)
+            for index, entry in enumerate(phase_table_raw)
+        )
     phases: list[dict[str, str]] = []
     for fallback_id, entry in phase_items:
         entry_phase_id = getattr(entry, "phase_id", getattr(entry, "id", None))
-        phase_id = fallback_id if entry_phase_id is None else int(entry_phase_id)
-        name = None
-        point_group = None
+        phase_id = int(fallback_id if entry_phase_id is None else entry_phase_id)
+        if phase_id == -1:
+            continue
         if isinstance(entry, dict):
             name = entry.get("name")
             point_group = entry.get("point_group")
         else:
             name = getattr(entry, "name", None)
             point_group = getattr(entry, "point_group", None)
+        if not isinstance(point_group, str):
+            point_group = getattr(point_group, "name", None)
         if not isinstance(name, str) or not isinstance(point_group, str):
             raise ValueError(
-                "KikuchiPy/orix phase-table entries must expose string name and point_group fields."
+                "KikuchiPy/orix phase-table entries must identify a name and point group."
             )
         phases.append(
             {
@@ -202,10 +211,14 @@ def _dataset_from_xmap(
     metadata: dict[str, str] | None = None,
     provenance: ProvenanceRecord | None = None,
 ) -> NormalizedEBSDDataset:
+    from orix.crystal_map import CrystalMap as OrixCrystalMap
+
+    is_orix_map = isinstance(xmap, OrixCrystalMap)
     rotations = getattr(xmap, "rotations", None)
     if rotations is None:
         raise ValueError("KikuchiPy crystal maps must expose a rotations attribute.")
-    quaternions = np.asarray(rotations, dtype=np.float64)
+    source = rotations.data if is_orix_map else rotations
+    quaternions = np.asarray(source, dtype=np.float64)
     if quaternions.ndim != 2 or quaternions.shape[1] != 4:
         raise ValueError("KikuchiPy crystal-map rotations must have quaternion shape (n, 4).")
     coordinates, grid_shape, step_sizes = _coordinates_from_xmap(xmap)
@@ -216,6 +229,21 @@ def _dataset_from_xmap(
         or "kikuchipy_in_memory"
     )
     metadata_value = dict(metadata or {})
+    if is_orix_map:
+        quaternions = _convert_orientation_direction(quaternions, "lab2crystal")
+        if isinstance(xmap.scan_unit, str) and xmap.scan_unit:
+            metadata_value["scan_unit"] = xmap.scan_unit
+        if phase_ids is not None:
+            indexed = phase_ids != -1
+            if not np.any(indexed):
+                raise ValueError("The orix crystal map contains no indexed points.")
+            metadata_value["dropped_unindexed_points"] = str(np.count_nonzero(~indexed))
+            if not np.all(indexed):
+                coordinates = coordinates[indexed]
+                quaternions = quaternions[indexed]
+                phase_ids = phase_ids[indexed]
+        if grid_shape is not None and np.prod(grid_shape) != len(coordinates):
+            grid_shape = None
     resolved_provenance = provenance or ProvenanceRecord.minimal(
         "kikuchipy",
         note="Normalized from a KikuchiPy/orix crystal map.",
@@ -503,6 +531,10 @@ def normalize_ebsd(
     Entry point for the KikuchiPy bridge: attaches PyTex frames, phases, and
     provenance to an externally held EBSD signal, producing a dataset that
     carries its own conventions.
+
+    Real orix maps use specimen-to-crystal orientations. The adapter drops
+    unindexed pixels, records their count, and retains raster topology when
+    every cell is available.
 
     Parameters
     ----------

@@ -18,6 +18,9 @@ downstream analyses depend on them.
   `direction="crystal2lab"` for orix data that already uses the PyTex mapping.
 - Scalar orix direction transfer now preserves reciprocal-basis components
   and the physical direction in noncubic cells.
+- EBSD normalization reads real orix maps, preserves their phase IDs, and
+  records dropped unindexed pixels. A PyTex map with a single declared phase
+  uses that phase's ID when per-point assignments are omitted.
 
 ## [0.13.0] - 2026-10-29
 

@@ -1880,7 +1880,9 @@ class CrystalMap:
             phase_ids.setflags(write=False)
         elif phase_entries:
             if len(phase_entries) == 1:
-                phase_ids = np.zeros(len(self.orientations), dtype=np.int64)
+                phase_ids = np.full(
+                    len(self.orientations), phase_entries[0].phase_id, dtype=np.int64
+                )
                 phase_ids.setflags(write=False)
             else:
                 raise ValueError(
@@ -2023,8 +2025,8 @@ class CrystalMap:
     def phase_id_array(self) -> np.ndarray | None:
         """Per-point phase ids, or ``None`` when the map has no phase information.
 
-        For a single-phase map without explicit ids this synthesizes an
-        all-zero array, so downstream code can treat both cases uniformly.
+        A map with a sole declared phase uses its declared ID. A phase carried
+        only by the ``OrientationSet`` uses zero.
         """
 
         if self.phase_ids is not None:
