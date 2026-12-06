@@ -238,10 +238,11 @@ def zone_law_value_hkil_uvtw(hkil: Any, uvtw: Any) -> IntArray:
     Purpose
     -------
     A direction lies in a plane exactly when the zone-law value is zero.
-    This four-index form converts both arguments to three-index form first,
-    because the zone law is *not* the naive dot product of the four-index
-    sets. Working in four-index form directly is a classic error; this
-    function exists so callers need not repeat the conversion themselves.
+    The four-index zone law is hU + kV + iT + lW = 0. Substituting
+    i = -h - k and T = -U - V gives h(2U + V) + k(U + 2V) + lW.
+    This function uses the three-index direction reduced to lowest terms,
+    so the returned integer is the four-index sum divided by the common
+    divisor of (2U + V, U + 2V, W). Both forms give the same incidence test.
 
     Parameters
     ----------
@@ -714,9 +715,8 @@ class MillerBravaisPlane:
     prismatic planes receive indices that are permutations of one another —
     something the three-index form cannot express.
 
-    The redundancy constraint is checked on construction. Note that the zone
-    law is *not* the naive dot product of four-index sets, which is why
-    :meth:`zone_law_value` converts to three-index form first.
+    Construction checks the redundancy constraint. The zone law tests
+    hU + kV + iT + lW = 0 for a direction [UVTW].
 
     Attributes
     ----------
@@ -767,8 +767,8 @@ class MillerBravaisPlane:
         """``hu + kv + lw`` for this plane and a four-index direction.
 
         Zero means the direction lies in the plane. Both operands are converted
-        to three-index form first, because the zone law is not the naive dot
-        product of four-index sets.
+        to three-index form and the direction is reduced to lowest terms.
+        See :func:`zone_law_value_hkil_uvtw` for the equivalent four-index sum.
         """
 
         if direction.phase != self.phase:
