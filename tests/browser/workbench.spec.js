@@ -3263,6 +3263,82 @@ test('a scan opened in one EBSD view is the scan every view analyses', async ({ 
   expect(browserErrors).toEqual([]);
 });
 
+test('Scan summary reports source, retained and confidence counts separately', async ({ page }) => {
+  const browserErrors = await openWorkbench(page);
+  await openPanel(page, 'Scan summary');
+  await expect(page.locator('.summary-figure').first()).toBeVisible({ timeout: STAGE_TIMEOUT_MS });
+
+  const lines = readFileSync('fixtures/ebsd/synthetic_hex_grid.ang', 'utf8').trim().split('\n');
+  const header = lines.filter((line) => line.startsWith('#'));
+  const rows = lines.filter((line) => !line.startsWith('#')).map((line) => line.trim().split(/\s+/));
+  const confidence = ['0', '0.1', '0.9', '-1', '-2', 'nan', '0.04', 'inf'];
+  const maskedRows = rows.map((row, i) => [...row.slice(0, 6), confidence[i], ...row.slice(7)]);
+  const summaryResponse = page.waitForResponse((response) => {
+    if (!response.url().endsWith('/api/call') || response.request().method() !== 'POST') return false;
+    const request = response.request().postDataJSON();
+    return request.operation === 'ebsd.scan_summary' && request.params.scan_file?.name === 'ci.ang';
+  });
+  await page.setInputFiles('#rail-body input[type="file"]', {
+    name: 'ci.ang',
+    mimeType: 'text/plain',
+    buffer: Buffer.from([...header, ...maskedRows.map((row) => row.join(' '))].join('\n')),
+  });
+  const response = await summaryResponse;
+  expect(response.ok()).toBe(true);
+  const { result } = await response.json();
+  expect(result.data.acquisition).toMatchObject({
+    point_count: 6,
+    source_point_count: 8,
+    retained_point_count: 6,
+    omitted_point_count: 2,
+    skipped_point_count: 1,
+  });
+  expect(result.data.confidence_filter).toEqual({
+    eligible_point_count: 4,
+    passing_point_count: 2,
+    fraction: 0.5,
+  });
+  expect(result.data.indexed_fraction).toBe(0.5);
+
+  const cards = page.locator('.summary-headline');
+  const retained = cards.getByText('Retained orientations', { exact: true }).locator('..');
+  await expect(retained.locator('.summary-figure__value')).toHaveText('6');
+  await expect(retained).toContainText('of 8 source scan records');
+  await expect(cards).toContainText('2 of 4 finite CI values at or above CI 0.1');
+  const [download] = await Promise.all([
+    page.waitForEvent('download'),
+    page.locator('#stage .result-head__exports').getByRole('button', { name: 'JSON', exact: true })
+      .click(),
+  ]);
+  const exported = JSON.parse(readFileSync(await download.path(), 'utf8'));
+  expect(exported.data.confidence_filter).toEqual(result.data.confidence_filter);
+  expect(exported.data.acquisition).toEqual(result.data.acquisition);
+
+  const threshold = page.getByRole('spinbutton', { name: /^Confidence threshold\b/ });
+  await threshold.fill('0');
+  await page.getByRole('button', { name: 'Summarise the scan', exact: true }).click();
+  await expect(cards).toContainText('4 of 4 finite CI values at or above CI 0');
+  await expect(retained.locator('.summary-figure__value')).toHaveText('6');
+
+  await threshold.fill('1');
+  await page.getByRole('button', { name: 'Summarise the scan', exact: true }).click();
+  const ciCard = cards.getByText('CI threshold pass', { exact: true }).locator('..');
+  await expect(ciCard).toContainText('0 of 4 finite CI values at or above CI 1');
+  await expect(ciCard.locator('.summary-figure__value')).toHaveText('0.0 %');
+
+  await page.setInputFiles('#rail-body input[type="file"]', {
+    name: 'no-ci.ang',
+    mimeType: 'text/plain',
+    buffer: Buffer.from([...header, ...rows.map((row) => row.slice(0, 6).join(' '))].join('\n')),
+  });
+  await expect(page.locator('#stage .result-head')).toContainText('no-ci.ang');
+  await expect(retained.locator('.summary-figure__value')).toHaveText('8');
+  await expect(retained).toContainText('of 8 source scan records');
+  await expect(ciCard.locator('.summary-figure__value')).toHaveText('Unavailable');
+  await expect(ciCard).toContainText('No retained orientations have finite CI');
+  expect(browserErrors).toEqual([]);
+});
+
 test('the About panel states the build, the author and the licence', async ({ page }) => {
   const browserErrors = await openWorkbench(page);
 

@@ -209,6 +209,107 @@ def test_ang_map_json_export_retains_acquisition_map(masked: bool) -> None:
     assert exported["inputs"]["dropped_unindexed_points"] == (2 if masked else 0)
 
 
+@pytest.mark.parametrize(("threshold", "passing"), [(0.0, 4), (0.1, 2), (1.0, 0)])
+def test_scan_summary_separates_acquisition_and_ci_populations(
+    threshold: float, passing: int
+) -> None:
+    lines = Path(HEX_ANG).read_text(encoding="utf-8").splitlines()
+    header = [line for line in lines if line.startswith("#")]
+    confidence = ["0", "0.1", "0.9", "-1", "-2", "nan", "0.04", "inf"]
+    rows = []
+    for row, value in zip(
+        (line.split() for line in lines if not line.startswith("#")), confidence, strict=True
+    ):
+        row[6] = value
+        rows.append(" ".join(row))
+    result = REGISTRY.call(
+        "ebsd.scan_summary",
+        {
+            "scan_file": {"name": "masked.ang", "text": "\n".join(header + rows)},
+            "confidence_threshold": threshold,
+        },
+    )
+    data = result["data"]
+    acquisition = data["acquisition"]
+    assert acquisition["source_point_count"] == 8
+    assert acquisition["retained_point_count"] == acquisition["point_count"] == 6
+    assert acquisition["omitted_point_count"] == 2
+    assert acquisition["skipped_point_count"] == 1
+    assert acquisition["grid_shape"] is None
+    assert data["confidence_filter"] == {
+        "eligible_point_count": 4,
+        "passing_point_count": passing,
+        "fraction": passing / 4,
+    }
+    assert data["indexed_fraction"] == passing / 4
+    assert data["confidence_threshold"] == threshold
+    assert data["channels"]["confidence_index"]["count"] == 4
+    assert data["microstructure"]["grain_count"] == 4
+    assert data["phases"] == [{"name": "Nickel", "points": 6, "fraction": 1.0}]
+
+    payload, _, _ = export_result(result, fmt="json")
+    assert json.loads(payload)["data"]["confidence_filter"] == data["confidence_filter"]
+    report_rows = {row["metric"]: row for row in result["table"]["rows"]}
+    assert report_rows["Source scan records"]["value"] == "8"
+    assert report_rows["Retained orientations"]["value"] == "6"
+    assert report_rows[f"CI at or above {threshold:g}"]["value"].startswith(f"{passing} of 4")
+
+
+@pytest.mark.parametrize("confidence_column", [False, True], ids=["absent", "all-unavailable"])
+def test_scan_summary_reports_unavailable_ci_without_filling_absent_records(
+    confidence_column: bool,
+) -> None:
+    header, rows = SQUARE_ANG.rsplit("#\n", 1)
+    header = "\n".join(
+        line for line in header.splitlines() if not line.startswith(("# XSTEP", "# YSTEP"))
+    )
+    # One file record is absent even though the header still declares 2 x 2.
+    source_rows = [line.split() for line in rows.splitlines()][:3]
+    if confidence_column:
+        for row in source_rows:
+            row[6] = "nan"
+    else:
+        source_rows = [row[:5] for row in source_rows]
+    text = header + "\n#\n" + "\n".join(" ".join(row) for row in source_rows)
+    result = REGISTRY.call(
+        "ebsd.scan_summary", {"scan_file": {"name": "partial.ang", "text": text}}
+    )
+    data = result["data"]
+    assert data["acquisition"]["source_point_count"] == 3
+    assert data["acquisition"]["retained_point_count"] == 3
+    assert data["acquisition"]["omitted_point_count"] == 0
+    assert data["acquisition"]["grid_shape"] is None
+    assert "coordinate graph" in result["summary"]
+    assert data["confidence_filter"] == {
+        "eligible_point_count": 0,
+        "passing_point_count": 0,
+        "fraction": None,
+    }
+    assert data["indexed_fraction"] is None
+    assert data["microstructure"]["mean_equivalent_diameter_um"] is None
+    assert "confidence_index" not in data["channels"]
+    assert bool(result.get("figures")) is confidence_column
+    ci_row = next(row for row in result["table"]["rows"] if row["metric"] == "CI at or above 0.1")
+    assert ci_row["value"] == "Unavailable"
+
+
+def test_scan_summary_accepts_an_all_zero_confidence_channel() -> None:
+    header, rows = SQUARE_ANG.rsplit("#\n", 1)
+    text = header + "#\n" + "\n".join(
+        " ".join([*row[:6], "0", *row[7:]]) for row in map(str.split, rows.splitlines())
+    )
+    result = REGISTRY.call(
+        "ebsd.scan_summary",
+        {"scan_file": {"name": "zero.ang", "text": text}, "confidence_threshold": 0.0},
+    )
+    assert result["data"]["confidence_filter"] == {
+        "eligible_point_count": 4,
+        "passing_point_count": 4,
+        "fraction": 1.0,
+    }
+    assert result["data"]["channels"]["confidence_index"]["mean"] == 0.0
+
+
 def test_an_imported_map_refuses_to_claim_a_known_answer() -> None:
     """The practice datasets are checkable because they were constructed.
 

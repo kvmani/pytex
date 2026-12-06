@@ -361,15 +361,35 @@ The original ANG text and discarded rows stay with the source file.
 357 targeted Python tests, seven Chromium checks, Ruff, mypy on
 212 files, repository integrity and a strict Sphinx build passed.
 
+**Workbench Scan Summary (2026-12-06, Codex Cloud).** Separated the
+source record count from the retained orientation count using import
+provenance. Omitted and explicitly skipped records are accounted for
+without filling missing positions from the grid header. The confidence
+diagnostic reports the passing count and the denominator of retained
+orientations with finite CI. It uses an inclusive threshold and is
+independent of grain segmentation. The existing `point_count` and
+`indexed_fraction` fields keep their previous meanings.
+
+The masked ANG fixture has eight source records, six retained
+orientations, four finite CI values and two passes at CI 0.1
+(50%). A zero threshold passes all four finite values, including
+zero. With no finite confidence the API returns a null fraction
+and the workbench reports it as unavailable. A legacy ANG file
+with only three records in a nominal four-cell grid reports three
+source records. Missing step sizes leave calibrated diameters
+unavailable. The browser test checked the live API response,
+the threshold control and the downloaded JSON.
+290 targeted Python tests, four Chromium checks, Ruff, mypy on
+212 files, repository integrity and strict Sphinx passed.
+
 **Resume here.** Measured recovery and MTEX parity are open. Obtain a
 licensed, checksummed parent/child frame pair, their registration and
 indexed overlap mask, independent parent assignments and orientations
 from the measured parent, and a frozen external reconstruction with
 version, settings, frame conventions and pixel or grain correspondence.
-The next independent check is the workbench Scan summary on a masked
-ANG upload. Verify that the acquired count, retained orientations
-and the denominator of the confidence-threshold fraction are
-identified in the summary and its export.
+The next independent check is KAM distributions and their exports
+on a masked scan. Verify how the denominator treats a point with
+no admissible neighbor and a point with a measured zero misorientation.
 
 ## Derivation follow-ups: Kearns, texture, EBSD OR, CBED, HRTEM, theory note, report font — COMPLETE (2026-12-03)
 

@@ -2,12 +2,9 @@
 
 Purpose
 -------
-Every EBSD result — grains, boundaries, textures — is computed from the points
-that passed an indexing-quality threshold, and a threshold chosen without
-looking at the distribution it cuts is a guess. This figure shows each quality
-channel's distribution with the threshold on it, and the grain-size
-distribution the segmentation produced, so the reader sees what was kept and
-what was discarded before reading anything computed from it.
+Show the quality channels and the grain-size distribution of the retained
+orientations. The confidence threshold is a diagnostic on the finite
+confidence values. Segmentation uses all retained orientations.
 """
 
 from __future__ import annotations
@@ -45,14 +42,14 @@ def scan_quality_figure(
             axes.hist(
                 finite, bins=50, color=COLORS["band_2"], edgecolor=COLORS["difference"], lw=0.4
             )
-            if key == "confidence_index":
-                kept = float(np.mean(finite >= confidence_threshold)) if finite.size else 0.0
+            if key == "confidence_index" and finite.size:
+                passing = int(np.count_nonzero(finite >= confidence_threshold))
                 axes.axvline(
                     confidence_threshold,
                     color=COLORS["warning"],
                     lw=1.0,
                     ls="--",
-                    label=f"Threshold {confidence_threshold:g}: {100 * kept:.1f} % kept",
+                    label=f"{passing} of {finite.size} pass CI ≥ {confidence_threshold:g}",
                 )
                 axes.legend(loc="best", frameon=False, fontsize=7)
             axes.set_xlabel(label)
@@ -83,15 +80,13 @@ def scan_quality_figure(
         key="scan_quality",
         title="Indexing quality and grain sizes",
         caption=(
-            "Distribution of each indexing-quality channel over every point of the scan, with "
-            "the confidence-index threshold dashed, and the equivalent-circle diameters of the "
-            "grains the segmentation found."
+            "Finite quality values on retained orientations, with the confidence threshold "
+            "shown as a dashed line when CI is available. Grain sizes use all retained "
+            "orientations and the declared sampling steps."
         ),
         interpretation=(
-            "A threshold that falls inside the main peak of the confidence index discards "
-            "well-indexed points; one below a separate low-CI population removes the "
-            "misindexed ones. Grains of one or two points are usually noise, and dominate the "
-            "count though not the area."
+            "The confidence count shows how many of the available CI values meet the cut-off. "
+            "The marked cut-off is independent of the misorientation threshold used for grains."
         ),
         height_in=2.4 * rows + 0.4,
     )

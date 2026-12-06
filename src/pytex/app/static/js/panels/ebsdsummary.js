@@ -130,7 +130,7 @@ export function mount(context) {
    * The table below carries every row; these cards carry the four a reader
    * checks first and the sentence each of them needs to be read with. A number
    * with no statement of what it depends on — a grain count without its
-   * threshold, an indexed fraction without its cut-off — is not a measurement,
+   * threshold, a confidence fraction without its denominator or cut-off — is not a measurement,
    * so the dependence is on the card rather than in a footnote.
    */
   function draw() {
@@ -142,19 +142,28 @@ export function mount(context) {
       groups.get(row.group).push(row);
     }
 
+    const acquisition = data.acquisition;
+    const confidence = data.confidence_filter;
+    const source = acquisition.source_point_count;
     const headline = [
-      ['Points', Number(data.acquisition.point_count).toLocaleString(), 'measured orientations'],
+      [
+        'Retained orientations',
+        Number(acquisition.retained_point_count).toLocaleString(),
+        source === null ? 'used in the grain analysis' : `of ${source.toLocaleString()} source scan records`,
+      ],
       [
         'Grains',
         Number(data.microstructure.grain_count).toLocaleString(),
         `at a ${formatNumber(data.microstructure.grain_threshold_deg, 1)}° threshold`,
       ],
-      data.indexed_fraction === null
-        ? null
+      confidence.fraction === null
+        ? ['CI threshold pass', 'Unavailable', 'No retained orientations have finite CI']
         : [
-            'Indexed',
-            `${formatNumber(100 * data.indexed_fraction, 1)} %`,
-            `above CI ${formatNumber(data.confidence_threshold, 2)}`,
+            'CI threshold pass',
+            `${formatNumber(100 * confidence.fraction, 1)} %`,
+            `${confidence.passing_point_count.toLocaleString()} of ` +
+              `${confidence.eligible_point_count.toLocaleString()} finite CI values ` +
+              `at or above CI ${data.confidence_threshold}`,
           ],
       data.microstructure.mean_equivalent_diameter_um === null
         ? null

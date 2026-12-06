@@ -1365,16 +1365,32 @@ midpoints, which would round off the corners where three grains meet.
 
 ### The scan summary
 
-Four sections, in the order the questions are asked. **Acquisition** is the geometry of the
-measurement — points, grid, step, area, frame — and a step much larger than the microstructure
-means the grains are undersampled whatever the map looks like. **Indexing quality** gives each
-channel its mean, median, spread and 5th and 95th percentiles, because the mean alone hides the
-shape that matters: a scan uniformly at CI 0.6 and one half at 0.9 and half at 0.3 have the same
-mean and are not the same scan. The indexed fraction is computed at a threshold you can see and
-change. **Phases** are the counts, fractions and point groups the file declares. **Microstructure**
-is the grain count, the mean and median equivalent diameter, the mean grain orientation spread and
-the boundary length with its high-angle fraction — each quoted with the grain threshold that
-produced it, because a grain count without its threshold is not a measurement of anything.
+**Acquisition** reports the sampling geometry and distinguishes source records
+from retained orientations. Source records count positions listed in the input
+file, including unindexed or skipped records where the file provides them.
+Header grid dimensions can describe positions absent from the file, so the
+summary counts the file records instead. Retained orientations are the points
+available for analysis after import.
+
+**Indexing quality** reports statistics for each available channel. The
+confidence-threshold fraction divides the number of retained orientations
+with confidence index (CI) at or above the cut-off by the number with finite CI.
+For example, if six of eight source records are retained, four have finite
+CI, and two pass, the result is two of four (50%). CI zero is a finite value
+and passes a cut-off of zero. The fraction is unavailable when none have finite
+CI. Grain calculations use all retained orientations.
+
+**Phases** shows the count and fraction of retained orientations assigned to
+each phase. **Microstructure** shows grain count, equivalent diameters where
+the sampling steps are known, mean grain orientation spread and the
+high-angle boundary fraction.
+
+In the JSON export, `data.acquisition` gives the source, retained, omitted
+and skipped counts where available. `data.confidence_filter` gives
+`eligible_point_count`, `passing_point_count` and `fraction`.
+The fraction is `null` when its denominator is zero. The existing
+`data.acquisition.point_count` and `data.indexed_fraction` fields retain their
+meanings as aliases for the retained count and the confidence-threshold fraction.
 
 ### Distributions
 

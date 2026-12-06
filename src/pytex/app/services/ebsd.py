@@ -981,16 +981,16 @@ def _channel_statistics(values: np.ndarray) -> dict[str, float] | None:
     help_text=(
         "The first thing to look at after a scan is opened, and the last thing anyone builds by "
         "hand. Four sections, in the order the questions are asked.\n\n"
-        "**Acquisition** is the geometry of the measurement: how many points, on what grid, at "
-        "what step, over what area. A step much larger than the microstructure means the grains "
-        "are undersampled whatever else the map shows.\n\n"
+        "**Acquisition** gives the source records, retained orientations and sampling geometry. "
+        "Source records can include rows the importer omitted. Retained orientations are the "
+        "points used in the analysis.\n\n"
         "**Indexing quality** is the confidence index, the fit and the image quality, each with "
         "its mean, median, spread and 5th and 95th percentiles. The mean alone hides the shape "
         "that matters: a scan with CI 0.6 everywhere and one with half its points at 0.9 and "
-        "half at 0.3 have the same mean and are not the same scan. The *indexed fraction* above "
-        "a stated confidence threshold is the number most often quoted, so it is computed here "
-        "with the threshold visible rather than assumed.\n\n"
-        "**Phases** are the point counts and area fractions of each phase the file declares, "
+        "half at 0.3 have the same mean and are not the same scan. The confidence threshold "
+        "reports how many retained orientations with finite CI meet or exceed the cut-off. "
+        "Grain segmentation uses all retained orientations.\n\n"
+        "**Phases** are the counts and fractions of retained points for each phase, "
         "with its point group — the check that the file was read as the material it is.\n\n"
         "**Microstructure** is what segmentation makes of it: how many grains, how large they "
         "are, how much orientation spread they carry, and how much of the boundary length is "
@@ -1003,11 +1003,10 @@ def _channel_statistics(values: np.ndarray) -> dict[str, float] | None:
         *_source_parameters(),
         NumberParameter(
             name="confidence_threshold",
-            label="Counts as indexed above",
+            label="Confidence threshold",
             help_text=(
-                "The confidence index above which a point is counted as indexed. 0.1 is the "
-                "conventional cut-off for EDAX/TSL data; the number is stated with the answer "
-                "because the answer changes with it."
+                "Retained orientations with a finite confidence index at or above this cut-off "
+                "pass the confidence check. The check is a statistic over the retained points."
             ),
             default=0.1,
             minimum=0.0,
@@ -1052,6 +1051,13 @@ def _scan_summary(request: dict[str, Any]) -> dict[str, Any]:
     threshold = float(request["grain_threshold_deg"])
     high_angle = float(request["high_angle_threshold_deg"])
     confidence_threshold = float(request["confidence_threshold"])
+    provenance = crystal_map.provenance
+    metadata = provenance.metadata if request.get("scan_file") and provenance else {}
+    omitted = metadata.get("dropped_unindexed_points")
+    skipped = metadata.get("dropped_skipped_points")
+    omitted_count = int(omitted) if omitted is not None else None
+    skipped_count = int(skipped) if skipped is not None else None
+    source_count = points + omitted_count if omitted_count is not None else None
 
     rows: list[dict[str, Any]] = []
 
@@ -1060,14 +1066,42 @@ def _scan_summary(request: dict[str, Any]) -> dict[str, Any]:
 
     step = summary.get("step_sizes")
     grid_shape = summary.get("grid_shape")
-    add("Acquisition", "Measurement points", f"{points:,}", "How many orientations were recorded.")
+    grid_kind = summary.get("grid_kind")
+    grid_label = f"{grid_kind} grid" if grid_kind else "coordinate graph"
+    if source_count is not None:
+        add(
+            "Acquisition",
+            "Source scan records",
+            f"{source_count:,}",
+            "Positions listed in the input file, including rows marked unindexed or skipped.",
+        )
+    add(
+        "Acquisition",
+        "Retained orientations",
+        f"{points:,}",
+        "Orientations used to calculate phases and grains, regardless of the confidence cut-off.",
+    )
+    if omitted_count is not None:
+        add(
+            "Acquisition",
+            "Omitted scan records",
+            f"{omitted_count:,}",
+            "Rows the importer removed before building the orientation map.",
+        )
+    if skipped_count:
+        add(
+            "Acquisition",
+            "Skipped records",
+            f"{skipped_count:,}",
+            "The subset of omitted records marked as skipped in the input.",
+        )
     add(
         "Acquisition",
         "Grid",
         (
-            f"{summary['grid_kind']} {grid_shape[0]} x {grid_shape[1]}"
+            f"{grid_label}, {grid_shape[0]} x {grid_shape[1]}"
             if grid_shape
-            else str(summary["grid_kind"])
+            else grid_label
         ),
         "The sampling topology. A hexagonal grid has six first neighbours, a square four.",
     )
@@ -1111,18 +1145,24 @@ def _scan_summary(request: dict[str, Any]) -> dict[str, Any]:
             f"{statistics['p05']:.4g} to {statistics['p95']:.4g}.",
         )
 
-    indexed_fraction: float | None = None
+    ci_eligible = ci_passing = 0
     if "confidence_index" in crystal_map.property_names:
         confidence = np.asarray(crystal_map.get_property("confidence_index"), dtype=float)
         finite = confidence[np.isfinite(confidence)]
-        if finite.size:
-            indexed_fraction = float(np.mean(finite >= confidence_threshold))
-            add(
-                "Indexing quality",
-                f"Indexed above CI {confidence_threshold:g}",
-                f"{100.0 * indexed_fraction:.2f} %",
-                "The fraction of points a conventional cut-off would keep.",
-            )
+        ci_eligible = int(finite.size)
+        ci_passing = int(np.count_nonzero(finite >= confidence_threshold))
+    ci_fraction = ci_passing / ci_eligible if ci_eligible else None
+    ci_count = f"{ci_passing:,} of {ci_eligible:,}"
+    add(
+        "Indexing quality",
+        f"CI at or above {confidence_threshold:g}",
+        f"{ci_count} ({100.0 * ci_fraction:.2f} %)" if ci_fraction is not None else "Unavailable",
+        (
+            "The denominator counts retained orientations with a finite confidence index."
+            if ci_eligible
+            else "No retained orientations have a finite confidence index."
+        ),
+    )
 
     phases = []
     for name, count in crystal_map.phase_summary().items():
@@ -1132,7 +1172,7 @@ def _scan_summary(request: dict[str, Any]) -> dict[str, Any]:
             "Phases",
             name,
             f"{count:,} points ({100.0 * fraction:.2f} %)",
-            "Point count and area fraction, as the file declares the phase.",
+            "Point count and fraction of retained orientations assigned to this phase.",
         )
     for phase_entry in crystal_map.resolved_phase_entries:
         add(
@@ -1143,7 +1183,10 @@ def _scan_summary(request: dict[str, Any]) -> dict[str, Any]:
         )
 
     segmentation = crystal_map.segment_grains(max_misorientation_deg=threshold)
-    diameters = np.asarray(list(segmentation.grain_equivalent_diameters().values()), dtype=float)
+    diameters = np.asarray(
+        list(segmentation.grain_equivalent_diameters().values()) if step and len(step) == 2 else [],
+        dtype=float,
+    )
     gos = np.asarray(segmentation.gos_map_deg(), dtype=float).reshape(-1)
     network = segmentation.boundary_network(high_angle_threshold_deg=high_angle)
     lengths = np.asarray([segment.length for segment in network.segments], dtype=float)
@@ -1188,13 +1231,16 @@ def _scan_summary(request: dict[str, Any]) -> dict[str, Any]:
     result = AppResult(
         title=f"Scan summary: {entry.title}",
         summary=(
-            f"{points:,} points on a {summary['grid_kind']} grid"
+            f"{points:,} retained orientations"
+            + (f" from {source_count:,} source scan records" if source_count is not None else "")
+            + f" on a {grid_label}"
             + (f" of {grid_shape[0]} x {grid_shape[1]}" if grid_shape else "")
             + f", {len(crystal_map.phase_summary())} phase(s), "
             f"{len(segmentation.grains):,} grains at a {threshold:g} deg threshold"
             + (
-                f", {100.0 * indexed_fraction:.1f} % indexed above CI {confidence_threshold:g}."
-                if indexed_fraction is not None
+                f". {ci_count} retained orientations with finite CI meet the "
+                f"CI ≥ {confidence_threshold:g} cut-off ({100.0 * ci_fraction:.1f} %)."
+                if ci_fraction is not None
                 else "."
             )
         ),
@@ -1205,7 +1251,12 @@ def _scan_summary(request: dict[str, Any]) -> dict[str, Any]:
         ),
         data={
             "acquisition": {
+                # point_count remains an alias for the retained count.
                 "point_count": points,
+                "retained_point_count": points,
+                "source_point_count": source_count,
+                "omitted_point_count": omitted_count,
+                "skipped_point_count": skipped_count,
                 "grid_kind": summary["grid_kind"],
                 # Lists rather than the tuples the library reports: this payload
                 # is a JSON contract, and a caller comparing it with parsed JSON
@@ -1217,8 +1268,13 @@ def _scan_summary(request: dict[str, Any]) -> dict[str, Any]:
                 "is_multiphase": bool(summary["is_multiphase"]),
             },
             "channels": channels,
-            "indexed_fraction": indexed_fraction,
+            "indexed_fraction": ci_fraction,
             "confidence_threshold": confidence_threshold,
+            "confidence_filter": {
+                "eligible_point_count": ci_eligible,
+                "passing_point_count": ci_passing,
+                "fraction": ci_fraction,
+            },
             "phases": phases,
             "microstructure": {
                 "grain_count": len(segmentation.grains),
@@ -1259,16 +1315,17 @@ def _scan_summary(request: dict[str, Any]) -> dict[str, Any]:
         for key, (channel, label, units) in _SCALAR_CHANNELS.items()
         if key in channels
     }
-    result = replace(
-        result,
-        figures=(
-            scan_quality_figure(
-                quality_channels,
-                confidence_threshold=confidence_threshold,
-                diameters_um=np.asarray(diameters, dtype=float),
+    if quality_channels or diameters.size:
+        result = replace(
+            result,
+            figures=(
+                scan_quality_figure(
+                    quality_channels,
+                    confidence_threshold=confidence_threshold,
+                    diameters_um=diameters,
+                ),
             ),
-        ),
-    )
+        )
     return result.to_json()
 
 

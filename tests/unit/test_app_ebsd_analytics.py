@@ -54,6 +54,8 @@ def test_the_summary_reports_the_geometry_the_dataset_was_built_with() -> None:
     result = summary(grid_points=56)
     acquisition = result["data"]["acquisition"]
     assert acquisition["point_count"] == 56 * 56
+    assert acquisition["retained_point_count"] == 56 * 56
+    assert acquisition["source_point_count"] is None
     assert acquisition["grid_kind"] == "square"
     assert acquisition["grid_shape"] == [56, 56]
     assert acquisition["step_sizes_um"] == [0.5, 0.5]
