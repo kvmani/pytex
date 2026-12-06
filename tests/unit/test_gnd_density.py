@@ -14,6 +14,8 @@ test — so the expectation is independent of the implementation:
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import numpy as np
 import pytest
 
@@ -75,6 +77,27 @@ def _expected_curvature_rad_per_m(gradient_deg_per_um: float) -> float:
     """The planted gradient in radians per metre."""
 
     return float(np.deg2rad(gradient_deg_per_um) / 1e-6)
+
+
+def _kam_row(tilts_deg: tuple[float, ...]) -> CrystalMap:
+    """A row sampled at 0.5 µm with a declared 1.5 µm transverse step."""
+
+    orientations = OrientationSet.from_quaternions(
+        np.stack([
+            Rotation.from_axis_angle([0, 0, 1], np.deg2rad(tilt)).quaternion
+            for tilt in tilts_deg
+        ]),
+        specimen_frame=SPECIMEN_FRAME,
+        phase=_copper(),
+    )
+    x = 0.5 * np.arange(len(tilts_deg))
+    return CrystalMap(
+        coordinates=np.column_stack([x, np.zeros_like(x)]),
+        orientations=orientations,
+        map_frame=MAP_FRAME,
+        grid_shape=(1, len(tilts_deg)),
+        step_sizes=(0.5, 1.5),
+    )
 
 
 # --------------------------------------------------------------------------- #
@@ -271,6 +294,37 @@ def test_the_kam_and_curvature_routes_agree_for_a_pure_tilt() -> None:
     assert kam_route[4, 5] == pytest.approx(curvature_route[4, 5], rel=1e-6)
 
 
+@pytest.mark.parametrize("metres_per_unit", [1e-6, 2e-6])
+def test_scalar_kam_density_keeps_defined_zero_and_calibrates_positive_values(
+    metres_per_unit: float,
+) -> None:
+    crystal_map = _kam_row((0, 0, 2, 20))
+    # Surviving edges are 0° and 2°, giving 0°, 1° and 2°.
+    # The mean pitch is one coordinate unit and b is 2.5e-10 m.
+    unit_density = (np.pi / 90) / (2.5e-10 * metres_per_unit)
+    density = geometrically_necessary_dislocation_density(
+        crystal_map,
+        method="kam",
+        burgers_vector_nm=0.25,
+        step_scale_m=metres_per_unit,
+        undefined_as_nan=True,
+    )
+    np.testing.assert_allclose(density, [[0, unit_density, 2 * unit_density, np.nan]], rtol=1e-9)
+    assert not density.flags.writeable
+    legacy = geometrically_necessary_dislocation_density(
+        crystal_map, method="kam", burgers_vector_nm=0.25, step_scale_m=metres_per_unit
+    )
+    np.testing.assert_array_equal(legacy, np.nan_to_num(density))
+
+
+@pytest.mark.parametrize("scale", [0.0, -1e-6, np.inf, np.nan])
+def test_scalar_kam_density_rejects_an_invalid_length_conversion(scale: float) -> None:
+    with pytest.raises(ValueError, match="step_scale_m must be finite and strictly positive"):
+        geometrically_necessary_dislocation_density(
+            _kam_row((0, 2)), method="kam", burgers_vector_nm=0.25, step_scale_m=scale
+        )
+
+
 def test_density_rises_as_the_step_size_falls_at_fixed_curvature() -> None:
     """GND density from a map is resolution dependent, and must be seen to be.
 
@@ -350,3 +404,80 @@ def test_gnd_density_map_plots_the_computed_field() -> None:
     figure = plot_gnd_density_map(crystal_map, burgers_vector_nm=_BURGERS_NM)
     drawn = figure.axes[0].get_images()[0].get_array()
     assert np.allclose(np.asarray(drawn), expected, equal_nan=True)
+
+
+@pytest.mark.parametrize("log_scale", [False, True], ids=["linear", "log"])
+@pytest.mark.parametrize(
+    ("tilts", "expected_kam"),
+    [
+        ((0, 0, 2, 20), [0, 1, 2, np.nan]),
+        ((0, 20, 0, 20), [np.nan] * 4),
+        ((0, 0, 0, 0), [0] * 4),
+    ],
+    ids=["mixed", "all-undefined", "all-zero"],
+)
+def test_scalar_kam_gnd_saved_figures_distinguish_zero_and_undefined(
+    tmp_path: Path, log_scale: bool, tilts: tuple[float, ...], expected_kam: list[float]
+) -> None:
+    import matplotlib as mpl
+    import matplotlib.pyplot as plt
+    from PIL import Image
+
+    from pytex import plot_gnd_density_map
+
+    crystal_map = _kam_row(tilts)
+    # At 1° KAM, b = 0.25 nm and u = 1 µm give pi / (90 * 2.5e-16) m^-2.
+    expected = np.asarray(expected_kam) * (np.pi / (90 * 2.5e-16))
+    positive = expected > 0
+    missing = np.isnan(expected)
+    zero = expected == 0
+    density = geometrically_necessary_dislocation_density(
+        crystal_map, method="kam", burgers_vector_nm=0.25, undefined_as_nan=True
+    )
+    np.testing.assert_allclose(density.ravel(), expected, rtol=1e-9)
+    figure = plot_gnd_density_map(
+        crystal_map,
+        method="kam",
+        burgers_vector_nm=0.25,
+        log_scale=log_scale,
+        style_overrides={"common": {"figure": {"grid_alpha": 0.0}}},
+    )
+    try:
+        axes = figure.axes[0]
+        values = axes.images[0].get_array().ravel()
+        np.testing.assert_allclose(
+            values[positive],
+            np.log10(expected[positive]) if log_scale else expected[positive],
+            rtol=1e-9,
+        )
+        assert np.all(np.ma.getmaskarray(values)[missing])
+        if np.any(positive) and not log_scale:
+            np.testing.assert_array_equal(values[zero], 0)
+            assert not np.any(np.ma.getmaskarray(values)[zero])
+        assert len(figure.axes) == 1 + int(np.any(positive))
+
+        png = tmp_path / "density.png"
+        figure.savefig(png, dpi=figure.dpi)
+        with Image.open(png) as loaded:
+            rgb = np.asarray(loaded.convert("RGB"))
+        x, y = axes.transData.transform(crystal_map.coordinates).astype(int).T
+        swatches = rgb[rgb.shape[0] - 1 - y, x]
+        if np.any(missing):
+            missing_rgb = 255 * np.asarray(axes.images[0].get_cmap().get_bad()[:3])
+            np.testing.assert_allclose(
+                swatches[missing], np.broadcast_to(missing_rgb, swatches[missing].shape), atol=1
+            )
+        if np.any(positive):
+            assert len({tuple(color) for color in swatches}) == 4
+        else:
+            assert len({tuple(color) for color in swatches}) == 1
+            assert not np.all(swatches[0] == 255)
+
+        svg = tmp_path / "density.svg"
+        with mpl.rc_context({"svg.fonttype": "none"}):
+            figure.savefig(svg)
+        saved = svg.read_text(encoding="utf-8")
+        assert ("No admissible neighbours" in saved) == np.any(missing)
+        assert ("Zero GND density" in saved) == (np.any(zero) and (log_scale or not any(positive)))
+    finally:
+        plt.close(figure)

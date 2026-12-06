@@ -415,14 +415,32 @@ undefined scatter maps. Saved PNG pixels and SVG labels retained
 the distinction. 171 targeted Python tests, Ruff, mypy on 212
 files, repository integrity and strict Sphinx passed.
 
+**Scalar KAM-to-GND (2026-12-06, Codex Cloud).** Added an explicit
+NaN mode to the scalar calculation while retaining the historical
+zero-fill default. On a planted tilt row, the surviving KAM values
+are 0°, 1° and 2°. With a 0.25 nm Burgers vector and 0.5 × 1.5 µm
+steps, the independent density values are 0, approximately
+1.396 × 10¹⁴ and 2.793 × 10¹⁴ m⁻². The excluded point stays undefined
+in NaN mode. Doubling the length conversion halves the positive
+densities. The scalar route now rejects a nonfinite or nonpositive
+length conversion.
+
+The plot uses NaN mode for scalar GND. Linear and log PNG/SVG checks
+covered mixed, all-zero and entirely undefined fields. The log
+figure labels zero separately and scales only positive densities.
+Figures without positive densities use categorical swatches without
+a numeric colorbar. The scalar proxy requires a calibrated regular
+raster and uses a fixed factor of two. 148 targeted Python tests,
+Ruff, mypy on 212 files, repository integrity and strict Sphinx passed.
+
 **Resume here.** Measured recovery and MTEX parity are open. Obtain a
 licensed, checksummed parent/child frame pair, their registration and
 indexed overlap mask, independent parent assignments and orientations
 from the measured parent, and a frozen external reconstruction with
 version, settings, frame conventions and pixel or grain correspondence.
-The next independent check is the scalar KAM-to-GND method. Verify
-whether it reports zero density when all KAM neighbours are excluded,
-and whether its plots distinguish that case from a defined zero.
+The next independent check is grain average misorientation (GAM).
+Verify its denominator for grains with members that have no
+admissible same-grain neighbours, including singleton grains.
 
 ## Derivation follow-ups: Kearns, texture, EBSD OR, CBED, HRTEM, theory note, report font — COMPLETE (2026-12-03)
 

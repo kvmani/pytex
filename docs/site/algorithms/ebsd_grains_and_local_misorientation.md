@@ -162,10 +162,11 @@ $$
 \rho \;\approx\; \frac{2\theta}{b\,u}
 $$
 
-with $\theta$ the KAM in radians, $b$ the Burgers vector and $u$ the step size.
-While this scalar estimation neglects gradient directionality compared to the
-full Nye tensor formulation, it remains widely used in experimental EBSD
-literature and is included for cross-study comparison.
+Here $\theta$ is KAM in radians, $b$ is the Burgers vector magnitude
+in metres and $u$ is the mean of the X and Y steps in metres. The
+scalar proxy assumes the factor of two and uses a regular 2-D raster
+with declared steps. Report the kernel, cutoff and step size when
+comparing estimates.
 
 ### 3.3 Dimensional scaling and parameter sensitivity
 
@@ -175,9 +176,10 @@ literature and is included for cross-study comparison.
 | `step_scale_m` | metres per map coordinate unit; default treats them as µm | density scales as $1/u$; a factor of $10^{6}$ if the map is in metres |
 | `kam_threshold_deg` | boundary exclusion for the KAM route | boundary pixels return unphysical densities |
 
-`NaN` is returned where the gradient could not be measured — across a phase
-boundary, for instance — rather than zero, because zero is a physical claim and
-"not measurable here" is not.
+The curvature route returns `NaN` when a required gradient is unavailable.
+For the scalar route, pass `undefined_as_nan=True` to propagate an
+undefined KAM. The compatibility default fills undefined KAM with
+zero. A defined zero KAM gives zero density.
 
 ## 4. Boundaries
 

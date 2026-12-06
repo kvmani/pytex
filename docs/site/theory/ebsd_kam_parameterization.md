@@ -48,8 +48,10 @@ $$
 \mathrm{KAM}_{\max}(x_i) = \max_{x_j \in \mathcal{N}(x_i)} \theta(\mathbf{g}_i, \mathbf{g}_j)
 $$ (eq-kam-max)
 
-If $|\mathcal{N}(x_i)| = 0$ (such as an isolated indexed pixel or a pixel where all neighbors exceed the
-filtering threshold), $\mathrm{KAM}(x_i) = 0^\circ$ by definition.
+KAM is undefined if $|\mathcal{N}(x_i)| = 0$, for example when every
+neighbor exceeds the filtering threshold. The Python default fills these
+positions with zero for compatibility. Pass `undefined_as_nan=True` to
+preserve the missing estimates.
 
 ## 2. Neighborhood Topologies And Graph Distance
 
@@ -170,6 +172,13 @@ where:
   - $\alpha \approx 2$ for pure tilt sub-boundaries,
   - $\alpha \approx 3$ for mixed boundaries,
   - $\alpha \approx 4$ for pure twist networks.
+
+PyTex's scalar `method="kam"` uses a factor of two and the arithmetic mean
+of the declared X and Y steps on a regular two-dimensional raster. The
+method converts the step to metres using `step_scale_m` and the Burgers
+vector magnitude from nanometres to metres, giving density in $\mathrm{m}^{-2}$.
+The factor is a model assumption. The scalar estimate uses the magnitude
+of local orientation variation and discards its direction.
 
 ### Resolution Dependence And Lower-Bound Nature
 

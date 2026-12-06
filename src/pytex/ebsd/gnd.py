@@ -319,8 +319,9 @@ def geometrically_necessary_dislocation_density(
     step_scale_m: float = _DEFAULT_STEP_SCALE_M,
     kam_threshold_deg: float | None = 5.0,
     kam_order: int = 1,
+    undefined_as_nan: bool = False,
 ) -> FloatArray:
-    """Lower-bound geometrically necessary dislocation density, per point.
+    """Estimate geometrically necessary dislocation density per point.
 
     Purpose
     -------
@@ -338,9 +339,9 @@ def geometrically_necessary_dislocation_density(
 
     ``"kam"`` uses the widely quoted scalar estimate
     :math:`\\rho = 2\\theta / (b u)`, with :math:`\\theta` the kernel average
-    misorientation in radians and :math:`u` the step size. It is cruder — it
-    discards the direction of the gradient — but it is what much of the EBSD
-    literature reports, so it is provided for comparability.
+    misorientation in radians and :math:`u` the arithmetic mean of the X
+    and Y step sizes. The factor of two is fixed for this scalar proxy.
+    The estimate depends on the kernel and cutoff.
 
     Parameters
     ----------
@@ -360,22 +361,25 @@ def geometrically_necessary_dislocation_density(
         density there is meaningless. Ignored by the curvature method.
     kam_order : int
         Neighbour shell for the ``"kam"`` method.
+    undefined_as_nan : bool
+        For the scalar method, use NaN where KAM has no admissible neighbour.
+        The default preserves the historical zero fill. The curvature method
+        always propagates missing gradients.
 
     Returns
     -------
     FloatArray
         ``(rows, cols)`` density in :math:`\\mathrm{m}^{-2}`, read-only.
-        ``NaN`` where the underlying gradient could not be measured — across a
-        phase boundary, for example.
+        A defined zero KAM gives exactly zero density. Undefined values follow
+        the missing-data convention for the selected method.
 
     Notes
     -----
-    **This is a lower bound, and it is resolution dependent.** Dislocation
-    content that produces no in-plane curvature is invisible to a surface map,
-    and statistically stored dislocations are invisible by definition, since
-    their Burgers vectors cancel. The value also rises as the step size falls,
-    because a finer step resolves sharper gradients; report the step size with
-    any density, and compare maps only at equal step size.
+    Both methods are resolution dependent. A finer step resolves sharper
+    gradients. Compare densities at equal step size and, for the scalar route,
+    equal kernel settings. The Nye route uses the available in-plane gradients
+    to estimate a lower bound. Statistically stored dislocations with
+    cancelling Burgers vectors are invisible to these estimates.
 
     Grain boundaries are *not* excluded automatically by the curvature method.
     Across a boundary the relative rotation is not a lattice gradient, and the
@@ -390,11 +394,14 @@ def geometrically_necessary_dislocation_density(
     burgers_m = float(burgers_vector_nm) * _NANOMETRE_M
 
     if method == "kam":
+        if not np.isfinite(step_scale_m) or step_scale_m <= 0.0:
+            raise ValueError("step_scale_m must be finite and strictly positive.")
         rows, cols, step_x, step_y = _require_regular_grid_with_steps(crystal_map)
         kam_deg = np.asarray(
             crystal_map.kernel_average_misorientation_deg(
                 order=kam_order,
                 threshold_deg=kam_threshold_deg,
+                undefined_as_nan=undefined_as_nan,
             ),
             dtype=np.float64,
         ).reshape(rows, cols)

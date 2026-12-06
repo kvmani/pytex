@@ -81,6 +81,15 @@ use a separate swatch labelled “No admissible neighbours”. The same
 distinction is preserved when saving the figure. When every estimate
 is undefined, the figure shows the swatch and has no numeric colorbar.
 
+For a scalar density map, use
+`plot_gnd_density_map(crystal_map, burgers_vector_nm=0.25, method="kam")`
+with a Burgers vector magnitude appropriate to the material. The method
+requires a regular 2-D raster with known steps. The plot shows undefined
+density with a separate swatch. On the log scale, zero density has its own
+swatch and only positive values contribute to the colorbar. For the
+numerical density array, pass `undefined_as_nan=True` to
+`geometrically_necessary_dislocation_density` with `method="kam"`.
+
 ## Workbench maps and exports
 
 The KAM map marks retained points without an estimate with a separate

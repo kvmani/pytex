@@ -15,6 +15,8 @@ from pytex.plotting.figure import add_scale_bar
 from pytex.plotting.ipf import IPFColorKey
 from pytex.plotting.styles import resolve_style
 
+_UNDEFINED_ESTIMATE_COLOUR = "#9aa6b2"
+
 
 def _matplotlib() -> tuple[Any, Any]:
     import matplotlib.pyplot as plt
@@ -239,8 +241,7 @@ def plot_kam_map(
         segmentation=segmentation,
         undefined_as_nan=True,
     )
-    undefined_colour = "#9aa6b2"
-    colormap = plt.get_cmap(cmap).with_extremes(bad=undefined_colour)
+    colormap = plt.get_cmap(cmap).with_extremes(bad=_UNDEFINED_ESTIMATE_COLOUR)
     if ax is None:
         fig, axes = plt.subplots(
             figsize=tuple(common["figure"]["figsize"]),
@@ -288,7 +289,7 @@ def plot_kam_map(
         colorbar.set_label("KAM (deg)")
     if defined_count < values.size:
         axes.legend(
-            handles=[Patch(facecolor=undefined_colour, label="No admissible neighbours")],
+            handles=[Patch(facecolor=_UNDEFINED_ESTIMATE_COLOUR, label="No admissible neighbours")],
             loc="upper center",
             bbox_to_anchor=(0.5, 0.0),
             borderaxespad=3.0,
@@ -352,9 +353,8 @@ def plot_gnd_density_map(
     kam_threshold_deg : float, optional
         Grain-boundary exclusion threshold for the ``"kam"`` method.
     log_scale : bool
-        Plot ``log10(density)`` (default). GND densities span orders of
-        magnitude, so a linear scale is dominated by boundary artefacts and
-        shows nothing of the grain interiors.
+        Plot ``log10(density)`` for positive densities (default). On this scale
+        zero density and undefined estimates have separate legend swatches.
     boundary_overlay, boundary_color, boundary_linewidth :
         Optional grain-boundary overlay, as for :func:`plot_kam_map`. Strongly
         recommended: the curvature method does not exclude boundaries, so
@@ -365,16 +365,20 @@ def plot_gnd_density_map(
     Returns
     -------
     Any
-        The figure, with a colorbar labelled in the units actually plotted.
+        The figure, with a labelled colorbar when there are positive
+        densities. An all-zero field uses a zero-density swatch.
 
     Notes
     -----
-    The plotted density is a **lower bound** and is **resolution dependent**;
-    see the module documentation of :mod:`pytex.ebsd.gnd`. The step size should
-    be quoted in any figure caption.
+    The curvature route gives a lower-bound estimate. The scalar KAM route
+    gives a proxy based on the kernel and cutoff. Both are resolution
+    dependent. Report the step size with the figure.
     """
 
     plt, _ = _matplotlib()
+    from matplotlib.colors import ListedColormap
+    from matplotlib.patches import Patch
+
     from pytex.ebsd.gnd import geometrically_necessary_dislocation_density
 
     style = resolve_style(theme=theme, style_path=style_path, overrides=style_overrides)
@@ -386,21 +390,19 @@ def plot_gnd_density_map(
             method=method,  # type: ignore[arg-type]
             step_scale_m=step_scale_m,
             kam_threshold_deg=kam_threshold_deg,
+            undefined_as_nan=True,
         ),
         dtype=np.float64,
     )
+    finite = np.isfinite(density)
+    positive = finite & (density > 0.0)
+    has_positive = np.any(positive)
+    zero = finite & (density == 0.0)
+    values = np.full_like(density, np.nan) if log_scale or not has_positive else density
+    label = "GND density (m$^{-2}$)"
     if log_scale:
-        # Zero density is a real, meaningful value (an unbent lattice) but has no
-        # logarithm, so those points are left blank rather than clamped to an
-        # arbitrary floor that would read as a measurement. ``out`` is required
-        # alongside ``where``: without it the untouched entries are uninitialized.
-        values = np.full_like(density, np.nan)
-        positive = density > 0.0
         np.log10(density, out=values, where=positive)
-        label = "log$_{10}$ GND density (m$^{-2}$)"
-    else:
-        values = density
-        label = "GND density (m$^{-2}$)"
+        label = "log$_{10}$ " + label
     if ax is None:
         fig, axes = plt.subplots(
             figsize=tuple(common["figure"]["figsize"]),
@@ -411,15 +413,38 @@ def plot_gnd_density_map(
         axes = ax
         fig = axes.figure
     axes.set_facecolor(common["figure"]["axes_facecolor"])
+    extent = _regular_grid_extent(crystal_map)
     image = axes.imshow(
         values,
         origin="lower",
-        extent=_regular_grid_extent(crystal_map),
+        extent=extent,
         interpolation="nearest",
-        cmap=cmap,
+        cmap=plt.get_cmap(cmap).with_extremes(bad=_UNDEFINED_ESTIMATE_COLOUR),
     )
-    colorbar = fig.colorbar(image, ax=axes)
-    colorbar.set_label(label)
+    if has_positive:
+        colorbar = fig.colorbar(image, ax=axes)
+        colorbar.set_label(label)
+    handles = []
+    if np.any(zero) and (log_scale or not has_positive):
+        zero_colour = "#d6f4ee"
+        axes.imshow(
+            np.ma.masked_where(~zero, density),
+            origin="lower",
+            extent=extent,
+            interpolation="nearest",
+            cmap=ListedColormap([zero_colour]),
+        )
+        handles.append(Patch(facecolor=zero_colour, label="Zero GND density"))
+    if not np.all(finite):
+        missing_label = "No admissible neighbours" if method == "kam" else "Undefined GND density"
+        handles.append(Patch(facecolor=_UNDEFINED_ESTIMATE_COLOUR, label=missing_label))
+    if handles:
+        axes.legend(
+            handles=handles,
+            loc="upper center",
+            bbox_to_anchor=(0.5, 0.0),
+            borderaxespad=3.0,
+        )
     _overlay_boundaries(
         axes,
         crystal_map,
