@@ -254,6 +254,80 @@ def test_reconstruction_from_ebsd_grain_graph() -> None:
     assert result.max_deviation_deg == pytest.approx(0.0, abs=1e-6)
 
 
+def _read_analytic_parent_ctf(
+    tmp_path: Path,
+    child_grid: np.ndarray,
+    steps: tuple[float, float],
+    scatter_deg: float = 0.0,
+) -> tuple[CrystalMap, OrientationRelationship, Path]:
+    parent_base, child_base, specimen = _phases()
+    parent_frame, child_frame = parent_base.crystal_frame, child_base.crystal_frame
+    parent = Phase(
+        "orthorhombic_parent",
+        lattice=Lattice(3, 4, 5, 90, 90, 90, crystal_frame=parent_frame),
+        symmetry=SymmetrySpec.from_point_group("222", reference_frame=parent_frame),
+        crystal_frame=parent_frame,
+    )
+    child = Phase(
+        "triclinic_product",
+        lattice=Lattice(3, 4, 5, 82, 87, 93, crystal_frame=child_frame),
+        symmetry=SymmetrySpec.from_point_group("-1", reference_frame=child_frame),
+        crystal_frame=child_frame,
+    )
+    relationship_provenance = ProvenanceRecord.minimal("analytic OR")
+    relationship = OrientationRelationship(
+        name="analytic 30 degree OR",
+        parent_phase=parent,
+        child_phase=child,
+        parent_to_child_rotation=Rotation.from_axis_angle([0, 0, 1], np.pi / 6),
+        provenance=relationship_provenance,
+    )
+    # For P = Rz(p) and R = Rz(30°), the identity and Rx(180°) parent
+    # operators give C = Rz(p-30°) and C = Rz(p+30°) Rx(180°), respectively.
+    # The scan uses two variants of each of the parents at p=20° and p=55°.
+    # The final row supplies placeholder angles for the unindexed cells (-1).
+    variant_angles = np.array([[350., 0.], [50., 180.], [25., 0.], [85., 180.], [0., 0.]])
+    angles = variant_angles[child_grid]
+    grain_biases = scatter_deg * np.array([1., -1., 1., -1.])
+    for child_id, bias in enumerate(grain_biases):
+        mask = child_grid == child_id
+        # Specimen Z offsets add to phi1. The symmetric, zero-mean pixel
+        # ramp keeps the grain mean at its planted bias for every grain size.
+        pixel_offsets = np.linspace(-scatter_deg / 4, scatter_deg / 4, np.count_nonzero(mask))
+        angles[mask, 0] += bias + pixel_offsets
+    dx, dy = steps
+    rows = [
+        f"{int(child_grid[y, x] >= 0)}\t{x * dx}\t{y * dy}\t{phi1:.9f}\t{phi:.1f}\t0"
+        for y, row in enumerate(angles)
+        for x, (phi1, phi) in enumerate(row)
+    ]
+    source = tmp_path / "synthetic_parents.ctf"
+    source.write_text(
+        "Channel Text File\n"
+        f"XCells\t{child_grid.shape[1]}\nYCells\t{child_grid.shape[0]}\nXStep\t{dx}\nYStep\t{dy}\n"
+        "Phases\t1\n3;4;5\t82;87;93\ttriclinic_product\t1\n"
+        "Phase\tX\tY\tEuler1\tEuler2\tEuler3\n"
+        + "\n".join(rows) + "\n",
+        encoding="utf-8",
+    )
+    scan = read_ctf(
+        source, crystal_frame=child_frame, specimen_frame=specimen,
+        map_frame=specimen, phase=child,
+    )
+    restored = read_json_contract(write_json_contract(scan.crystal_map, tmp_path / "scan.json"))
+    assert isinstance(restored, CrystalMap)
+    return restored, relationship, source
+
+
+def _assert_orthorhombic_parent_matrix(actual: np.ndarray, degrees: float) -> None:
+    # The four proper orthorhombic sign patterns are known independently.
+    equivalent_signs = np.array([[1, 1, 1], [1, -1, -1], [-1, 1, -1], [-1, -1, 1]])
+    angle = np.deg2rad(degrees)
+    cosine, sine = np.cos(angle), np.sin(angle)
+    expected = np.array([[cosine, -sine, 0], [sine, cosine, 0], [0, 0, 1]])
+    assert min(np.linalg.norm(actual - expected * signs) for signs in equivalent_signs) < 1e-8
+
+
 @pytest.mark.parametrize(
     ("scatter_deg", "join_siblings"),
     [(0.0, True), (0.25, True), (0.45, True), (0.60, False)],
@@ -290,61 +364,10 @@ def test_reconstruction_from_serialized_ctf_recovers_analytic_parents(
     scatter_deg: float,
     join_siblings: bool,
 ) -> None:
-    parent_base, child_base, specimen = _phases()
-    parent_frame, child_frame = parent_base.crystal_frame, child_base.crystal_frame
-    parent = Phase(
-        "orthorhombic_parent",
-        lattice=Lattice(3, 4, 5, 90, 90, 90, crystal_frame=parent_frame),
-        symmetry=SymmetrySpec.from_point_group("222", reference_frame=parent_frame),
-        crystal_frame=parent_frame,
-    )
-    child = Phase(
-        "triclinic_product",
-        lattice=Lattice(3, 4, 5, 82, 87, 93, crystal_frame=child_frame),
-        symmetry=SymmetrySpec.from_point_group("-1", reference_frame=child_frame),
-        crystal_frame=child_frame,
-    )
-    relationship_provenance = ProvenanceRecord.minimal("analytic OR")
-    relationship = OrientationRelationship(
-        name="analytic 30 degree OR",
-        parent_phase=parent,
-        child_phase=child,
-        parent_to_child_rotation=Rotation.from_axis_angle([0, 0, 1], np.pi / 6),
-        provenance=relationship_provenance,
-    )
-    # For P = Rz(p) and R = Rz(30°), the identity and Rx(180°) parent
-    # operators give C = Rz(p-30°) and C = Rz(p+30°) Rx(180°), respectively.
-    # The scan uses two variants of each of the parents at p=20° and p=55°.
     child_grid = np.asarray(child_pixels)
-    angles = np.array([[350., 0.], [50., 180.], [25., 0.], [85., 180.]])[child_grid]
-    grain_biases = scatter_deg * np.array([1., -1., 1., -1.])
-    for child_id, bias in enumerate(grain_biases):
-        mask = child_grid == child_id
-        # Specimen Z offsets add to phi1. The symmetric, zero-mean pixel
-        # ramp keeps the grain mean at its planted bias for every grain size.
-        pixel_offsets = np.linspace(-scatter_deg / 4, scatter_deg / 4, np.count_nonzero(mask))
-        angles[mask, 0] += bias + pixel_offsets
-    dx, dy = steps
-    rows = [
-        f"1\t{x * dx}\t{y * dy}\t{phi1:.9f}\t{phi:.1f}\t0"
-        for y, row in enumerate(angles)
-        for x, (phi1, phi) in enumerate(row)
-    ]
-    source = tmp_path / "synthetic_parents.ctf"
-    source.write_text(
-        "Channel Text File\n"
-        f"XCells\t{len(child_pixels[0])}\nYCells\t{len(child_pixels)}\nXStep\t{dx}\nYStep\t{dy}\n"
-        "Phases\t1\n3;4;5\t82;87;93\ttriclinic_product\t1\n"
-        "Phase\tX\tY\tEuler1\tEuler2\tEuler3\n"
-        + "\n".join(rows) + "\n",
-        encoding="utf-8",
+    restored, relationship, source = _read_analytic_parent_ctf(
+        tmp_path, child_grid, steps, scatter_deg,
     )
-    scan = read_ctf(
-        source, crystal_frame=child_frame, specimen_frame=specimen,
-        map_frame=specimen, phase=child,
-    )
-    restored = read_json_contract(write_json_contract(scan.crystal_map, tmp_path / "scan.json"))
-    assert isinstance(restored, CrystalMap)
     segmentation = restored.segment_grains(max_misorientation_deg=2.0, connectivity=4)
     graph = segmentation.grain_graph()
     planted_children = child_grid.ravel()
@@ -375,18 +398,14 @@ def test_reconstruction_from_serialized_ctf_recovers_analytic_parents(
     max_residual = scatter_deg if join_siblings else 0.0
     assert result.max_deviation_deg == pytest.approx(max_residual, abs=1e-6)
 
-    # The four proper orthorhombic sign patterns are known independently.
-    equivalent_signs = np.array([[1, 1, 1], [1, -1, -1], [-1, 1, -1], [-1, -1, 1]])
     matrices = result.parent_orientations.as_matrices()
+    grain_biases = scatter_deg * np.array([1., -1., 1., -1.])
     expected_angles = (
         [20.0, 55.0] if join_siblings else np.repeat([20., 55.], 2) + grain_biases
     )
     for index, degrees in enumerate(expected_angles):
-        angle = np.deg2rad(degrees)
-        cosine, sine = np.cos(angle), np.sin(angle)
-        expected = np.array([[cosine, -sine, 0], [sine, cosine, 0], [0, 0, 1]])
         actual = matrices[pixel_labels[expected_groups == index][0]]
-        assert min(np.linalg.norm(actual - expected * signs) for signs in equivalent_signs) < 1e-8
+        _assert_orthorhombic_parent_matrix(actual, degrees)
 
     assert restored.provenance is not None
     assert restored.provenance.source_path == str(source)
@@ -397,6 +416,93 @@ def test_reconstruction_from_serialized_ctf_recovers_analytic_parents(
         graph, relationship, tolerance_deg=1.0, provenance=override,
     )
     assert result_with_override.provenance == override
+
+
+@pytest.mark.parametrize("severed", [False, True], ids=["one-hole", "severed"])
+def test_reconstruction_from_masked_ctf_respects_observed_contacts(
+    tmp_path: Path, severed: bool
+) -> None:
+    # Row-major cell IDs stay fixed across both masks. The sibling contacts
+    # run vertically, along the 2 µm step, and the parent boundary runs
+    # horizontally across the 0.5 µm step.
+    child_grid = np.array([[0, 0, 0, 2, 2, 2], [0, 0, 0, 2, 2, 2], [1, 1, 1, 3, 3, 3]])
+    expected_children = child_grid.ravel().copy()
+    bottom_pairs = {(12, 13), (13, 14), (14, 15), (15, 16), (16, 17)}
+    right_top_pairs = {(2, 3), (3, 4), (4, 5)}
+    if severed:
+        child_grid[0, 1] = -1
+        child_grid[1, :] = -1
+        expected_children[0] = 4  # Same orientation as cell 2, but isolated.
+        expected_pairs = right_top_pairs | bottom_pairs
+    else:
+        child_grid[1, 1] = -1
+        expected_pairs = right_top_pairs | bottom_pairs | {
+            (0, 1), (1, 2), (8, 9), (9, 10), (10, 11),
+            (0, 6), (2, 8), (3, 9), (4, 10), (5, 11),
+            (6, 12), (8, 14), (9, 15), (10, 16), (11, 17),
+        }
+    restored, relationship, source = _read_analytic_parent_ctf(tmp_path, child_grid, (0.5, 2.0))
+    observed = np.flatnonzero(child_grid.ravel() >= 0)
+    assert restored.grid_shape is None
+    assert restored.step_sizes == (0.5, 2.0)
+    assert restored.provenance is not None
+    assert restored.provenance.source_path == str(source)
+    assert restored.provenance.metadata["dropped_unindexed_points"] == str(18 - observed.size)
+    np.testing.assert_array_equal(
+        restored.coordinates, np.column_stack([observed % 6 * 0.5, observed // 6 * 2.0])
+    )
+    adjacency = restored.neighbor_graph()
+    observed_pairs = observed[adjacency.pairs]
+    assert {tuple(pair) for pair in observed_pairs} == expected_pairs
+    expected_distances = [0.5 if left // 6 == right // 6 else 2.0 for left, right in observed_pairs]
+    np.testing.assert_array_equal(adjacency.distances, expected_distances)
+    assert adjacency.mode == "coordinate_lattice"
+    assert adjacency.max_distance is None
+    eight_pairs = {tuple(pair) for pair in observed[restored.neighbor_pairs(connectivity=8)]}
+    second_shell = {tuple(pair) for pair in observed[restored.neighbor_graph(order=2).pairs]}
+    if severed:
+        assert eight_pairs == expected_pairs
+        assert all(left // 6 == right // 6 for left, right in second_shell)
+        assert all(0 not in pair for pair in second_shell)
+    else:
+        assert (6, 13) in eight_pairs - expected_pairs
+        assert (6, 8) not in eight_pairs
+        assert (0, 12) in second_shell
+    radius_graph = restored.neighbor_graph(max_distance=0.6)
+    assert radius_graph.mode == "coordinate_radius"
+    assert {tuple(pair) for pair in observed[radius_graph.pairs]} == {
+        (left, right) for left, right in expected_pairs if left // 6 == right // 6
+    }
+
+    segmentation = restored.segment_grains(max_misorientation_deg=2.0, connectivity=4)
+    expected_children = expected_children[observed]
+    assert _partitions_equal(segmentation.labels, expected_children)
+    graph = segmentation.grain_graph()
+    grain_to_child = dict(zip(segmentation.labels, expected_children, strict=True))
+    lengths = {
+        tuple(sorted((grain_to_child[edge.left_grain_id], grain_to_child[edge.right_grain_id]))):
+        edge.total_length
+        for edge in graph.edges
+    }
+    if severed:
+        assert lengths == {(0, 2): 2.0, (1, 3): 2.0}
+    else:
+        assert lengths == {(0, 2): 4.0, (1, 3): 2.0, (0, 1): 1.0, (2, 3): 1.5}
+    result = reconstruct_parent_grains_from_graph(graph, relationship, tolerance_deg=1.0)
+    assert result.grain_ids is not None
+    assert result.edges_tested == (2 if severed else 4)
+    assert result.edges_linked == (0 if severed else 2)
+    assert sorted(result.cluster_sizes.tolist()) == ([1] * 5 if severed else [2, 2])
+    grain_to_parent = dict(zip(result.grain_ids, result.parent_labels, strict=True))
+    pixel_labels = np.array([grain_to_parent[label] for label in segmentation.labels])
+    expected_parents = expected_children if severed else expected_children // 2
+    assert _partitions_equal(pixel_labels, expected_parents)
+    assert result.provenance == restored.provenance
+    if not severed:
+        matrices = result.parent_orientations.as_matrices()
+        for parent_id, angle in enumerate((20.0, 55.0)):
+            label = pixel_labels[expected_parents == parent_id][0]
+            _assert_orthorhombic_parent_matrix(matrices[label], angle)
 
 
 def test_lath_martensite_structure_full_24_variant_parent() -> None:

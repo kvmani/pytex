@@ -130,7 +130,10 @@ def test_multiphase_segmentation_does_not_merge_across_phase_boundaries() -> Non
     assert np.array_equal(segmentation.labels, np.array([0, 0, 1, 1], dtype=np.int64))
 
 
-def test_neighbor_graph_supports_irregular_coordinate_mode() -> None:
+@pytest.mark.parametrize("step_sizes", [None, (0.8, 0.8)], ids=["inferred", "off-lattice"])
+def test_neighbor_graph_supports_irregular_coordinate_mode(
+    step_sizes: tuple[float, float] | None,
+) -> None:
     crystal, specimen = _foundation()
     phase = _phase("single", "432", 3.0)
     orientations = OrientationSet.from_quaternions(
@@ -149,11 +152,12 @@ def test_neighbor_graph_supports_irregular_coordinate_mode() -> None:
         coordinates=np.array([[0.0, 0.0], [0.8, 0.0], [0.0, 0.9]], dtype=np.float64),
         orientations=orientations,
         map_frame=specimen,
+        step_sizes=step_sizes,
     )
     graph = crystal_map.neighbor_graph(connectivity=4, order=1)
     assert graph.mode == "coordinate_radius"
-    assert graph.pairs.shape[1] == 2
-    assert graph.distances.shape[0] == graph.pairs.shape[0]
+    np.testing.assert_array_equal(graph.pairs, [[0, 1]])
+    np.testing.assert_allclose(graph.distances, [0.8])
 
 
 def test_neighbor_graph_includes_diagonals_for_eight_connectivity() -> None:

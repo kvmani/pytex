@@ -317,12 +317,49 @@ def _vectorized_hexagonal_grid_pairs(
     if not pair_blocks:
         return np.empty((0, 2), dtype=np.int64)
     first_shell = np.unique(np.concatenate(pair_blocks, axis=0), axis=0)
-    if order == 1:
+    return _pairs_within_graph_order(first_shell, int(coordinates.shape[0]), order=order)
+
+
+def _coordinate_lattice_pairs(
+    coordinates: np.ndarray,
+    step_sizes: tuple[float, ...],
+    *,
+    connectivity: int,
+) -> np.ndarray | None:
+    """First-shell contacts on an axis-aligned rectangular lattice with holes."""
+
+    with np.errstate(over="ignore", invalid="ignore"):
+        positions = (coordinates - coordinates[0]) / step_sizes
+    if not np.all(np.isfinite(positions)):
+        return None
+    cells = np.rint(positions)
+    # Allow floating-point noise, with the tolerance expressed in cell units.
+    if not np.allclose(positions, cells, rtol=0.0, atol=1e-6):
+        return None
+    cell_indices = {(int(x), int(y)): index for index, (x, y) in enumerate(cells)}
+    if len(cell_indices) != len(coordinates):
+        return None
+
+    offsets: tuple[tuple[int, int], ...] = ((1, 0), (0, 1))
+    if connectivity == 8:
+        offsets += ((1, 1), (-1, 1))
+    pairs: list[tuple[int, int]] = []
+    for (x, y), left in cell_indices.items():
+        for dx, dy in offsets:
+            right = cell_indices.get((x + dx, y + dy))
+            if right is not None:
+                pairs.append((min(left, right), max(left, right)))
+    return np.asarray(sorted(pairs), dtype=np.int64).reshape(-1, 2)
+
+
+def _pairs_within_graph_order(
+    first_shell: np.ndarray, point_count: int, *, order: int
+) -> np.ndarray:
+    if order == 1 or not first_shell.size:
         pairs = np.ascontiguousarray(first_shell, dtype=np.int64)
         pairs.setflags(write=False)
         return pairs
 
-    point_count = int(coordinates.shape[0])
     sources = np.concatenate([first_shell[:, 0], first_shell[:, 1]])
     targets = np.concatenate([first_shell[:, 1], first_shell[:, 0]])
     adjacency = csr_matrix(
@@ -484,9 +521,9 @@ class CoordinateNeighborGraph:
         Neighbour shell; ``1`` is nearest neighbours.
     mode : str
         How the pairs were built: ``"regular_grid"`` for the vectorized grid
-        construction, ``"hexagonal_grid"`` for staggered logical rows, or
-        ``"coordinate_radius"`` for the distance-based fallback used on
-        irregular point sets.
+        construction, ``"hexagonal_grid"`` for staggered logical rows,
+        ``"coordinate_lattice"`` for rectangular contacts between observed
+        cells, or ``"coordinate_radius"`` for the distance-based fallback.
     max_distance : float, optional
         Radius cut-off, when the coordinate-radius path was used.
     """
@@ -515,10 +552,12 @@ class CoordinateNeighborGraph:
             raise ValueError("CoordinateNeighborGraph.order must be strictly positive.")
         if self.max_distance is not None and self.max_distance <= 0.0:
             raise ValueError("CoordinateNeighborGraph.max_distance must be positive when provided.")
-        if self.mode not in {"regular_grid", "hexagonal_grid", "coordinate_radius"}:
+        if self.mode not in {
+            "regular_grid", "hexagonal_grid", "coordinate_lattice", "coordinate_radius"
+        }:
             raise ValueError(
                 "CoordinateNeighborGraph.mode must be 'regular_grid', 'hexagonal_grid', "
-                "or 'coordinate_radius'."
+                "'coordinate_lattice', or 'coordinate_radius'."
             )
         object.__setattr__(self, "pairs", pairs)
         object.__setattr__(self, "distances", distances)
@@ -1488,7 +1527,8 @@ class GrainSegmentation:
         misorientations, lengths, and midpoints for boundary-character
         statistics, CSL classification, and boundary plotting. On a
         rectangular grid, shared faces are measured along the interface.
-        Hexagonal, diagonal and coordinate-graph contacts use centre separation.
+        That includes partially observed rectangular lattices. Hexagonal,
+        diagonal and radius-based contacts use centre separation.
 
         Parameters
         ----------
@@ -1509,7 +1549,8 @@ class GrainSegmentation:
         if min_misorientation_deg < 0.0:
             raise ValueError("min_misorientation_deg must be non-negative.")
         segments: list[GrainBoundarySegment] = []
-        neighbor_pairs = self.crystal_map.neighbor_pairs(connectivity=self.connectivity)
+        neighbor_graph = self.crystal_map.neighbor_graph(connectivity=self.connectivity)
+        neighbor_pairs = neighbor_graph.pairs
         neighbor_pairs = neighbor_pairs[self.crystal_map._same_phase_pair_mask(neighbor_pairs)]
         # Keep only pairs that straddle a grain boundary, then compute their
         # misorientations and geometry vectorised in one shot.
@@ -1545,6 +1586,11 @@ class GrainSegmentation:
                 # neighbours share a horizontal face.
                 lengths[left_rows == right_rows] = dy
                 lengths[left_cols == right_cols] = dx
+            elif neighbor_graph.mode == "coordinate_lattice":
+                dx, dy = self._grid_step_sizes()
+                deltas = np.abs(left_coordinates - right_coordinates)
+                lengths[deltas[:, 1] < dy / 2] = dy
+                lengths[deltas[:, 0] < dx / 2] = dx
             midpoints = 0.5 * (left_coordinates + right_coordinates)
             keep = misorientation_deg >= min_misorientation_deg
             for position in np.flatnonzero(keep):
@@ -3027,15 +3073,19 @@ class CrystalMap:
             further and are what "KAM of order n" means.
         max_distance : float, optional
             Radius cut-off. Forces the coordinate-radius path even on a regular
-            grid, and is required for irregular point clouds.
+            grid. Without a cut-off or a grid the default is inferred
+            from the sampling steps or the smallest observed spacing.
 
         Returns
         -------
         CoordinateNeighborGraph
             Unique unordered pairs and their distances. ``mode`` records which
             path produced them: ``"regular_grid"`` for the fast vectorized grid
-            construction, ``"hexagonal_grid"`` for staggered logical rows, or
-            ``"coordinate_radius"`` for the distance-based fallback.
+            construction, ``"hexagonal_grid"`` for staggered logical rows,
+            ``"coordinate_lattice"`` when grid shape is absent but unique 2-D
+            coordinates fit the declared rectangular sampling steps, or
+            ``"coordinate_radius"`` for the distance-based fallback. On a
+            partial lattice higher shells follow paths of observed contacts.
         """
 
         resolved_connectivity = self.default_connectivity if connectivity is None else connectivity
@@ -3084,6 +3134,29 @@ class CrystalMap:
                     connectivity=resolved_connectivity,
                     order=order,
                     mode="regular_grid",
+                )
+        if (
+            max_distance is None
+            and self.coordinates.shape[1] == 2
+            and self.step_sizes is not None
+            and resolved_connectivity in {4, 8}
+        ):
+            first_shell = _coordinate_lattice_pairs(
+                self.coordinates, self.step_sizes, connectivity=resolved_connectivity
+            )
+            if first_shell is not None:
+                pairs = _pairs_within_graph_order(
+                    first_shell, len(self.coordinates), order=order
+                )
+                distances = np.linalg.norm(
+                    self.coordinates[pairs[:, 0]] - self.coordinates[pairs[:, 1]], axis=1
+                )
+                return CoordinateNeighborGraph(
+                    pairs=pairs,
+                    distances=distances,
+                    connectivity=resolved_connectivity,
+                    order=order,
+                    mode="coordinate_lattice",
                 )
         radius = max_distance
         if radius is None:

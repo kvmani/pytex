@@ -241,6 +241,29 @@ Above tolerance, the singleton residuals are zero even though the
 parent partition is fragmented. The angular bounds describe these
 particular rotations, graph layouts, and the tested 1° tolerance.
 
+## Missing indexed pixels in a rectangular scan
+
+Two variants of the exact CTF fixture use a 3 × 6 raster with 0.5 × 2.0 µm
+steps. Both CTF imports omit unindexed cells, keep their count in
+provenance, and lose the dense grid shape. After reloading the JSON
+contract, the tests compare the observed point pairs and physical
+boundary lengths against the planted grid.
+
+| Mask | Indexed cells | Segmented grains | Parent clusters at 1° |
+| --- | --- | --- | --- |
+| One interior cell removed | 17 | 4 | 2, both planted orientations recovered modulo symmetry |
+| Entire middle row and one cell in the top row removed | 11 | 5 | 5 singletons, with no sibling contacts left |
+
+The first case retains a path around the hole and keeps both vertical
+sibling contacts. The previous radius-based default lost those contacts
+because it used the shorter step on both axes. The rectangular lattice
+graph now follows the declared steps and leaves missing cells empty.
+The second case checks that equal orientations across a gap remain in
+separate grains. Even higher neighbor shells stay within the observed
+connected components. The recovered singletons carry the usual variant
+ambiguity. These cases cover axis-aligned rectangular sampling with
+declared steps and two deterministic masks.
+
 ## Limitations
 
 This study is synthetic and deliberately narrow. It does **not** establish:

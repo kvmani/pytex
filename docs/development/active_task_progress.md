@@ -285,14 +285,30 @@ within-grain pixel offsets and checks the underlying segmentation and
 physical boundary lengths. All 12 cases passed. The 58 targeted tests,
 Ruff, mypy, repository integrity, and strict Sphinx also passed.
 
+**Missing indexed pixels (2026-12-06, Codex Cloud).** Verified two masks
+on a 3 × 6 CTF raster with 0.5 × 2.0 µm steps, through file import,
+JSON reload, segmentation and parent reconstruction. The old fallback
+used the shorter step as its radius and lost valid column-aligned
+contacts. The new `coordinate_lattice` graph uses declared steps when
+observed points fit distinct rectangular cells. Shared faces use
+physical lengths, higher shells follow observed paths and missing
+pixels stay absent. A single hole left 17 points and recovered both
+planted parent orientations from four grains. Removing a whole row
+and one additional pixel left 11 points and five singleton clusters,
+including an equal-orientation grain fragment with no observed path
+to its neighbor. Both cases preserved the dropped counts in scan
+provenance. Off-lattice and explicit-radius behavior were checked
+separately. 210 targeted tests, Ruff, mypy on 212 files, repository
+integrity and a strict Sphinx build passed.
+
 **Resume here.** Measured recovery and MTEX parity are open. Obtain a
 licensed, checksummed parent/child frame pair, their registration and
 indexed overlap mask, independent parent assignments and orientations
 from the measured parent, and a frozen external reconstruction with
 version, settings, frame conventions and pixel or grain correspondence.
-The next independent fallback is a synthetic missing-pixel test that
-checks whether masking changes grain connectivity and parent recovery
-when the imported raster falls back to coordinate-graph topology.
+The next independent check is a masked staggered ANG scan. Verify
+which six-neighbor contacts can be recovered after unindexed points
+are dropped and whether a severed region stays separate.
 
 ## Derivation follow-ups: Kearns, texture, EBSD OR, CBED, HRTEM, theory note, report font — COMPLETE (2026-12-03)
 

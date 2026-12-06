@@ -34,7 +34,7 @@ Segmentation, the local metrics, and the route to dislocation density.
 ```text
 input : orientations on a grid, threshold theta_c, connectivity, symmetry_aware
 
-1  build the first-shell neighbour graph (4/8 on a square grid, 6 on hexagonal)
+1  build the first-shell neighbour graph (4/8 on a rectangular grid, 6 on hexagonal)
 2  drop every pair that crosses a phase boundary
 3  for each remaining pair, compute the misorientation angle
        symmetry_aware=True  -> disorientation (minimum over the symmetry orbit)
@@ -47,6 +47,19 @@ input : orientations on a grid, threshold theta_c, connectivity, symmetry_aware
 Step 5 performs a flood fill, evaluated as connected components of a sparse adjacency
 matrix. Step 6 numbers grains deterministically by the lowest member index in each
 component, ensuring that grain labels remain independent of internal graph traversal order.
+
+On an incomplete rectangular raster, declared X and Y steps can locate the
+observed points on the original sampling lattice. PyTex uses this
+`coordinate_lattice` graph when the points match distinct lattice cells
+within $10^{-6}$ of a step on each axis. Four-connectivity joins observed
+cells that share a face. Eight-connectivity also joins observed cells that
+share a corner. Distances between the points are measured in the original
+coordinates, and shared faces contribute their physical lengths to grain
+boundaries. Missing cells remain absent, and higher neighbor shells
+require paths through observed cells. With no grid topology and no
+rectangular lattice fit, PyTex falls back to distance-based adjacency
+(`coordinate_radius`). An explicit `max_distance` selects radius-based
+adjacency even when a grid topology is available.
 
 ### 1.2 The segmentation threshold $\theta_c$
 
