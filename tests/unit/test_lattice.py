@@ -96,7 +96,8 @@ def test_crystal_plane_normal_is_unit() -> None:
     assert_allclose(np.linalg.norm(plane.normal), 1.0)
 
 
-def test_lattice_rejects_non_positive_lengths() -> None:
+@pytest.mark.parametrize("length", [0.0, -1.0, np.inf, np.nan])
+def test_lattice_rejects_invalid_lengths(length: float) -> None:
     crystal = ReferenceFrame(
         name="crystal",
         domain=FrameDomain.CRYSTAL,
@@ -104,7 +105,13 @@ def test_lattice_rejects_non_positive_lengths() -> None:
         handedness=Handedness.RIGHT,
     )
     with pytest.raises(ValueError):
-        Lattice(0.0, 3.0, 5.0, 90.0, 90.0, 120.0, crystal_frame=crystal)
+        Lattice(length, 3.0, 5.0, 90.0, 90.0, 120.0, crystal_frame=crystal)
+
+
+@pytest.mark.parametrize("angles", [(30, 40, 80), (60, 120, 60), (120, 120, 120), (130, 130, 130)])
+def test_lattice_rejects_incompatible_cell_angles(angles: tuple[int, int, int]) -> None:
+    with pytest.raises(ValueError, match="positive volume"):
+        Lattice(3, 3, 3, *angles, crystal_frame=make_phase().crystal_frame)
 
 
 def test_miller_index_rejects_zero_triplet() -> None:

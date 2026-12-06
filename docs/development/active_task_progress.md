@@ -132,6 +132,12 @@ gives a {111} width of 2.418876° at 20 kV. Refreshed the generated diffraction
 and HREM pages and their index. All 187 worked-example and component-fitting
 checks passed, including the two documentation checks from the full run.
 
+**Unit cell validity.** A lattice could be constructed with NaN or infinite
+edge lengths, or three individually valid angles describing an impossible or
+coplanar cell. Reject them at construction using the strict spherical triangle
+inequalities. Lattice, fitting, domain model and Miller tests passed (144),
+along with Ruff, mypy and repository integrity.
+
 **Resume here.** Diffraction and OR received targeted reviews only. Next review
 the EBSD import → grain adjacency → reconstruction path with synthetic grains of
 known topology and imported coordinates. Then check texture normalization against

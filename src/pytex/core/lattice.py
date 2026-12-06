@@ -238,8 +238,8 @@ class Lattice:
         if self.crystal_frame.domain is not FrameDomain.CRYSTAL:
             raise ValueError("Lattice.crystal_frame must belong to the crystal domain.")
         for name, value in (("a", self.a), ("b", self.b), ("c", self.c)):
-            if value <= 0.0:
-                raise ValueError(f"Lattice parameter '{name}' must be strictly positive.")
+            if not np.isfinite(value) or value <= 0.0:
+                raise ValueError(f"Lattice length '{name}' must be finite and strictly positive.")
         for name, value in (
             ("alpha_deg", self.alpha_deg),
             ("beta_deg", self.beta_deg),
@@ -247,6 +247,10 @@ class Lattice:
         ):
             if not 0.0 < value < 180.0:
                 raise ValueError(f"Lattice angle '{name}' must lie strictly between 0 and 180.")
+        # A noncoplanar triad of axial directions defines a spherical triangle.
+        small, middle, large = sorted((self.alpha_deg, self.beta_deg, self.gamma_deg))
+        if small <= large - middle or small + middle >= 360.0 - large:
+            raise ValueError("Lattice angles must define a cell with positive volume.")
 
     @classmethod
     def from_pymatgen_lattice(
