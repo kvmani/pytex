@@ -192,10 +192,23 @@ page and local MathJax. Ruff and repository integrity passed. With the
 Cloud image's NumPy 2.3.5, mypy reported eight diagnostics in four unchanged
 Python files. With the supported NumPy 2.4.6 stubs it passed on all 212 files.
 
-**Resume here.** Begin the adapter pass with physical axis checks for
-orix's default lab-to-crystal orientations and a reciprocal-basis direction
-on a noncubic lattice. Review normalization using an actual orix
-`CrystalMap` with a nonzero phase ID. The current bridge fails on its
+**Adapter pass (Codex, 2026-12-06).** Start from `0af8e2b`. Verify orientation
+direction and reciprocal-basis geometry before reviewing actual orix map
+normalization and phase IDs. Land each verified increment separately.
+
+**orix orientation and vector transfer.** The new regressions reproduced a
+reversed orientation and a reciprocal vector interpreted as a direct vector.
+The bridge now translates orix's default lab-to-crystal convention, with
+`direction="crystal2lab"` for already aligned data. For 90° about Z, import
+sends crystal +X to specimen +Y and export applies the inverse mapping.
+Scalar directions preserve their basis and fractional components. On a
+2 × 3 × 5 Å cell, reciprocal components [1.5, 1, 2] give Cartesian components
+[0.75, 1/3, 0.4] Å⁻¹. Four-index fallback validates integrality before casting.
+All 57 targeted adapter, CLI and documentation policy tests passed. Ruff,
+mypy on 212 files (NumPy 2.4.6 stubs), and repository integrity passed.
+
+**Resume here.** Review normalization using an actual orix
+`CrystalMap` with nonzero phase IDs. The current bridge fails on its
 rotation wrapper, and a PyTex map constructed with a sole explicit phase ID
 of 3 but no per-point IDs generates IDs of 0. Follow with CLI/export and
 end-to-end parent reconstruction. The experimental reconstruction gate

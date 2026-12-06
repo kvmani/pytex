@@ -506,6 +506,45 @@ def test_orix_rotation_and_orientation_adapters_round_trip() -> None:
     assert np.allclose(recovered_direction.coordinates, direction.coordinates)
 
 
+def test_orix_orientation_adapters_preserve_physical_axes() -> None:
+    from orix.quaternion import Orientation as OrixOrientation
+
+    crystal, specimen, _ = make_foundation()
+    crystal_to_specimen = np.array([[0., -1., 0.], [1., 0., 0.], [0., 0., 1.]])
+    basis_x = [1., 0., 0.]
+    orix_default = OrixOrientation.from_euler([90., 0., 0.], degrees=True)
+    recovered = from_orix_orientation(
+        orix_default, crystal_frame=crystal, specimen_frame=specimen,
+    )
+    assert isinstance(recovered, Orientation)
+    assert_allclose(recovered.as_matrix() @ basis_x, [0., 1., 0.], atol=1e-12)
+
+    pytex_orientation = Orientation.from_matrix(
+        crystal_to_specimen, crystal_frame=crystal, specimen_frame=specimen,
+    )
+    assert_allclose(
+        to_orix_orientation(pytex_orientation).to_matrix()[0] @ basis_x,
+        [0., -1., 0.],
+        atol=1e-12,
+    )
+
+    alternate = OrixOrientation.from_euler(
+        [[90., 0., 0.], [270., 0., 0.]], direction="crystal2lab", degrees=True,
+    )
+    recovered_batch = from_orix_orientation(
+        alternate, crystal_frame=crystal, specimen_frame=specimen, direction="crystal2lab",
+    )
+    assert isinstance(recovered_batch, OrientationSet)
+    assert_allclose(
+        recovered_batch.as_matrices() @ basis_x, [[0., 1., 0.], [0., -1., 0.]], atol=1e-12,
+    )
+    assert_allclose(
+        to_orix_orientation(recovered_batch, direction="crystal2lab").to_matrix() @ basis_x,
+        [[0., 1., 0.], [0., -1., 0.]],
+        atol=1e-12,
+    )
+
+
 def test_kikuchipy_workflow_wrappers_normalize_hough_and_refinement_results() -> None:
     crystal, specimen, phase = make_phase()
 

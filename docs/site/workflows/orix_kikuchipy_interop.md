@@ -45,10 +45,28 @@ from pytex import (
 )
 ```
 
+The scalar `to_orix_direction(...)` exports a `CrystalDirection` as `uvw` for
+direct-basis components and `hkl` for reciprocal-basis components.
+`direction_from_orix_miller(...)` retains that basis. For an orthorhombic
+cell with lengths 2, 3 and 5 Å, the reciprocal components `[1.5, 1, 2]`
+give Cartesian components `[0.75, 1/3, 0.4]` in Å⁻¹. A noncubic cell
+makes it possible to check the physical direction as well as the stored
+components.
+
 ## Rotation And Orientation Bridges
 
-Use `to_orix_rotation(...)`, `from_orix_rotation(...)`, `to_orix_orientation(...)`, and
-`from_orix_orientation(...)` for quaternion-backed rotation transfer.
+Use `to_orix_rotation(...)` and `from_orix_rotation(...)` to transfer
+unframed rotations with the same action. For framed orientations,
+`to_orix_orientation(...)` and `from_orix_orientation(...)` default to
+orix's `lab2crystal` mapping on the orix side. They conjugate the
+quaternion to translate between that mapping and PyTex's crystal-to-specimen
+mapping. Pass `direction="crystal2lab"` if your orix data already uses the
+PyTex mapping, including values exported by older versions of the bridge.
+
+For example, `orix.quaternion.Orientation.from_euler([90, 0, 0], degrees=True)`
+defaults to a mapping that sends specimen +X to crystal −Y. Its PyTex
+orientation sends crystal +X to specimen +Y. Check a physical axis like
+this when validating an interop pipeline.
 
 ## Multiphase `xmap` Flow
 

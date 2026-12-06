@@ -1,11 +1,12 @@
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 import numpy as np
 
 from pytex.adapters.orix_miller import _rounded_int_rows, to_orix_phase
 from pytex.core.batches import RotationSet
+from pytex.core.conventions import BasisKind
 from pytex.core.frames import ReferenceFrame
 from pytex.core.lattice import CrystalDirection, CrystalPlane, MillerIndex, Phase
 from pytex.core.orientation import Orientation, OrientationSet, Rotation
@@ -108,12 +109,31 @@ def from_orix_rotation(
     return RotationSet(quaternions=quaternions, provenance=provenance)
 
 
-def to_orix_orientation(orientations: Orientation | OrientationSet) -> Any:
+def _convert_orientation_direction(
+    quaternions: np.ndarray, direction: Literal["lab2crystal", "crystal2lab"]
+) -> np.ndarray:
+    """Reverse the quaternion mapping when translating between frame conventions."""
+
+    if direction == "lab2crystal":
+        converted = quaternions.copy()
+        converted[..., 1:] *= -1
+        return converted
+    if direction == "crystal2lab":
+        return quaternions
+    raise ValueError("direction must be 'lab2crystal' or 'crystal2lab'.")
+
+
+def to_orix_orientation(
+    orientations: Orientation | OrientationSet,
+    *,
+    direction: Literal["lab2crystal", "crystal2lab"] = "lab2crystal",
+) -> Any:
     """Convert PyTex orientations to an orix ``Orientation``.
 
-    Accepts a single orientation or a batch. Note that frame and phase
-    meaning are not fully representable on the orix side, so the conversion
-    is lossy in that respect.
+    Accepts a single orientation or a batch. The default follows orix's
+    specimen-to-crystal convention. Use ``direction="crystal2lab"`` when the
+    consumer expects PyTex's crystal-to-specimen mapping. Frame identities
+    and the owning phase cannot be attached to an orix orientation.
     """
 
     _, orix_orientation_cls, _, _, _ = _orix_types()
@@ -123,7 +143,7 @@ def to_orix_orientation(orientations: Orientation | OrientationSet) -> Any:
     else:
         quaternions = orientations.quaternions
         symmetry = orientations.symmetry
-    orix_orientation = orix_orientation_cls(quaternions)
+    orix_orientation = orix_orientation_cls(_convert_orientation_direction(quaternions, direction))
     if symmetry is not None:
         orix_orientation.symmetry = to_orix_symmetry(symmetry)
     return orix_orientation
@@ -134,6 +154,7 @@ def from_orix_orientation(
     *,
     crystal_frame: ReferenceFrame,
     specimen_frame: ReferenceFrame,
+    direction: Literal["lab2crystal", "crystal2lab"] = "lab2crystal",
     symmetry: SymmetrySpec | None = None,
     phase: Phase | None = None,
     provenance: ProvenanceRecord | None = None,
@@ -141,10 +162,13 @@ def from_orix_orientation(
     """Convert an orix ``Orientation`` to PyTex orientations.
 
     The crystal and specimen frames must be supplied, since the orix object
-    does not carry PyTex frame identities.
+    does not carry PyTex frame identities. The default assumes orix's
+    specimen-to-crystal convention. Pass ``direction="crystal2lab"`` if the
+    source already maps crystal to specimen.
     """
 
     quaternions, scalar = _quaternion_array_from_orix(orientation, name="orix orientation")
+    quaternions = _convert_orientation_direction(quaternions, direction)
     resolved_symmetry = symmetry
     if resolved_symmetry is None and phase is not None:
         resolved_symmetry = phase.symmetry
@@ -181,11 +205,13 @@ def to_orix_plane(plane: CrystalPlane) -> Any:
 
 
 def to_orix_direction(direction: CrystalDirection) -> Any:
-    """Convert a PyTex crystal direction to an orix ``Miller`` object.
-    """
+    """Export a direct or reciprocal vector with its cell metric and basis."""
 
     _, _, _, _, orix_miller_cls = _orix_types()
-    return orix_miller_cls(uvw=direction.coordinates, phase=to_orix_phase(direction.phase))
+    phase = to_orix_phase(direction.phase)
+    if direction.basis_kind is BasisKind.RECIPROCAL:
+        return orix_miller_cls(hkl=direction.coordinates, phase=phase)
+    return orix_miller_cls(uvw=direction.coordinates, phase=phase)
 
 
 def plane_from_orix_miller(miller: Any, *, phase: Phase) -> CrystalPlane:
@@ -206,16 +232,17 @@ def plane_from_orix_miller(miller: Any, *, phase: Phase) -> CrystalPlane:
 
 
 def direction_from_orix_miller(miller: Any, *, phase: Phase) -> CrystalDirection:
-    """Convert an orix ``Miller`` object to a PyTex crystal direction on a phase.
-    """
+    """Import a single orix vector and preserve its declared basis."""
 
-    uvw = np.asarray(getattr(miller, "uvw", []), dtype=np.float64).reshape(-1)
-    if uvw.size == 3 and not np.allclose(uvw, 0.0):
-        return CrystalDirection(uvw, phase=phase)
-    uvtw = np.asarray(getattr(miller, "UVTW", []), dtype=np.int64).reshape(-1)
-    if uvtw.size == 4:
-        return CrystalDirection.from_miller_bravais(
-            tuple(int(value) for value in uvtw),
-            phase=phase,
-        )
-    raise ValueError("Expected an orix Miller direction with uvw or UVTW indices.")
+    reciprocal = getattr(miller, "coordinate_format", None) in {"hkl", "hkil"}
+    attribute = "hkl" if reciprocal else "uvw"
+    coordinates = np.asarray(getattr(miller, attribute, []), dtype=np.float64)
+    if coordinates.shape in {(3,), (1, 3)} and not np.allclose(coordinates, 0.0):
+        basis = BasisKind.RECIPROCAL if reciprocal else BasisKind.DIRECT
+        return CrystalDirection(coordinates.reshape(3), phase=phase, basis_kind=basis)
+    uvtw = getattr(miller, "UVTW", None)
+    if not reciprocal and uvtw is not None:
+        rows, scalar = _rounded_int_rows(uvtw, columns=4, name="orix Miller.UVTW")
+        if scalar:
+            return CrystalDirection.from_miller_bravais(rows[0], phase=phase)
+    raise ValueError("Expected a single orix Miller direction with hkl, uvw or UVTW coordinates.")
