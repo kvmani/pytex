@@ -5,7 +5,7 @@ current enough that work can resume after an interrupted agent session without r
 history. Governed by the cardinal rule in `AGENTS.md`: ledger plus commit-and-push to `main`
 after every substantial increment.
 
-## Research and teaching review (2026-12-05, active)
+## Research and teaching review (2026-12-05, blocked on external validation)
 
 Codex is reviewing PyTex on main, starting at commit `4cc4bbe7`. Resume from the
 latest entry and Git history. Commit each verified increment and push to main.
@@ -516,15 +516,33 @@ singleton and an isolated same-phase singleton. 171 targeted Python
 tests, including pinned EBSD cases and repository integrity, passed.
 Ruff, mypy on 212 files and strict Sphinx passed.
 
-**Resume here.** Measured recovery and MTEX parity are open. Obtain a
+**Phase-specific grain reference and GROD (2026-12-06, Codex Cloud).**
+The grain reference is the measured member of least summed within-grain
+angle, with ties resolved by lowest member index. Reference selection
+and GROD now use each grain's phase symmetry. In a planted [001] case,
+0°, 90°, 89°, 91° and 92° give cubic deviations of 0°, 0°, 1°, 1°
+and 2° from the first member. The same inputs in the triclinic phase
+select the 90° measurement and give deviations of 90°, 0°, 1°, 1°
+and 2°. Raw-angle mode gives the latter result for both phases.
+The uploaded CTF workbench GROD scale now reaches 2° instead of 90°.
+281 targeted Python tests, Ruff, mypy on 212 files, repository
+integrity and strict Sphinx passed.
+
+**Sprint status.** The original three review milestones (`51ca0aa`)
+cover the interactive viewer, the coordination-hull audit, and the
+scientific workflow review beginning with orientation relationships and
+diffraction. The ledger above records their completed code, teaching
+and verification checkpoints. The remaining sprint work is measured
+EBSD recovery and external reconstruction parity. Broader development
+and stabilization proposals in the roadmap are separate from this review.
+
+**Resume when benchmark inputs are available.** Obtain a
 licensed, checksummed parent/child frame pair, their registration and
 indexed overlap mask, independent parent assignments and orientations
 from the measured parent, and a frozen external reconstruction with
 version, settings, frame conventions and pixel or grain correspondence.
-The next independent check is phase-specific grain reference orientation
-and GROD. Use independently known member angles for which the
-phase-reduced and raw medoids differ. Verify the representative is
-a measured member and check the deviations in contrasting phases.
+Keep measured-parent accuracy distinct from external agreement.
+Measured EBSD validation and MTEX parity remain open.
 
 ## Derivation follow-ups: Kearns, texture, EBSD OR, CBED, HRTEM, theory note, report font — COMPLETE (2026-12-03)
 

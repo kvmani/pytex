@@ -178,6 +178,58 @@ def test_boundary_network_uses_symmetry_of_each_phase() -> None:
     assert [s.misorientation_deg for s in raw.segments] == pytest.approx([96, 105, 90, 96, 15])
 
 
+def test_grain_reference_and_grod_use_each_phase_symmetry() -> None:
+    crystal, specimen = _foundation()
+    cubic = _phase("cubic", "432", 3.5)
+    triclinic = SymmetrySpec.identity(reference_frame=crystal)
+    # About the cubic fourfold axis the member angles 0, 90, 89, 91, 92
+    # fold to 0, 0, -1, 1, 2. Their median is 0 (first member on a tie).
+    # Without reduction the same angles have their unique median at 90.
+    angles = [0, 90, 89, 91, 92] * 2
+    orientations = OrientationSet.from_quaternions(
+        [Rotation.from_axis_angle([0, 0, 1], np.deg2rad(angle)).quaternion for angle in angles],
+        crystal_frame=crystal,
+        specimen_frame=specimen,
+    )
+    crystal_map = CrystalMap(
+        coordinates=np.column_stack((np.arange(10.0), np.zeros(10))),
+        orientations=orientations,
+        map_frame=specimen,
+        phase_entries=(
+            CrystalMapPhase(23, "triclinic", triclinic),
+            CrystalMapPhase(7, cubic.name, cubic.symmetry, phase=cubic),
+        ),
+        phase_ids=[7] * 5 + [23] * 5,
+        grid_shape=(1, 10),
+        step_sizes=(1.0, 1.0),
+    )
+    # A large cutoff retains both planted grains even in raw-angle mode.
+    segmentation = crystal_map.segment_grains(max_misorientation_deg=95.0, connectivity=4)
+    np.testing.assert_array_equal(segmentation.labels, [0] * 5 + [1] * 5)
+    assert [grain.reference_orientation_index for grain in segmentation.grains] == [0, 6]
+    cubic_reference, triclinic_reference = [
+        segmentation.reference_orientation(grain) for grain in segmentation.grains
+    ]
+    assert cubic_reference.phase is cubic and cubic_reference.symmetry is cubic.symmetry
+    assert triclinic_reference.phase is None and triclinic_reference.symmetry is triclinic
+    np.testing.assert_array_equal(
+        cubic_reference.rotation.quaternion, orientations[0].rotation.quaternion
+    )
+    np.testing.assert_array_equal(
+        triclinic_reference.rotation.quaternion, orientations[6].rotation.quaternion
+    )
+    grod = segmentation.grod_map_deg()
+    np.testing.assert_allclose(grod, [[0, 0, 1, 1, 2, 90, 0, 1, 1, 2]], atol=1e-10)
+    assert not grod.flags.writeable
+
+    raw = crystal_map.segment_grains(
+        max_misorientation_deg=95.0, connectivity=4, symmetry_aware=False
+    )
+    np.testing.assert_array_equal(raw.labels, segmentation.labels)
+    assert [grain.reference_orientation_index for grain in raw.grains] == [1, 6]
+    np.testing.assert_allclose(raw.grod_map_deg(), [[90, 0, 1, 1, 2] * 2], atol=1e-10)
+
+
 @pytest.mark.parametrize("masked", [False, True], ids=["raster", "gap"])
 def test_merge_small_grains_skips_unmergeable_grains(masked: bool) -> None:
     crystal, specimen = _foundation()

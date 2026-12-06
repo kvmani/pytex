@@ -149,6 +149,28 @@ def test_multiphase_boundary_classification_in_workbench_outputs() -> None:
     assert microstructure["high_angle_length_fraction"] == pytest.approx(0.75)
 
 
+def test_multiphase_grod_map_uses_phase_specific_measured_references() -> None:
+    template = Path("fixtures/ebsd/synthetic_phase_boundary.ctf").read_text(encoding="utf-8")
+    column_header = "Phase\tX\tY\tBands\tError\tEuler1\tEuler2\tEuler3\tMAD\tBC\tBS\n"
+    header = template.split(column_header, 1)[0].replace("XCells\t7", "XCells\t10")
+    angles = [0, 90, 89, 91, 92, 0, 1, 2, 3, 4]
+    rows = [
+        f"{1 + x // 5}\t{x}\t0\t10\t0\t{angle}\t0\t0\t0.4\t180\t200\n"
+        for x, angle in enumerate(angles)
+    ]
+    result = analyse("grod-phases.ctf", header + column_header + "".join(rows), colouring="grod")
+    assert result["data"]["grain_count"] == 2
+    scale = result["data"]["colour_scale"]
+    assert scale["minimum"] == pytest.approx(0.0, abs=1e-10)
+    assert scale["maximum"] == pytest.approx(2.0, abs=1e-10)
+    pixels = image_pixels(result)[0]
+    # Cubic pixels at 0 and 90 degrees and the triclinic 2-degree medoid
+    # all have zero deviation. Pixels 4, 5 and 9 are two degrees away.
+    np.testing.assert_array_equal(pixels[[0, 1, 7]], np.tile(pixels[0], (3, 1)))
+    np.testing.assert_array_equal(pixels[[4, 5, 9]], np.tile(pixels[4], (3, 1)))
+    assert not np.array_equal(pixels[0], pixels[4])
+
+
 def test_a_staggered_scan_keeps_its_offset_rows_and_invents_nothing() -> None:
     """A hexagonal scan has no rectangular shape, and is drawn as what it is.
 

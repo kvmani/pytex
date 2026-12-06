@@ -4,13 +4,13 @@ This note records the initial PyTex definition of thresholded grain segmentation
 
 ## Segmentation Rule
 
-Two neighboring pixels are assigned to the same connected component when their misorientation angle is less than or equal to a user-specified threshold. Connected components are then promoted to grains.
+Two neighboring pixels of the same phase join a connected component when their misorientation angle is less than or equal to the user-specified threshold. Connected components are then promoted to grains.
 
 ## Representative Grain Orientation
 
-PyTex currently selects a representative measured orientation from each grain by minimizing the summed within-grain misorientation to the other member orientations. This is a pragmatic medoid-style choice that avoids introducing an under-specified orientation averaging convention at this stage.
+PyTex uses a measured member as the grain reference. It selects the member with the lowest sum of angles to the other members, called the medoid. The default uses the grain's own phase symmetry for these angles. With `symmetry_aware=False`, both the selection and GROD use raw rotation angles.
 
-Two members of one grain that carry the same orientation to within the resolution of the arithmetic — under $10^{-6}$ rad, a ten-thousandth of a degree — have equal totals, and a cluster made entirely of such members has no medoid at all. In that case the lowest member index is taken, as a definition rather than as a consequence of summation order, so the grain reference orientation of a uniform grain is reproducible across machines and BLAS builds.
+When minimum sums tie within numerical tolerance, including for a uniform grain, the lowest member index wins. For example, cubic rotations of 0°, 90°, 89°, 91°, and 92° about [001] have equivalent angles of 0°, 0°, −1°, 1°, and 2° on a single branch. The 0° and 90° measurements tie, so the first measurement is the reference. In a phase with only the identity proper rotation, the same input has its medoid at 90°.
 
 ### Evaluating the medoid without searching the symmetry group
 
@@ -32,10 +32,8 @@ $$
 \mathrm{GROD}(i) = \omega(g_i, g_G^\mathrm{ref})
 $$
 
-where $g_G^\mathrm{ref}$ is the representative grain orientation and $\omega$ is optionally symmetry-reduced.
+where $g_G^\mathrm{ref}$ is the measured grain medoid. By default $\omega$ uses that grain's phase symmetry. In the cubic example the deviations are 0°, 0°, 1°, 1°, and 2°.
 
-## Current Limits
+## Related Material
 
-- No grain-cleaning or minimum-size post-processing is applied yet.
-- No orientation-mean estimator is used yet.
-- No boundary classification or graph abstraction is implemented yet.
+- {doc}`ebsd_boundaries_and_cleanup`

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from itertools import pairwise
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Literal, cast
@@ -1259,11 +1259,18 @@ class GrainSegmentation:
         """The orientation of a grain's representative measurement point.
 
         This is the *measured* orientation at the point the segmentation chose
-        as representative, not an average. For the averaged quantity use
-        :meth:`grain_mean_orientation`; GROD is measured against this reference.
+        as representative, with the point's phase symmetry and phase when
+        declared. GROD is measured against this reference. For the averaged
+        quantity use :meth:`grain_mean_orientation`.
         """
 
-        return self.crystal_map.orientations[grain.reference_orientation_index]
+        index = grain.reference_orientation_index
+        orientation = self.crystal_map.orientations[index]
+        if self.crystal_map.phase_entries:
+            entry = self.crystal_map.phase_entry_for_index(index)
+            if entry is not None:
+                return replace(orientation, symmetry=entry.symmetry, phase=entry.phase)
+        return orientation
 
     def grod_map_deg(self) -> np.ndarray:
         """Grain Reference Orientation Deviation map, in degrees.
@@ -1280,7 +1287,8 @@ class GrainSegmentation:
         np.ndarray
             Degrees, read-only. Rectangular maps return ``(rows, cols)``;
             hexagonal and unstructured maps return one value per point.
-            Symmetry-aware iff the segmentation was built that way.
+            Uses each grain's phase symmetry when the segmentation is
+            symmetry-aware and plain rotation angles otherwise.
 
         See Also
         --------
@@ -1295,17 +1303,12 @@ class GrainSegmentation:
         reference_index = np.empty(point_count, dtype=np.int64)
         for grain in self.grains:
             reference_index[grain.member_indices] = grain.reference_orientation_index
-        matrices = self.crystal_map.orientations.as_matrices()
-        relative = _relative_rotation_matrices(matrices, matrices[reference_index])
-        if self.symmetry_aware:
-            angles_rad = _disorientation_angles_from_relative_matrices(
-                relative,
-                left_symmetry=self.crystal_map.orientations.symmetry,
-                right_symmetry=self.crystal_map.orientations.symmetry,
+        reference_pairs = np.column_stack((np.arange(point_count), reference_index))
+        deviations = np.rad2deg(
+            self.crystal_map._pair_misorientation_rad(
+                reference_pairs, symmetry_aware=self.symmetry_aware
             )
-        else:
-            angles_rad = _rotation_angles_from_matrices(relative)
-        deviations = np.rad2deg(angles_rad)
+        )
         if self.crystal_map.grid_shape is not None:
             rows, cols = self.crystal_map._require_regular_2d_grid()
             deviations = deviations.reshape((rows, cols))
@@ -3455,10 +3458,12 @@ class CrystalMap:
         # allocates an (n, n) matrix, and members tied to within floating-point
         # noise resolve to the lowest index rather than to whatever the
         # summation order happened to produce.
-        best = _disorientation_medoid_index(
-            self.orientations.subset(member_indices),
-            symmetry_aware=symmetry_aware,
-        )
+        members = self.orientations.subset(member_indices)
+        if symmetry_aware and self.phase_entries:
+            entry = self.phase_entry_for_index(int(member_indices[0]))
+            if entry is not None and members.symmetry is not entry.symmetry:
+                members = replace(members, symmetry=entry.symmetry, phase=entry.phase)
+        best = _disorientation_medoid_index(members, symmetry_aware=symmetry_aware)
         return int(member_indices[best])
 
     def _segmentation_from_labels(
