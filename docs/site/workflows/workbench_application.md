@@ -1549,6 +1549,11 @@ writes by default — have no rectangular shape, so they are drawn on a half-ste
 measurement lands on its own cell, the cells between them are drawn empty rather than filled in, and
 nothing is interpolated.
 
+For an ANG upload, choose **JSON** on the map result to save the observed
+crystal map, including its phase assignments and the source and dropped-point
+provenance. See {doc}`ebsd_import_normalization` for the reload path and the
+contents of the figure and table downloads.
+
 The HDF5 formats carry more than their text export does: every per-point scalar channel in the file
 is read, not only the columns an `.ang` row has room for, so a channel a processing tool wrote back
 into the scan is available to colour or modulate the map. One practical note: a scan saved *with its diffraction patterns* is far larger

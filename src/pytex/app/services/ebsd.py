@@ -239,8 +239,20 @@ def _imported_map(payload: Any) -> tuple[Any, Any]:
             ) from error
 
     crystal_map = scan.dataset.crystal_map
+    if scan.manifest.source_system == "tsl_ang":
+        # The temporary upload path is a transport detail. The browser
+        # supplies the filename, but has no source filesystem path to share.
+        provenance = replace(crystal_map.provenance, source_identifier=name, source_path=None)
+        crystal_map = replace(
+            crystal_map,
+            provenance=provenance,
+            orientations=replace(crystal_map.orientations, provenance=provenance),
+            phase_entries=tuple(
+                replace(entry, provenance=provenance) for entry in crystal_map.phase_entries
+            ),
+        )
     channels = ", ".join(sorted(crystal_map.property_names)) or "none"
-    phases = ", ".join(sorted(_phase_names(crystal_map))) or "unnamed"
+    phases = ", ".join(sorted(crystal_map.phase_summary())) or "unnamed"
     entry = GalleryEntry(
         id=f"file:{name}",
         title=name,
@@ -266,21 +278,6 @@ def _imported_map(payload: Any) -> tuple[Any, Any]:
         detail={"file": name, "points": len(crystal_map.orientations), "channels": channels},
     )
     return crystal_map, entry
-
-
-def _phase_names(crystal_map: Any) -> list[str]:
-    """Names of the phases a crystal map declares, for the import summary."""
-
-    candidates = list(getattr(crystal_map, "phases", None) or ())
-    single = getattr(crystal_map, "phase", None)
-    if single is not None:
-        candidates.append(single)
-    names: list[str] = []
-    for phase in candidates:
-        name = getattr(phase, "name", None)
-        if name and str(name) not in names:
-            names.append(str(name))
-    return names
 
 
 def _request_map(request: dict[str, Any]) -> tuple[Any, Any]:
@@ -484,6 +481,8 @@ class _Raster:
 
     def __init__(self, crystal_map: Any) -> None:
         steps = crystal_map.step_sizes or (1.0, 1.0)
+        coordinates = np.asarray(crystal_map.coordinates, dtype=float)[:, :2]
+        self.origin = coordinates.min(axis=0)
         shape = crystal_map.grid_shape
         if shape:
             self.rows, self.cols = (int(shape[0]), int(shape[1]))
@@ -492,18 +491,10 @@ class _Raster:
             self.step_y = float(steps[-1])
             return
 
-        coordinates = np.asarray(crystal_map.coordinates, dtype=float)[:, :2]
-        if coordinates.size == 0:
-            raise InvalidInputError(
-                "This scan holds no measurement points.",
-                details={"field": "scan_file"},
-                hint="Check that the file is a complete scan and not only a header.",
-            )
         self.step_x = float(steps[0]) / 2.0
         self.step_y = float(steps[-1])
-        origin = coordinates.min(axis=0)
-        columns = np.rint((coordinates[:, 0] - origin[0]) / self.step_x).astype(np.int64)
-        row_index = np.rint((coordinates[:, 1] - origin[1]) / self.step_y).astype(np.int64)
+        columns = np.rint((coordinates[:, 0] - self.origin[0]) / self.step_x).astype(np.int64)
+        row_index = np.rint((coordinates[:, 1] - self.origin[1]) / self.step_y).astype(np.int64)
         self.cols = int(columns.max()) + 1
         self.rows = int(row_index.max()) + 1
         self.placement = row_index * self.cols + columns
@@ -515,7 +506,8 @@ class _Raster:
     def extent_um(self) -> list[float]:
         """The map's physical extent, as ``[x0, y0, x1, y1]``."""
 
-        return [0.0, 0.0, (self.cols - 1) * self.step_x, (self.rows - 1) * self.step_y]
+        x0, y0 = (float(value) for value in self.origin)
+        return [x0, y0, x0 + (self.cols - 1) * self.step_x, y0 + (self.rows - 1) * self.step_y]
 
 
 def _encode_rgb(rgb: np.ndarray, raster: _Raster) -> dict[str, Any]:
@@ -887,6 +879,22 @@ def _map(request: dict[str, Any]) -> dict[str, Any]:
     )
 
     step = float((crystal_map.step_sizes or (1.0, 1.0))[0])
+    scan_data: dict[str, Any] = {}
+    scan_inputs: dict[str, Any] = {}
+    provenance = crystal_map.provenance
+    if (
+        request.get("scan_file")
+        and provenance is not None
+        and provenance.source_system == "tsl_ang"
+    ):
+        from pytex.contracts import to_json_contract
+
+        scan_data["crystal_map"] = to_json_contract(crystal_map)
+        scan_inputs = {
+            "source_file": provenance.source_identifier,
+            "dropped_unindexed_points": int(provenance.metadata["dropped_unindexed_points"]),
+            "dropped_skipped_points": int(provenance.metadata["dropped_skipped_points"]),
+        }
     result = AppResult(
         title=f"{_colouring_title(request)} of {entry.title}",
         summary=_summary(request, entry, crystal_map, segmentation, network, scale, kam, grod),
@@ -897,8 +905,10 @@ def _map(request: dict[str, Any]) -> dict[str, Any]:
         ),
         data={
             "image": _encode_rgb(rgb, raster),
+            "point_count": points,
             "extent_um": raster.extent_um(),
             "step_um": step,
+            "raster_steps_um": [raster.step_x, raster.step_y],
             "grid_shape": [raster.rows, raster.cols],
             "colouring": colouring,
             "colour_scale": scale,
@@ -916,6 +926,7 @@ def _map(request: dict[str, Any]) -> dict[str, Any]:
             "dataset": entry.describe(),
             "ipf_direction": str(request["ipf_direction"]),
             "modulate_by": str(request["modulate_by"]),
+            **scan_data,
         },
         inputs={
             "dataset": entry.id,
@@ -928,6 +939,7 @@ def _map(request: dict[str, Any]) -> dict[str, Any]:
             "kam_order": int(request["kam_order"]),
             "grid_points": int(request["grid_points"]),
             "show_boundaries": bool(request.get("show_boundaries")),
+            **scan_inputs,
         },
         notes=_notes(request, entry),
         citations=(_CITATION_RANDLE_ENGLER, _CITATION_NOLZE_IPF, _CITATION_WRIGHT_KAM),
@@ -1848,10 +1860,18 @@ def _colour_field(
             f"{request['ipf_direction']} colouring.",
             source="ebsd.map",
         )
-        colours = np.asarray(
-            ipf_colors(crystal_map.orientations, direction=str(request["ipf_direction"])),
-            dtype=float,
-        )
+        direction = str(request["ipf_direction"])
+        if crystal_map.is_multiphase:
+            colours = np.zeros((count, 3), dtype=float)
+            for phase in crystal_map.phase_entries:
+                mask = crystal_map.phase_mask(phase.phase_id)
+                if np.any(mask):
+                    phase_map = crystal_map.select_phase(phase.phase_id)
+                    colours[mask] = ipf_colors(phase_map.orientations, direction=direction)
+        else:
+            colours = np.asarray(
+                ipf_colors(crystal_map.orientations, direction=direction), dtype=float
+            )
         return np.clip(np.rint(colours * 255.0), 0, 255).astype(np.uint8), None
     if colouring == "grain":
         labels = np.asarray(segmentation.labels, dtype=np.int64).reshape(-1)
@@ -1980,12 +2000,12 @@ def _grain_rows(crystal_map: Any, segmentation: Any, kam: np.ndarray) -> list[di
 
     spreads = segmentation.grain_orientation_spread_deg()
     orientations = _grain_orientation_rows(crystal_map, segmentation)
-    step = float((crystal_map.step_sizes or (1.0, 1.0))[0])
-    point_area = step * step
+    steps = crystal_map.step_sizes
+    areas = segmentation.grain_areas() if steps is not None and len(steps) == 2 else {}
     rows = []
     for grain in segmentation.grains:
         members = np.asarray(grain.member_indices, dtype=np.int64)
-        area = float(grain.size) * point_area
+        area = areas.get(grain.grain_id, float(grain.size))
         rows.append(
             {
                 "grain_id": int(grain.grain_id),
@@ -2055,7 +2075,7 @@ def _summary(
     )
     parts = [
         f"{shape} at a {step:g} µm step, covering "
-        f"{extent[2]:g} × {extent[3]:g} µm. "
+        f"{extent[2] - extent[0]:g} × {extent[3] - extent[1]:g} µm. "
         f"{len(segmentation.grains)} grains at a {threshold:g}° threshold, with "
         f"{network.count} boundary segments whose mean misorientation is "
         f"{network.mean_misorientation_deg:.2f}°."
@@ -2067,7 +2087,7 @@ def _summary(
         )
     elif str(request["colouring"]) == "ipf":
         parts.append(
-            f"Colour is IPF along {request['ipf_direction']}, folded into the cubic fundamental "
+            f"Colour is IPF along {request['ipf_direction']}, folded into each phase's fundamental "
             "sector so symmetrically equivalent orientations share a colour."
         )
     else:

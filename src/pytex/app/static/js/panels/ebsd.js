@@ -451,12 +451,11 @@ export function mount(context, { colouring = 'ipf' } = {}) {
     // different segmentation: the same number would then outline a different
     // region. Dropping the picks is the only honest answer.
     if (!state.labels) state.picks = [];
-    const [, , width, height] = data.extent_um;
-    // The image spans one step beyond the last point centre in each direction,
-    // because a pixel is a measurement's area rather than its centre.
-    const step = data.step_um;
-    const spanX = width + step;
-    const spanY = height + step;
+    const [x0, y0, x1, y1] = data.extent_um;
+    const [stepX, stepY] = data.raster_steps_um ?? [data.step_um, data.step_um];
+    // The image extends half a display cell beyond the outer cell centres.
+    const spanX = x1 - x0 + stepX;
+    const spanY = y1 - y0 + stepY;
     const scale = SIZE / Math.max(spanX, spanY);
     const drawWidth = spanX * scale;
     const drawHeight = spanY * scale;
@@ -485,10 +484,10 @@ export function mount(context, { colouring = 'ipf' } = {}) {
         line.misorientation_deg >= data.high_angle_threshold_deg ? 'high' : 'low';
       const style = BOUNDARY_STYLE[character];
       const node = svg('line', {
-        x1: (line.x1 + step / 2) * scale,
-        y1: (line.y1 + step / 2) * scale,
-        x2: (line.x2 + step / 2) * scale,
-        y2: (line.y2 + step / 2) * scale,
+        x1: (line.x1 - x0 + stepX / 2) * scale,
+        y1: (line.y1 - y0 + stepY / 2) * scale,
+        x2: (line.x2 - x0 + stepX / 2) * scale,
+        y2: (line.y2 - y0 + stepY / 2) * scale,
         stroke: style.stroke,
         'stroke-width': style.width,
         'stroke-linecap': 'square',
@@ -507,11 +506,12 @@ export function mount(context, { colouring = 'ipf' } = {}) {
         nodes,
       ),
     );
-    // One pixel per measurement point, without boundaries or picks drawn over it.
+    const rasterLabel = data.point_count < data.image.width * data.image.height
+      ? 'includes empty cells' : 'one pixel per measurement';
     frame.setRasters([
       {
         label: `Download PNG (map, ${data.image.width} × ${data.image.height} px, `
-          + 'one pixel per measurement)',
+          + `${rasterLabel})`,
         data: mapHref,
         filename: `pytex-ebsd-map-${data.image.width}x${data.image.height}px.png`,
         width: data.image.width,
@@ -529,8 +529,8 @@ export function mount(context, { colouring = 'ipf' } = {}) {
       // readout and the click: the number under the cursor is the number a
       // click would pick, and they cannot disagree.
       toData: (x, y) => ({
-        x: x / scale - step / 2,
-        y: y / scale - step / 2,
+        x: x / scale + x0 - stepX / 2,
+        y: y / scale + y0 - stepY / 2,
         grain: labelAt(state.labels, state.geometry, x, y),
       }),
       formatCursor: (point) =>
@@ -551,7 +551,7 @@ export function mount(context, { colouring = 'ipf' } = {}) {
     frame.setOverlay(
       el('div.plot__caption', {}, [
         el('strong', { text: data.dataset.title }),
-        el('span', { text: `${(data.grid_shape ?? []).join(' × ')} points at ${step} µm step` }),
+        el('span', { text: `${data.point_count} measured points` }),
       ]),
     );
     renderLegend(data);

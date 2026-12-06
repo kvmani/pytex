@@ -43,6 +43,21 @@ The manifest and serialized map provenance report all omitted rows in
 the observed points. Unrecognized ANG column layouts require their own
 format interpretation.
 
+### Workbench ANG map exports
+
+Use **JSON** on the workbench map result to archive the observed crystal
+map alongside its analysis. The export stores a canonical CrystalMap
+under `data.crystal_map`. It contains the acquisition coordinates,
+sampling steps, orientations, phase assignments, scalar properties and
+provenance. The source identifier is the uploaded filename. You can reload
+the object with `from_json_contract(result["data"]["crystal_map"])` and
+rebuild the observed neighbour graph with `neighbor_graph()`.
+
+The layout of a staggered preview includes empty raster cells between
+measurements and where pixels were omitted. Its PNG is that display
+raster. CSV carries the grain table. Use the JSON result for the observed
+crystal map and keep the original ANG file for the source text.
+
 ## What Is Verified Today
 
 The current validation surface checks three different things separately:

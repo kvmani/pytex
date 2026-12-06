@@ -10,13 +10,16 @@ which is what lets the assertions be about numbers rather than about shapes.
 from __future__ import annotations
 
 import base64
+import json
 from pathlib import Path
 
 import numpy as np
 import pytest
 
+from pytex import CrystalMap, from_json_contract
 from pytex.app import REGISTRY
 from pytex.app.errors import InvalidInputError
+from pytex.app.export import export_result
 from pytex.app.services.ebsd import _EMPTY_CELL
 
 # Four points, two rows, two columns. The first three share an orientation and
@@ -142,6 +145,68 @@ def test_a_staggered_scan_keeps_its_offset_rows_and_invents_nothing() -> None:
     assert filled[0].tolist() == [True, False, True, False, True]
     assert filled[1].tolist() == [False, True, False, True, False]
     assert "staggered scan" in result["summary"]
+
+
+@pytest.mark.parametrize("masked", [False, True], ids=["complete", "missing-middle-row"])
+def test_ang_map_json_export_retains_acquisition_map(masked: bool) -> None:
+    lines = Path(HEX_ANG).read_text(encoding="utf-8").splitlines()
+    header = [line for line in lines if line.startswith("#")]
+    if masked:
+        header += ["# Phase 2", "# MaterialName: Zirconium", "# Symmetry: 62"]
+    rows = []
+    for index, line in enumerate(line for line in lines if not line.startswith("#")):
+        columns = line.split()
+        columns[3] = str(float(columns[3]) + 10)
+        columns[4] = str(float(columns[4]) - 2)
+        if masked:
+            columns[7] = "2" if index == 7 else "1"
+            if index in (3, 4):
+                columns[6] = "-1" if index == 3 else "-2"
+        rows.append(" ".join(columns))
+    result = analyse("shifted.ang", "\n".join(header + rows))
+    assert result["data"]["extent_um"] == pytest.approx([10, -2, 12, -0.267949192432])
+    assert result["data"]["raster_steps_um"] == pytest.approx([0.5, 0.866025403784])
+    points = 6 if masked else 8
+    assert result["data"]["point_count"] == points
+    assert sum(row["area_um2"] for row in result["data"]["grains"]) == pytest.approx(
+        points * 0.866025403784
+    )
+    payload, _, _ = export_result(result, fmt="json")
+    exported = json.loads(payload)
+    restored = from_json_contract(exported["data"]["crystal_map"])
+    assert isinstance(restored, CrystalMap)
+    assert restored.grid_kind == "hexagonal" and restored.grid_shape is None
+    assert restored.row_lengths == (None if masked else (3, 2, 3))
+    assert restored.step_sizes == pytest.approx((1.0, 0.866025403784))
+    y_bottom = -0.267949192
+    expected_coordinates = [[10, -2], [11, -2], [12, -2]]
+    if not masked:
+        expected_coordinates += [[10.5, -1.133974596], [11.5, -1.133974596]]
+    expected_coordinates += [[10, y_bottom], [11, y_bottom], [12, y_bottom]]
+    np.testing.assert_allclose(restored.coordinates, expected_coordinates)
+    if masked:
+        expected_pairs = [[0, 1], [1, 2], [3, 4], [4, 5]]
+        assert restored.phase_summary() == {"Nickel": 5, "Zirconium": 1}
+        np.testing.assert_array_equal(restored.phase_ids, [1, 1, 1, 1, 1, 2])
+    else:
+        expected_pairs = [
+            [0, 1], [0, 3], [1, 2], [1, 3], [1, 4], [2, 4], [3, 4],
+            [3, 5], [3, 6], [4, 6], [4, 7], [5, 6], [6, 7],
+        ]
+        assert restored.phase_summary() == {"Nickel": 8}
+        np.testing.assert_array_equal(restored.phase_ids, np.ones(8, dtype=int))
+    np.testing.assert_array_equal(restored.neighbor_pairs(), expected_pairs)
+    assert restored.provenance is not None
+    assert restored.provenance.source_system == "tsl_ang"
+    assert restored.provenance.source_identifier == "shifted.ang"
+    assert restored.provenance.source_path is None
+    assert restored.provenance == restored.orientations.provenance
+    assert all(entry.provenance == restored.provenance for entry in restored.phase_entries)
+    assert restored.provenance.metadata["sampleid"] == "synthetic_hex_grid_not_experimental"
+    assert restored.provenance.metadata["dropped_unindexed_points"] == ("2" if masked else "0")
+    assert restored.provenance.metadata["dropped_skipped_points"] == ("1" if masked else "0")
+    assert exported["inputs"]["source_file"] == "shifted.ang"
+    assert exported["inputs"]["dropped_unindexed_points"] == (2 if masked else 0)
 
 
 def test_an_imported_map_refuses_to_claim_a_known_answer() -> None:

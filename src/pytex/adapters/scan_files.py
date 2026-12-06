@@ -358,6 +358,7 @@ def read_ang(
     if len(blocks) == 1:
         block = blocks[0]
         name = block.material_name or block.formula or f"phase_{block.phase_id}"
+        payload["declared_phase_id"] = block.phase_id
         payload["phase_name"] = name
         payload["point_group"] = _point_group_for_tsl_code(block.symmetry_code, phase_name=name)
     else:

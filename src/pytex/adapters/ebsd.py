@@ -526,6 +526,16 @@ def _normalize_vendor_payload(
             provenance=provenance,
         )
         manifest_phases = ()
+        if "declared_phase_id" in payload:
+            phase_entries = (
+                CrystalMapPhase(
+                    phase_id=int(payload["declared_phase_id"]),
+                    name=resolved_phase.name if resolved_phase is not None else manifest_phase_name,
+                    symmetry=symmetry,
+                    phase=resolved_phase,
+                    provenance=provenance,
+                ),
+            )
     crystal_map = CrystalMap(
         coordinates=payload["coordinates"],
         orientations=orientations,

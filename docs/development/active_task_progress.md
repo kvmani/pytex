@@ -342,15 +342,34 @@ and strict Sphinx passed. The evidence covers the EDAX/TSL column
 layout and the tested compatible writer. Other ANG layouts require
 their own format evidence.
 
+**Workbench ANG upload and export (2026-12-06, Codex Cloud).**
+Tested complete, masked single-phase and masked multiphase scans in
+the IPF map panel using a translated staggered fixture. Fixed the
+map origin and separate raster steps, the lost single-phase
+declaration and the default IPF failure on multiphase scans. Each
+phase now uses its own colour key. Grain areas use the declared X
+and Y sampling steps, and the map counts observed points.
+
+Workbench JSON carries a canonical `data.crystal_map`. Reload checked
+eight points and 13 first-shell pairs for the complete scan, and
+six points and four pairs after removing the middle row. The masked
+cases preserved phase names and IDs, the upload filename and the two
+dropped rows, including one skipped point. Browser tests also checked
+the translated boundary overlay and the 5 × 3 PNG with empty raster
+cells. PNG saves the display raster and CSV saves the grain table.
+The original ANG text and discarded rows stay with the source file.
+357 targeted Python tests, seven Chromium checks, Ruff, mypy on
+212 files, repository integrity and a strict Sphinx build passed.
+
 **Resume here.** Measured recovery and MTEX parity are open. Obtain a
 licensed, checksummed parent/child frame pair, their registration and
 indexed overlap mask, independent parent assignments and orientations
 from the measured parent, and a frozen external reconstruction with
 version, settings, frame conventions and pixel or grain correspondence.
-The next independent check is the workbench ANG upload and export path.
-Verify that a single-phase hexagonal scan with omitted rows retains
-its observed graph, source metadata and dropped counts through import
-and export.
+The next independent check is the workbench Scan summary on a masked
+ANG upload. Verify that the acquired count, retained orientations
+and the denominator of the confidence-threshold fraction are
+identified in the summary and its export.
 
 ## Derivation follow-ups: Kearns, texture, EBSD OR, CBED, HRTEM, theory note, report font — COMPLETE (2026-12-03)
 

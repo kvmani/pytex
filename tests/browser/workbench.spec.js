@@ -2490,6 +2490,78 @@ test('an EBSD scan file is opened and analysed like a practice map', async ({ pa
   expect(browserErrors).toEqual([]);
 });
 
+for (const [variant, masked, multiphase] of [
+  ['complete', false, false],
+  ['masked', true, false],
+  ['masked-multiphase', true, true],
+]) {
+  test(`the workbench exports an ANG map with ${variant} staggered rows`, async ({ page }) => {
+    const browserErrors = await openWorkbench(page);
+    await openPanel(page, 'IPF map');
+
+    const lines = readFileSync('fixtures/ebsd/synthetic_hex_grid.ang', 'utf8').trim().split('\n');
+    const header = lines.filter((line) => line.startsWith('#'));
+    if (multiphase) header.push('# Phase 2', '# MaterialName: Zirconium', '# Symmetry: 62');
+    const rows = lines.filter((line) => !line.startsWith('#')).map((line, index) => {
+      const columns = line.trim().split(/\s+/);
+      columns[3] = String(Number(columns[3]) + 10);
+      columns[4] = String(Number(columns[4]) - 2);
+      if (multiphase) columns[7] = index === 7 ? '2' : '1';
+      if (masked) {
+        if (index === 3) columns[6] = '-1';
+        if (index === 4) columns[6] = '-2';
+      }
+      return columns.join(' ');
+    });
+    const name = `${variant}-hex.ang`;
+    await page.setInputFiles('#rail-body input[type="file"]', {
+      name, mimeType: 'text/plain', buffer: Buffer.from([...header, ...rows].join('\n')),
+    });
+    await expect(page.locator('#stage .result-head')).toContainText(name, {
+      timeout: STAGE_TIMEOUT_MS,
+    });
+    const frame = page.locator('#stage .plot').first();
+    await expect(frame).toContainText(`${masked ? 6 : 8} measured points`);
+    const image = frame.locator('svg image').first();
+    const map = image.locator('..');
+    const width = Number(await image.getAttribute('width'));
+    const height = Number(await image.getAttribute('height'));
+    expect(width / height).toBeCloseTo(2.5 / (3 * Math.sqrt(3) / 2));
+    expect(Number(await map.locator('line').first().getAttribute('x1')) / width).toBeCloseTo(0.3);
+
+    const [download] = await Promise.all([
+      page.waitForEvent('download'),
+      page.locator('#stage .result-head__exports')
+        .getByRole('button', { name: 'JSON', exact: true }).click(),
+    ]);
+    const { data } = JSON.parse(readFileSync(await download.path(), 'utf8'));
+    expect(data.point_count).toBe(masked ? 6 : 8);
+    expect(data.grain_count).toBe(multiphase ? 5 : masked ? 4 : 2);
+    expect(data.boundaries).toHaveLength(masked ? 2 : 4);
+    expect(data.crystal_map.grid_kind).toBe('hexagonal');
+    expect(data.crystal_map.row_lengths).toEqual(masked ? null : [3, 2, 3]);
+    expect(data.crystal_map.coordinates[0]).toEqual([10, -2]);
+    expect(data.crystal_map.coordinates).toHaveLength(data.point_count);
+    expect(data.crystal_map.phase_entries.map((phase) => phase.name))
+      .toEqual(multiphase ? ['Nickel', 'Zirconium'] : ['Nickel']);
+    expect(data.crystal_map.phase_ids)
+      .toEqual(multiphase ? [1, 1, 1, 1, 1, 2] : Array(data.point_count).fill(1));
+    const source = data.crystal_map.provenance;
+    expect(source.source_identifier).toBe(name);
+    expect(source.source_path).toBeNull();
+    expect(source.metadata.dropped_unindexed_points).toBe(masked ? '2' : '0');
+    expect(source.metadata.dropped_skipped_points).toBe(masked ? '1' : '0');
+    const labels = Buffer.from(data.grain_ids.data, 'base64');
+    const middleRow = Array.from({ length: 5 }, (_, col) => labels.readInt32LE((5 + col) * 4));
+    expect(middleRow.map((id) => id >= 0)).toEqual(
+      masked ? [false, false, false, false, false] : [false, true, false, true, false],
+    );
+    const figure = await saveFromMenu(page, frame, /map, 5 × 3 px, includes empty cells/);
+    expect(pngSize(figure.bytes)).toEqual({ width: 5, height: 3 });
+    expect(browserErrors).toEqual([]);
+  });
+}
+
 /*
  * Opening an HDF5 scan.
  *
