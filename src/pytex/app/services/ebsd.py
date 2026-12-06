@@ -36,7 +36,7 @@ from __future__ import annotations
 
 import base64
 from dataclasses import replace
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
@@ -64,6 +64,9 @@ from pytex.app.registry import (
 )
 from pytex.app.results import AppResult, Column, ResultTable
 from pytex.app.services.ebsd_figures import scan_quality_figure
+
+if TYPE_CHECKING:
+    from pytex.ebsd import GrainBoundaryNetwork
 
 __all__: tuple[str, ...] = ()
 
@@ -408,7 +411,7 @@ def _grain_colours(labels: np.ndarray) -> np.ndarray:
     return coloured
 
 
-def _boundary_lines(network: Any, crystal_map: Any) -> list[dict[str, Any]]:
+def _boundary_lines(network: GrainBoundaryNetwork, crystal_map: Any) -> list[dict[str, Any]]:
     """Turn boundary segments into drawable line segments in map coordinates.
 
     A segment is a *pixel face*: the shared edge of two neighbouring points. Its
@@ -447,6 +450,10 @@ def _boundary_lines(network: Any, crystal_map: Any) -> list[dict[str, Any]]:
                 "x2": float(end[0]),
                 "y2": float(end[1]),
                 "misorientation_deg": float(segment.misorientation_deg),
+                "high_angle": (
+                    segment.classify(high_angle_threshold_deg=network.high_angle_threshold_deg)
+                    == "high_angle"
+                ),
             }
         )
     return lines
@@ -889,12 +896,13 @@ def _map(request: dict[str, Any]) -> dict[str, Any]:
 
     network = segmentation.boundary_network(high_angle_threshold_deg=high_angle)
     lines = _boundary_lines(network, crystal_map) if request.get("show_boundaries") else []
-    boundary_rows = _boundary_rows(network, high_angle)
+    boundary_rows = _boundary_rows(network)
     grain_rows = _grain_rows(crystal_map, segmentation, kam)
 
     APP_LOG.notice(
-        f"{network.count} boundary segments, {network.high_angle_count} of them high-angle above "
-        f"{high_angle:g}°; mean misorientation {network.mean_misorientation_deg:.2f}°.",
+        f"{network.count} boundary segments, {network.high_angle_count} of them at or above "
+        f"the {high_angle:g}° high-angle threshold. "
+        f"Mean misorientation {network.mean_misorientation_deg:.2f}°.",
         source="ebsd.map",
         detail={"segments": network.count, "high_angle": network.high_angle_count},
     )
@@ -1223,11 +1231,8 @@ def _scan_summary(request: dict[str, Any]) -> dict[str, Any]:
     gos = np.asarray(segmentation.gos_map_deg(), dtype=float).reshape(-1)
     network = segmentation.boundary_network(high_angle_threshold_deg=high_angle)
     lengths = np.asarray([segment.length for segment in network.segments], dtype=float)
-    misorientations = np.asarray(
-        [segment.misorientation_deg for segment in network.segments], dtype=float
-    )
-    high_angle_length = float(lengths[misorientations >= high_angle].sum()) if lengths.size else 0.0
-    total_length = float(lengths.sum()) if lengths.size else 0.0
+    high_angle_length = float(lengths[_high_angle_mask(network)].sum())
+    total_length = float(lengths.sum())
 
     add(
         "Microstructure",
@@ -2132,7 +2137,18 @@ def _grain_rows(crystal_map: Any, segmentation: Any, kam: np.ndarray) -> list[di
     return rows
 
 
-def _boundary_rows(network: Any, high_angle: float) -> list[dict[str, Any]]:
+def _high_angle_mask(network: GrainBoundaryNetwork) -> np.ndarray:
+    return np.array(
+        [
+            segment.classify(high_angle_threshold_deg=network.high_angle_threshold_deg)
+            == "high_angle"
+            for segment in network.segments
+        ],
+        dtype=bool,
+    )
+
+
+def _boundary_rows(network: GrainBoundaryNetwork) -> list[dict[str, Any]]:
     """Low- and high-angle boundary totals, by length rather than by count.
 
     By length, because that is the quantity a boundary-character distribution is
@@ -2145,11 +2161,10 @@ def _boundary_rows(network: Any, high_angle: float) -> list[dict[str, Any]]:
     angles = np.array([segment.misorientation_deg for segment in network.segments], dtype=float)
     lengths = np.array([segment.length for segment in network.segments], dtype=float)
     total = float(lengths.sum())
+    high_angle = network.high_angle_threshold_deg
+    is_high = _high_angle_mask(network)
     rows = []
-    for character, mask in (
-        ("Low-angle", angles < high_angle),
-        ("High-angle", angles >= high_angle),
-    ):
+    for character, mask in (("Low-angle", ~is_high), ("High-angle", is_high)):
         selected = lengths[mask]
         rows.append(
             {

@@ -130,6 +130,54 @@ def test_multiphase_segmentation_does_not_merge_across_phase_boundaries() -> Non
     assert np.array_equal(segmentation.labels, np.array([0, 0, 1, 1], dtype=np.int64))
 
 
+def test_boundary_network_uses_symmetry_of_each_phase() -> None:
+    crystal, specimen = _foundation()
+    cubic = SymmetrySpec.from_point_group("432", reference_frame=crystal)
+    triclinic = SymmetrySpec.identity(reference_frame=crystal)
+    # The first phase has a quarter-turn about [001]. Its 96, 105 and 90
+    # degree increments reduce to 6, 15 and 0. The second phase's matching
+    # 96-degree increment stays 96, and its 15-degree increment stays 15.
+    angles = [0, 96, 201, 291, 96, 0, 15]
+    orientations = OrientationSet.from_quaternions(
+        [Rotation.from_axis_angle([0, 0, 1], np.deg2rad(angle)).quaternion for angle in angles],
+        crystal_frame=crystal,
+        specimen_frame=specimen,
+    )
+    crystal_map = CrystalMap(
+        coordinates=np.column_stack((np.arange(7.0), np.zeros(7))),
+        orientations=orientations,
+        map_frame=specimen,
+        phase_entries=(
+            CrystalMapPhase(23, "triclinic", triclinic),
+            CrystalMapPhase(7, "cubic", cubic),
+        ),
+        phase_ids=[7, 7, 7, 7, 23, 23, 23],
+        grid_shape=(1, 7),
+        step_sizes=(1.0, 2.0),
+    )
+    segmentation = crystal_map.segment_grains(max_misorientation_deg=2.0, connectivity=4)
+    np.testing.assert_array_equal(segmentation.labels, [0, 1, 2, 2, 3, 4, 5])
+    network = segmentation.boundary_network(high_angle_threshold_deg=15.0)
+    assert [(s.left_index, s.right_index) for s in network.segments] == [
+        (0, 1), (1, 2), (4, 5), (5, 6)
+    ]
+    assert [s.misorientation_deg for s in network.segments] == pytest.approx([6, 15, 96, 15])
+    assert network.high_angle_count == 3
+    assert network.total_length == pytest.approx(8.0)
+    assert [edge.high_angle_fraction for edge in network.grain_graph().edges] == [0, 1, 1, 1]
+    assert segmentation.boundary_network(high_angle_threshold_deg=15.000001).high_angle_count == 1
+    filtered = segmentation.boundary_network(min_misorientation_deg=15.0)
+    assert [(s.left_index, s.right_index) for s in filtered.segments] == [(1, 2), (4, 5), (5, 6)]
+
+    raw = crystal_map.segment_grains(
+        max_misorientation_deg=2.0, connectivity=4, symmetry_aware=False
+    ).boundary_network()
+    assert [(s.left_index, s.right_index) for s in raw.segments] == [
+        (0, 1), (1, 2), (2, 3), (4, 5), (5, 6)
+    ]
+    assert [s.misorientation_deg for s in raw.segments] == pytest.approx([96, 105, 90, 96, 15])
+
+
 @pytest.mark.parametrize("masked", [False, True], ids=["raster", "gap"])
 def test_merge_small_grains_skips_unmergeable_grains(masked: bool) -> None:
     crystal, specimen = _foundation()

@@ -2490,6 +2490,18 @@ test('an EBSD scan file is opened and analysed like a practice map', async ({ pa
   expect(browserErrors).toEqual([]);
 });
 
+test('multiphase EBSD boundaries use the phase angle and inclusive cutoff', async ({ page }) => {
+  const browserErrors = await openWorkbench(page);
+  await workspaceTab(page, 'EBSD').click();
+  await expect(page.locator('#stage svg')).toBeVisible({ timeout: 30_000 });
+  await page.setInputFiles('#rail-body input[type="file"]', 'fixtures/ebsd/synthetic_phase_boundary.ctf');
+  const stage = page.locator('#stage');
+  await expect(stage).toContainText('synthetic_phase_boundary.ctf', { timeout: 30_000 });
+  await expect(stage.locator('svg line[stroke="#e03131"]')).toHaveCount(1);
+  await expect(stage.locator('svg line[stroke="#111111"]')).toHaveCount(3);
+  expect(browserErrors).toEqual([]);
+});
+
 for (const [variant, masked, multiphase] of [
   ['complete', false, false],
   ['masked', true, false],

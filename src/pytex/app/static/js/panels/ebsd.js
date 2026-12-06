@@ -480,8 +480,8 @@ export function mount(context, { colouring = 'ipf' } = {}) {
     nodes.push(state.picksLayer);
 
     for (const line of data.boundaries ?? []) {
-      const character =
-        line.misorientation_deg >= data.high_angle_threshold_deg ? 'high' : 'low';
+      const highAngle = line.high_angle ?? (line.misorientation_deg >= data.high_angle_threshold_deg);
+      const character = highAngle ? 'high' : 'low';
       const style = BOUNDARY_STYLE[character];
       const node = svg('line', {
         x1: (line.x1 - x0 + stepX / 2) * scale,

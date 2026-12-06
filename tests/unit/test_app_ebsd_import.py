@@ -128,6 +128,27 @@ def test_the_boundary_between_the_two_grains_carries_its_own_misorientation() ->
     assert all(angle == pytest.approx(30.0, abs=1e-3) for angle in angles)
 
 
+def test_multiphase_boundary_classification_in_workbench_outputs() -> None:
+    fixture = Path("fixtures/ebsd/synthetic_phase_boundary.ctf")
+    text = fixture.read_text(encoding="utf-8")
+    result = analyse(fixture.name, text, show_boundaries=True, high_angle_threshold_deg=15.0)
+    lines = result["data"]["boundaries"]
+    assert [line["x1"] for line in lines] == pytest.approx([0.5, 1.5, 4.5, 5.5])
+    assert [line["misorientation_deg"] for line in lines] == pytest.approx([6, 15, 96, 15])
+    assert [line["high_angle"] for line in lines] == [False, True, True, True]
+    low, high = result["data"]["boundary_summary"]
+    assert [low["count"], high["count"]] == [1, 3]
+    assert [low["length_um"], high["length_um"]] == pytest.approx([2.0, 6.0])
+    assert [low["fraction"], high["fraction"]] == pytest.approx([0.25, 0.75])
+
+    summary = REGISTRY.call(
+        "ebsd.scan_summary", {"scan_file": {"name": fixture.name, "text": text}}
+    )
+    microstructure = summary["data"]["microstructure"]
+    assert microstructure["boundary_length_um"] == pytest.approx(8.0)
+    assert microstructure["high_angle_length_fraction"] == pytest.approx(0.75)
+
+
 def test_a_staggered_scan_keeps_its_offset_rows_and_invents_nothing() -> None:
     """A hexagonal scan has no rectangular shape, and is drawn as what it is.
 

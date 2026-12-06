@@ -30,6 +30,9 @@ if TYPE_CHECKING:
     from pytex.texture import ODF, InversePoleFigure, KernelSpec, PoleFigure
 
 
+_BOUNDARY_ANGLE_ROUNDOFF_DEG = 1e-10
+
+
 def _specimen_direction_vector(
     direction: str | ArrayLike,
     specimen_frame: ReferenceFrame,
@@ -767,12 +770,14 @@ class GrainBoundarySegment:
         The 15-degree default threshold is the conventional dividing line
         between low-angle (dislocation-wall) and high-angle boundaries in the
         Read-Shockley picture; it is a convention, not a physical constant, and
-        is exposed so it can be set to whatever a study uses.
+        is exposed so it can be set to whatever a study uses. The cutoff is
+        inclusive with a 1e-10 degree allowance for numerical round-off.
         """
 
         if high_angle_threshold_deg < 0.0:
             raise ValueError("high_angle_threshold_deg must be non-negative.")
-        return "high_angle" if self.misorientation_deg >= high_angle_threshold_deg else "low_angle"
+        cutoff = high_angle_threshold_deg - _BOUNDARY_ANGLE_ROUNDOFF_DEG
+        return "high_angle" if self.misorientation_deg >= cutoff else "low_angle"
 
 
 @dataclass(frozen=True, slots=True)
@@ -1580,7 +1585,8 @@ class GrainSegmentation:
         -------
         Extract neighbour contacts that straddle two grains, with their
         misorientations, lengths, and midpoints for boundary-character
-        statistics, CSL classification, and boundary plotting. On a
+        statistics, CSL classification, and boundary plotting. A symmetry-aware
+        segmentation uses each contact's own phase symmetry. On a
         rectangular grid, shared faces are measured along the interface.
         That includes partially observed rectangular lattices. Hexagonal,
         diagonal and radius-based contacts use centre separation.
@@ -1588,8 +1594,8 @@ class GrainSegmentation:
         Parameters
         ----------
         min_misorientation_deg : float
-            Discard segments below this misorientation. Use it to suppress the
-            noise floor of the indexing.
+            Discard segments below this misorientation, with a 1e-10 degree
+            allowance for round-off. Use it to suppress the indexing noise floor.
         high_angle_threshold_deg : float
             The threshold the resulting network uses to classify segments;
             15 degrees by convention.
@@ -1613,21 +1619,11 @@ class GrainSegmentation:
         boundary_mask = labels[neighbor_pairs[:, 0]] != labels[neighbor_pairs[:, 1]]
         boundary_pairs = neighbor_pairs[boundary_mask]
         if boundary_pairs.size:
-            # Mirror Orientation.distance_to exactly (reduction by the set-level
-            # symmetry) so results are identical to the previous scalar path.
-            matrices = self.crystal_map.orientations.as_matrices()
-            relative = _relative_rotation_matrices(
-                matrices[boundary_pairs[:, 0]], matrices[boundary_pairs[:, 1]]
-            )
-            if self.symmetry_aware:
-                angles_rad = _disorientation_angles_from_relative_matrices(
-                    relative,
-                    left_symmetry=self.crystal_map.orientations.symmetry,
-                    right_symmetry=self.crystal_map.orientations.symmetry,
+            misorientation_deg = np.rad2deg(
+                self.crystal_map._pair_misorientation_rad(
+                    boundary_pairs, symmetry_aware=self.symmetry_aware
                 )
-            else:
-                angles_rad = _rotation_angles_from_matrices(relative)
-            misorientation_deg = np.rad2deg(angles_rad)
+            )
             coordinates = self.crystal_map.coordinates
             left_coordinates = coordinates[boundary_pairs[:, 0]]
             right_coordinates = coordinates[boundary_pairs[:, 1]]
@@ -1647,7 +1643,7 @@ class GrainSegmentation:
                 lengths[deltas[:, 1] < dy / 2] = dy
                 lengths[deltas[:, 0] < dx / 2] = dx
             midpoints = 0.5 * (left_coordinates + right_coordinates)
-            keep = misorientation_deg >= min_misorientation_deg
+            keep = misorientation_deg >= min_misorientation_deg - _BOUNDARY_ANGLE_ROUNDOFF_DEG
             for position in np.flatnonzero(keep):
                 left_index = int(boundary_pairs[position, 0])
                 right_index = int(boundary_pairs[position, 1])

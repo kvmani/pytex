@@ -485,16 +485,31 @@ requires a complete rectangular grid, as before. The 157 targeted
 Python tests, including pinned EBSD cases and repository integrity,
 passed. Ruff, mypy on 212 files and strict Sphinx passed.
 
+**Phase-specific boundary misorientation (2026-12-06, Codex Cloud).**
+The boundary network now uses the phase-aware angle calculation
+shared by segmentation and local misorientation. In a planted [001]
+row, cubic turns of 96°, 105° and 90° reduce to 6°, 15° and 0°.
+The 0° pair stays in one grain. The triclinic turns stay at 96°
+and 15°, and the interphase contact is excluded. Raw-angle mode
+retains the unreduced turns and also excludes the interphase contact.
+
+The inclusive 15° cutoff classifies three of four contacts as
+high-angle, for 75% of the boundary length. Boundary filtering
+and classification allow 1e-10 degrees for numerical round-off.
+The graph, map overlay, boundary table and Scan Summary agree.
+Verified 237 targeted Python tests, including the uploaded CTF
+and pinned EBSD cases, two Chromium checks, Ruff, mypy on 212
+files, repository integrity and strict Sphinx.
+
 **Resume here.** Measured recovery and MTEX parity are open. Obtain a
 licensed, checksummed parent/child frame pair, their registration and
 indexed overlap mask, independent parent assignments and orientations
 from the measured parent, and a frozen external reconstruction with
 version, settings, frame conventions and pixel or grain correspondence.
-The next independent check is phase-specific boundary misorientation.
-Verify that boundary angles and high-angle classifications use the
-symmetry of the phase on each same-phase contact. Use planted angles
-with independently known symmetry reductions, and keep interphase
-contacts out of the numerical misorientation statistics.
+The next independent check is the small-grain merge tie-breaker.
+Use a planted equal-contact case where the raw and phase-reduced
+angles rank eligible targets differently. Verify symmetry-aware and
+raw-angle modes while preserving the shared-contact and grain-id rules.
 
 ## Derivation follow-ups: Kearns, texture, EBSD OR, CBED, HRTEM, theory note, report font — COMPLETE (2026-12-03)
 

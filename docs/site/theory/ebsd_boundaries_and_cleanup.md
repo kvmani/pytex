@@ -4,7 +4,9 @@ This note describes grain-boundary extraction and small-grain cleanup on EBSD ne
 
 ## Boundary Extraction
 
-PyTex currently defines grain-boundary segments from segmentation-adjacent neighbor pairs whose grain labels differ. Each segment records endpoint indices, grain ids, midpoint, and the misorientation across that local boundary.
+PyTex defines grain-boundary segments from same-phase neighbour pairs whose grain labels differ. Each segment records endpoint indices, grain ids, midpoint, and the misorientation across that local boundary. A symmetry-aware segmentation reduces each boundary angle using the phase shared by its two points. For example, a 96° rotation about a cubic fourfold axis reduces to 6°. The corresponding rotation in a triclinic phase is 96°.
+
+The high-angle cutoff is inclusive, with a tolerance of $10^{-10}$ degrees for numerical round-off. The minimum angle used to filter segments has the same tolerance. The boundary network, workbench overlay, and length summaries use the same high-angle classification.
 
 ## Grain Graph Aggregation
 
