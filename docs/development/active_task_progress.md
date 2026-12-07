@@ -5,6 +5,46 @@ current enough that work can resume after an interrupted agent session without r
 history. Governed by the cardinal rule in `AGENTS.md`: ledger plus commit-and-push to `main`
 after every substantial increment.
 
+## Review follow-up: scaling, phase matching, release docs check (2026-12-07, Claude, in progress)
+
+Claude (cloud session) re-evaluated the 6 December Codex review of baseline `34854f9`
+against `f9a266a`. Findings 1 (orix orientation direction, reciprocal basis) and 2 (real orix
+maps, declared phase IDs) were confirmed fixed by independent probes. Plan, one commit each:
+
+1. Bound the memory of all-pairs misorientation distributions and CSL classification by
+   routing both through the blocked core disorientation routine.
+2. Reject a supplied `Phase` that matches no orix phase entry; accept multi-rotation orix maps
+   by keeping the best (first) match per point and recording that.
+3. Add an installed-wheel offline-documentation check to the release workflow.
+4. Retry the measured EBSD benchmark download; record the outcome.
+
+**Re-evaluation of the review.** Independent probes on `f9a266a` with orix 0.15.0: a generic
+Bunge triple (30°, 40°, 50°) imported from orix matched the textbook Bunge gᵀ (Bunge 1982)
+exactly; a real orix map with phase ID 3 kept ID 3 whether its phase was passed as `phase=`,
+`phases=[…]` or `phases={3: …}`, and `select_phase(3)` returned every point. Finding 3 was still
+open and larger than reported. `MisorientationDistribution.from_orientations` peaked at 61.7 kB
+per pair (tracemalloc), about 31 GB at 1,000 cubic orientations; the 20.7 GB estimate counted
+only the product tensor. CSL classification (`ebsd/csl.py`) had the same pattern at 61.7 kB per
+boundary segment, about 62 GB for 10⁶ segments. Both duplicated a reduction the core already
+performed in bounded blocks.
+
+**Step 1: bounded MDF and CSL memory (landed).** Both now call
+`_reduced_pair_disorientation_angles_from_quaternions`. The MDF passes Sᵀ as right operators so
+the shared `angle(S_l M S_rᵀ)` is exactly `angle(S_a M S_b)`; it also forms relative quaternions
+in blocks of 262,144 pairs. CSL deviation uses left operators Cᵀ·S_a, since
+tr(S_a M S_b Cᵀ) = tr((Cᵀ S_a) M S_b). Against the previous einsum formula on 3,000 random and
+11,000 near-ideal misorientations across groups 432, 622, 222 and 1 and all 22 CSL types, the
+largest deviation difference was 4.1e-10° (the old `arccos(trace)` resolution); classification
+of 3,000 random boundaries was identical. Measured peaks: MDF 123 MB at 1,000 orientations
+(was ≈31 GB); CSL 195 MB at 30,000 and 217 MB at 300,000 segments (bounded by the core block).
+New tests compare both against a term-by-term reference reduction, check that pair blocking
+changes results only at round-off (1 ULP from BLAS summation order, so not bitwise), and bound
+peak bytes per pair or segment. Both memory tests failed on the old code (1.23 GB for 19,900
+pairs) and pass now. The algorithm page's cost paragraph, which already claimed that no batch
+surface forms every candidate matrix, now names these surfaces. 101 MDF, CSL, misorientation and
+EBSD tests; 204 worked-example and documentation-policy tests (generated pages unchanged); ruff,
+mypy (212 files) and repository integrity passed.
+
 ## Research and teaching review (2026-12-05, blocked on external validation)
 
 Codex is reviewing PyTex on main, starting at commit `4cc4bbe7`. Resume from the

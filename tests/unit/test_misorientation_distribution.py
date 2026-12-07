@@ -108,3 +108,79 @@ def test_correlated_pairs_flag_and_selection() -> None:
     assert mdf.correlated is True
     assert mdf.count == 3
     np.testing.assert_allclose(sorted(mdf.angles_deg), [10.0, 15.0, 15.0], atol=1e-6)
+
+
+def _explicit_double_coset_angles_deg(relative: np.ndarray, operators: np.ndarray) -> np.ndarray:
+    """Reference reduction written out term by term: min over S_a, S_b of angle(S_a M S_b)."""
+
+    best = np.full(relative.shape[0], np.inf)
+    for left in operators:
+        for right in operators:
+            traces = np.trace(left @ relative @ right, axis1=1, axis2=2)
+            best = np.minimum(best, np.arccos(np.clip((traces - 1.0) * 0.5, -1.0, 1.0)))
+    return np.degrees(best)
+
+
+@pytest.mark.parametrize("point_group", ["m-3m", "6/mmm"])
+def test_all_pairs_distribution_matches_explicit_reduction(point_group: str) -> None:
+    crystal, specimen = _frames()
+    symmetry = SymmetrySpec.from_point_group(point_group, reference_frame=crystal)
+    rng = np.random.default_rng(11)
+    quaternions = rng.normal(size=(40, 4))
+    orientations = OrientationSet.from_quaternions(
+        quaternions / np.linalg.norm(quaternions, axis=1, keepdims=True),
+        crystal_frame=crystal,
+        specimen_frame=specimen,
+        symmetry=symmetry,
+    )
+    matrices = orientations.as_matrices()
+    left, right = np.triu_indices(40, k=1)
+    relative = np.einsum("sji,sjk->sik", matrices[left], matrices[right])
+    expected = _explicit_double_coset_angles_deg(relative, np.asarray(symmetry.operators))
+    mdf = MisorientationDistribution.from_orientations(orientations)
+    np.testing.assert_allclose(mdf.angles_deg, expected, atol=1e-7)
+
+
+def test_pair_blocks_do_not_change_the_distribution(monkeypatch: pytest.MonkeyPatch) -> None:
+    import pytex.core.misorientation_distribution as module
+
+    crystal, specimen = _frames()
+    rng = np.random.default_rng(5)
+    quaternions = rng.normal(size=(30, 4))
+    orientations = OrientationSet.from_quaternions(
+        quaternions / np.linalg.norm(quaternions, axis=1, keepdims=True),
+        crystal_frame=crystal,
+        specimen_frame=specimen,
+        symmetry=_cubic_symmetry(crystal),
+    )
+    whole = MisorientationDistribution.from_orientations(orientations).angles_deg
+    monkeypatch.setattr(module, "_PAIR_BLOCK_SIZE", 7)
+    blocked = MisorientationDistribution.from_orientations(orientations).angles_deg
+    # Block shape changes BLAS summation order, so agreement is to round-off.
+    np.testing.assert_allclose(blocked, whole, rtol=0.0, atol=1e-12)
+
+
+def test_all_pairs_distribution_memory_does_not_scale_with_group_order_squared() -> None:
+    # 19,900 cubic pairs. Materializing the (pairs, 24, 24, 3, 3) symmetry-product
+    # tensor, as the distribution once did, peaks at about 61.7 kB per pair
+    # (1.2 GB here, about 31 GB at 1,000 orientations).
+    import tracemalloc
+
+    crystal, specimen = _frames()
+    rng = np.random.default_rng(2)
+    quaternions = rng.normal(size=(200, 4))
+    orientations = OrientationSet.from_quaternions(
+        quaternions / np.linalg.norm(quaternions, axis=1, keepdims=True),
+        crystal_frame=crystal,
+        specimen_frame=specimen,
+        symmetry=_cubic_symmetry(crystal),
+    )
+    MisorientationDistribution.from_orientations(orientations)  # warm operator caches
+    tracemalloc.start()
+    try:
+        mdf = MisorientationDistribution.from_orientations(orientations)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert mdf.count == 19_900
+    assert peak / mdf.count < 2_000

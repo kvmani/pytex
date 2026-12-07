@@ -159,3 +159,51 @@ def test_classify_csl_rejects_non_cubic_maps() -> None:
     network = segmentation.boundary_network()
     with pytest.raises(ValueError, match="cubic"):
         network.classify_csl()
+
+
+def test_csl_deviation_matches_explicit_reduction_near_sigma3() -> None:
+    from pytex.core.orientation import matrices_to_quaternions
+    from pytex.ebsd.csl import _reduced_deviation_deg
+
+    operators = np.asarray(_cubic_operators())
+    ideal = CSLType(3, 60.0, (1, 1, 1)).matrix()
+    rng = np.random.default_rng(4)
+    # Measured boundaries up to 4 degrees away from the ideal twin.
+    tilt_angles = np.radians(rng.uniform(0.0, 4.0, 60))
+    tilts = [
+        Rotation.from_axis_angle(axis, angle).as_matrix()
+        for axis, angle in zip(rng.normal(size=(60, 3)), tilt_angles, strict=True)
+    ]
+    measured = np.stack([tilt @ ideal for tilt in tilts])
+    expected = np.full(len(measured), np.inf)
+    for left in operators:
+        for right in operators:
+            traces = np.trace(left @ measured @ right @ ideal.T, axis1=1, axis2=2)
+            expected = np.minimum(
+                expected, np.degrees(np.arccos(np.clip((traces - 1.0) * 0.5, -1.0, 1.0)))
+            )
+    deviation = _reduced_deviation_deg(matrices_to_quaternions(measured), ideal, operators)
+    np.testing.assert_allclose(deviation, expected, atol=1e-6)
+
+
+def test_csl_classification_memory_does_not_scale_with_group_order_squared() -> None:
+    # Each boundary once needed a (24, 24, 3, 3) product per CSL type: about
+    # 61.7 kB per segment at peak, so 1.2 GB for these 20,000 segments.
+    import tracemalloc
+
+    operators = _cubic_operators()
+    rng = np.random.default_rng(9)
+    quaternions = rng.normal(size=(20_000, 4))
+    quaternions /= np.linalg.norm(quaternions, axis=1, keepdims=True)
+    from pytex.core.orientation import quaternions_to_matrices
+
+    matrices = quaternions_to_matrices(quaternions)
+    classify_misorientations(matrices[:1], operators=operators)  # warm operator caches
+    tracemalloc.start()
+    try:
+        matches = classify_misorientations(matrices, operators=operators)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert len(matches) == 20_000
+    assert peak / len(matches) < 16_000

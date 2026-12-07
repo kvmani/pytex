@@ -19,6 +19,11 @@ from dataclasses import dataclass
 import numpy as np
 from numpy.typing import ArrayLike
 
+from pytex.core.orientation import (
+    _reduced_pair_disorientation_angles_from_quaternions,
+    matrices_to_quaternions,
+)
+
 # Ideal cubic CSL misorientations as (Sigma, angle_deg, axis, variant). Values are
 # the standard Grimmer/Randle axis-angle representatives for the disorientation
 # (lowest-angle) form of each coincidence relation up to Sigma 29.
@@ -142,25 +147,32 @@ class CSLMatch:
 
 
 def _reduced_deviation_deg(
-    misorientation_matrices: np.ndarray,
+    misorientation_quaternions: np.ndarray,
     ideal_matrix: np.ndarray,
     operators: np.ndarray,
 ) -> np.ndarray:
     """Symmetry-reduced deviation angle between measured and ideal misorientations.
 
-    Returns ``min over S_a, S_b of angle(S_a @ M @ S_b @ C^T)`` per matrix, i.e.
-    the disorientation between each measured misorientation ``M`` and the ideal
-    CSL misorientation ``C`` under the crystal point-group operators.
+    Returns ``min over S_a, S_b of angle(S_a @ M @ S_b @ C^T)`` per measured
+    misorientation ``M`` (given as unit quaternions), i.e. the disorientation
+    between ``M`` and the ideal CSL misorientation ``C`` under the crystal
+    point-group operators.
+
+    A rotation angle depends only on the trace, and ``tr(S_a M S_b C^T) =
+    tr((C^T S_a) M S_b)``. The reduction is therefore the shared blocked
+    routine with left operators ``C^T S_a`` and right operators ``S_b^T`` (it
+    evaluates ``angle(S_l M S_r^T)``), so peak memory is bounded by its block
+    size rather than growing as ``segments x |G|^2 x 9``.
     """
 
-    ops_times_ct = np.einsum("bij,kj->bik", operators, ideal_matrix, optimize=True)
-    left = np.einsum("aij,sjk->saik", operators, misorientation_matrices, optimize=True)
-    products = np.einsum("saij,bjk->sabik", left, ops_times_ct, optimize=True)
-    traces = np.trace(products, axis1=3, axis2=4)
-    cos_theta = np.clip((traces - 1.0) * 0.5, -1.0, 1.0)
-    angles = np.arccos(cos_theta)
-    minimum = np.min(angles.reshape(misorientation_matrices.shape[0], -1), axis=1)
-    return np.asarray(np.degrees(minimum), dtype=np.float64)
+    left_operators = np.ascontiguousarray(
+        np.einsum("ji,ajk->aik", ideal_matrix, operators, optimize=True)
+    )
+    right_operators = np.ascontiguousarray(np.swapaxes(operators, 1, 2))
+    angles = _reduced_pair_disorientation_angles_from_quaternions(
+        misorientation_quaternions, left_operators, right_operators
+    )
+    return np.asarray(np.degrees(angles), dtype=np.float64)
 
 
 def classify_misorientations(
@@ -192,12 +204,13 @@ def classify_misorientations(
     candidates = [
         csl for csl in csl_types if include_sigma1 or csl.sigma != 1
     ]
+    quaternions = matrices_to_quaternions(matrices) if matrices.shape[0] else np.empty((0, 4))
     best_sigma = np.full(matrices.shape[0], np.iinfo(np.int64).max, dtype=np.int64)
     best_deviation = np.full(matrices.shape[0], np.inf, dtype=np.float64)
     best_type: list[CSLType | None] = [None] * matrices.shape[0]
     for csl in candidates:
         tolerance = brandon_tolerance_deg(csl.sigma, theta0_deg=theta0_deg)
-        deviation = _reduced_deviation_deg(matrices, csl.matrix(), operator_array)
+        deviation = _reduced_deviation_deg(quaternions, csl.matrix(), operator_array)
         within = deviation <= tolerance
         improves = within & (
             (deviation < best_deviation)

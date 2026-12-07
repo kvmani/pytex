@@ -68,10 +68,18 @@ above this bound represents an unreduced orbit member rather than a disorientati
 
 Naively $O(|G_1| \cdot |G_2|)$ rotations per pair — 576 matrix products for a
 cubic pair, and an EBSD map has millions of pairs. The batch surfaces
-(`OrientationSet.misorientation_angles_to`, and the pair routines behind
-segmentation and KAM) evaluate the orbit vectorised over all pairs at once and
-reduce with a scalar projection rather than forming every candidate matrix,
-which is what makes a full-map KAM tractable.
+(`OrientationSet.misorientation_angles_to`, the pair routines behind
+segmentation and KAM, `MisorientationDistribution.from_orientations`,
+`random_disorientation_angles_deg` and CSL classification) share one blocked
+reduction. Each operator pair acts linearly on the relative quaternion, so the
+scalar parts of all candidates are a single matrix product. Rows that agree up
+to sign are evaluated once, leaving 24 rather than 576 for a cubic pair. The
+winner's full quaternion then gives the angle. Peak working memory is set by a
+fixed block size, not by the number of pairs; forming the
+$(\text{pairs}, 24, 24, 3, 3)$ product tensor instead would need about 31 GB for
+the all-pairs distribution of 1,000 cubic orientations. CSL deviation uses the
+same reduction, because the angle depends only on the trace and
+$\operatorname{tr}(S_a M S_b C^{\mathsf T}) = \operatorname{tr}((C^{\mathsf T} S_a) M S_b)$.
 
 ## 3. Theoretical random baseline: the Mackenzie distribution
 

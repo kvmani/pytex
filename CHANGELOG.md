@@ -13,6 +13,14 @@ downstream analyses depend on them.
 
 ### Fixed
 
+- Uncorrelated misorientation distributions, random disorientation baselines
+  and CSL boundary classification no longer materialize a per-pair
+  symmetry-product tensor. They now use the blocked reduction behind
+  `OrientationSet.misorientation_angles_to`. Peak memory for the all-pairs
+  distribution of 1,000 cubic orientations falls from about 31 GB to about
+  0.12 GB, and CSL classification stays near 0.2 GB for any number of
+  segments. Angles agree with the previous reduction to round-off (largest
+  difference 4e-10 degrees); classifications are unchanged.
 - Grain graph boundary lengths on a rectangular EBSD map now use the shared
   pixel face length. For unequal scan steps, this corrects the lengths used
   by boundary-character statistics.

@@ -18,28 +18,43 @@ from dataclasses import dataclass
 import numpy as np
 from numpy.typing import ArrayLike
 
-from pytex.core.orientation import OrientationSet, quaternions_to_matrices
+from pytex.core.orientation import (
+    OrientationSet,
+    _reduced_pair_disorientation_angles_from_quaternions,
+    quaternions_multiply,
+)
 from pytex.core.symmetry import SymmetrySpec
+
+# Pairs whose relative quaternions are formed at once. Bounds the transient
+# working set of an all-pairs distribution to a few tens of megabytes; only the
+# index arrays and the returned angles grow with the number of pairs.
+_PAIR_BLOCK_SIZE = 262_144
 
 
 def _reduced_disorientation_deg(
-    relative_matrices: np.ndarray,
+    relative_quaternions: np.ndarray,
     operators: np.ndarray,
 ) -> np.ndarray:
     """Symmetry-reduced disorientation angle of each relative rotation.
 
-    Returns ``min over S_a, S_b of angle(S_a @ M @ S_b)`` per matrix ``M``.
+    Returns ``min over S_a, S_b of angle(S_a @ M @ S_b)`` per relative rotation
+    ``M``, given as unit quaternions. The reduction is the blocked routine shared
+    with `OrientationSet.misorientation_angles_to`: peak working memory is
+    bounded by its block size, not by the number of rotations, so an
+    uncorrelated distribution over all pairs of a large population does not
+    materialize a ``(pairs, |G|, |G|, 3, 3)`` product tensor.
     """
 
-    if relative_matrices.shape[0] == 0:
+    if relative_quaternions.shape[0] == 0:
         return np.empty(0, dtype=np.float64)
-    left = np.einsum("aij,sjk->saik", operators, relative_matrices, optimize=True)
-    products = np.einsum("saij,bjk->sabik", left, operators, optimize=True)
-    traces = np.trace(products, axis1=3, axis2=4)
-    cos_theta = np.clip((traces - 1.0) * 0.5, -1.0, 1.0)
-    angles = np.arccos(cos_theta)
-    minimum = np.min(angles.reshape(relative_matrices.shape[0], -1), axis=1)
-    return np.asarray(np.degrees(minimum), dtype=np.float64)
+    # The shared routine evaluates angle(S_l @ M @ S_r^T); passing the transposed
+    # operators as S_r makes that exactly angle(S_a @ M @ S_b) for any operator
+    # array, group or not.
+    right_operators = np.ascontiguousarray(np.swapaxes(operators, 1, 2))
+    angles = _reduced_pair_disorientation_angles_from_quaternions(
+        relative_quaternions, operators, right_operators
+    )
+    return np.asarray(np.degrees(angles), dtype=np.float64)
 
 
 def _operators_for(symmetry: SymmetrySpec | None) -> np.ndarray:
@@ -76,8 +91,7 @@ def random_disorientation_angles_deg(
         raise ValueError("count must be strictly positive.")
     rng = np.random.default_rng(seed)
     quaternions = _haar_uniform_quaternions(count, rng)
-    matrices = quaternions_to_matrices(quaternions)
-    return _reduced_disorientation_deg(matrices, _operators_for(symmetry))
+    return _reduced_disorientation_deg(quaternions, _operators_for(symmetry))
 
 
 @dataclass(frozen=True, slots=True)
@@ -206,7 +220,7 @@ class MisorientationDistribution:
         grain-boundary neighbours) yields the correlated distribution.
         """
 
-        matrices = orientations.as_matrices()
+        quaternions = np.asarray(orientations.quaternions, dtype=np.float64)
         if pairs is None:
             left_idx, right_idx = np.triu_indices(len(orientations), k=1)
             correlated = False
@@ -216,16 +230,22 @@ class MisorientationDistribution:
                 raise ValueError("pairs must have shape (m, 2).")
             left_idx, right_idx = pair_array[:, 0], pair_array[:, 1]
             correlated = True
-        # Crystal-frame relative rotation inv(o_i) @ o_j = R_i^T @ R_j.
-        relative = np.einsum(
-            "sji,sjk->sik", matrices[left_idx], matrices[right_idx], optimize=True
-        )
         operators = (
             _operators_for(orientations.symmetry)
             if symmetry_aware
             else np.eye(3, dtype=np.float64)[None, :, :]
         )
-        angles = _reduced_disorientation_deg(relative, operators)
+        angles = np.empty(len(left_idx), dtype=np.float64)
+        conjugation = np.array([1.0, -1.0, -1.0, -1.0])
+        for start in range(0, len(left_idx), _PAIR_BLOCK_SIZE):
+            stop = min(start + _PAIR_BLOCK_SIZE, len(left_idx))
+            # Crystal-frame relative rotation inv(o_i) @ o_j = R_i^T @ R_j, kept as
+            # the quaternion conj(q_i) * q_j so no per-pair matrix stack is built.
+            relative = quaternions_multiply(
+                quaternions[left_idx[start:stop]] * conjugation,
+                quaternions[right_idx[start:stop]],
+            )
+            angles[start:stop] = _reduced_disorientation_deg(relative, operators)
         return cls(angles_deg=angles, symmetry=orientations.symmetry, correlated=correlated)
 
     @classmethod
