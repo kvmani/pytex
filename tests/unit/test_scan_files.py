@@ -297,3 +297,67 @@ def test_ctf_reader_attaches_property_channels(tmp_path: Path) -> None:
     # phase selection carries the channels forward, masked to the phase
     nickel = crystal_map.select_phase("Nickel")
     assert_allclose(nickel.get_property("band_contrast"), [180.0, 190.0])
+
+
+@pytest.mark.parametrize(
+    ("name", "content", "reader"),
+    [("scan.ctf", TWO_PHASE_CTF, read_ctf), ("scan.ang", SINGLE_PHASE_ANG, read_ang)],
+)
+def test_readers_accept_a_utf8_byte_order_mark(
+    tmp_path: Path, name: str, content: str, reader: object
+) -> None:
+    # Oxford AZtec writes CTF files that begin with a UTF-8 byte-order mark
+    # (Collins et al., Zenodo 10469461). The mark must not change what is read.
+    plain_path = write(tmp_path, name, content)
+    marked_path = tmp_path / f"bom_{name}"
+    marked_path.write_text(content, encoding="utf-8-sig")
+    assert marked_path.read_bytes().startswith(b"\xef\xbb\xbf")
+    plain, marked = reader(plain_path), reader(marked_path)  # type: ignore[operator]
+    assert_array_equal(marked.crystal_map.coordinates, plain.crystal_map.coordinates)
+    assert_array_equal(
+        marked.crystal_map.orientations.quaternions, plain.crystal_map.orientations.quaternions
+    )
+    assert marked.crystal_map.step_sizes == plain.crystal_map.step_sizes
+    assert marked.crystal_map.grid_shape == plain.crystal_map.grid_shape
+    assert [e.name for e in marked.crystal_map.resolved_phase_entries] == [
+        e.name for e in plain.crystal_map.resolved_phase_entries
+    ]
+
+
+AZTEC_RECONSTRUCTION_CTF = (
+    "Channel Text File\n"
+    "XCells\t3\n"
+    "YCells\t1\n"
+    "XStep\t0.3\n"
+    "YStep\t0.3\n"
+    "Phases\t3\n"
+    "3.6599;3.6599;3.6599\t90;90;90\tAustenite\t11\t225\t\t\tZ. Angew. Phys. 23, 245\n"
+    "2.866;2.866;2.866\t90;90;90\tIron bcc (old)\t11\t229\t\t\tJ. Appl. Phys. 42, 4290\n"
+    "3.6599;3.6599;3.6599\t90;90;90\tAustenite\t11\t225\tAZtecCrystal\t\tZ. Angew. Phys. 23\n"
+    "Phase\tX\tY\tBands\tError\tEuler1\tEuler2\tEuler3\tMAD\tBC\tBS\n"
+    "1\t0.0\t0.0\t8\t0\t10.0\t20.0\t30.0\t0.40\t180\t200\n"
+    "2\t0.3\t0.0\t9\t0\t40.0\t50.0\t60.0\t0.50\t170\t190\n"
+    "3\t0.6\t0.0\t0\t0\t12.0\t21.0\t29.0\t0.00\t160\t180\n"
+)
+
+
+def test_read_ctf_distinguishes_an_aztec_crystal_reconstructed_parent(tmp_path: Path) -> None:
+    # AZtecCrystal's reconstruction export declares its reconstructed parent as
+    # a second "Austenite" record, marked in the free-text field after the
+    # space group. Both phases must survive, and stay distinguishable.
+    result = read_ctf(write(tmp_path, "reconstructed.ctf", AZTEC_RECONSTRUCTION_CTF))
+    crystal_map = result.crystal_map
+    assert [(e.phase_id, e.name) for e in crystal_map.phase_entries] == [
+        (1, "Austenite"),
+        (2, "Iron bcc (old)"),
+        (3, "Austenite (AZtecCrystal)"),
+    ]
+    assert crystal_map.phase_ids.tolist() == [1, 2, 3]
+    assert_allclose(crystal_map.select_phase(3).coordinates, [[0.6, 0.0]])
+    assert result.manifest.metadata["renamed_duplicate_phase_names"] == (
+        "3: Austenite -> Austenite (AZtecCrystal)"
+    )
+
+    without_qualifier = AZTEC_RECONSTRUCTION_CTF.replace("AZtecCrystal", "")
+    renamed = read_ctf(write(tmp_path, "plain.ctf", without_qualifier)).crystal_map
+    assert renamed.phase_entries[2].name == "Austenite (phase 3)"

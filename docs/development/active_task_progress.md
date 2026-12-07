@@ -64,6 +64,42 @@ unused `_resolved_phase_from_lookups` were removed. Seven new tests with real or
 and a vendor payload: all seven failed on the previous adapters and pass now. 586 tests across
 every test file that normalizes, reads scans or uses KikuchiPy; documentation policy (21); ruff,
 mypy (212 files) and repository integrity passed. The interop workflow page documents the rules.
+Commit `eacb960`.
+
+**Step 3: measured benchmark retrieved; two reader defects; reconstruction fails the first
+measured test (landed).** The Zenodo API and file download for Collins et al. (record 10469461,
+CC BY 4.0) succeeded from Cloud this time: 189,020,902 bytes, MD5
+`561b75a0e197ac48e6f4c5fdad94d740`, matching the record. The Taylor et al. 10.4 GB archive was
+not retried. The data are not committed; `scripts/screen_measured_parent_reconstruction.py`
+documents how to obtain and run them. The `1. EBSD/Surface/GOI` folder holds a measured
+at-temperature austenite map (52 × 43, 1 µm), the BCC child (181 × 147, 0.3 µm) and the
+AZtecCrystal 3.1 reconstruction of that child (phase 3), all CTF.
+
+PyTex could not read them. (a) AZtec writes a UTF-8 byte-order mark, so `read_ctf` rejected
+the header; `read_ang` would have taken the first `#` line as data. Both now decode with
+`utf-8-sig`. (b) The reconstruction declares phases 1 and 3 both as "Austenite", which
+`CrystalMap` rejects; later repeats now take the record's free-text qualifier, or the phase ID,
+in brackets ("Austenite (AZtecCrystal)") and the manifest records the rename. Three new tests in
+`test_scan_files.py` failed before and pass now (31 scan-file tests pass).
+
+Screening by orientation only (no pixel registration yet): AZtecCrystal's three largest parents
+lie 0.81°, 2.71° and 2.64° from the nearest measured grains. PyTex's grain-graph reconstruction
+(3° child segmentation, 111 grains, 271 boundaries) does not recover them: the largest parent
+is 11.8–27.9° away with nominal KS at 2–5° tolerance, 13.5–24.4° with NW, and 13.0–23.2° after
+refining the OR from 135 first-pass same-parent boundaries (edge distance 3.49° → 2.15°, 2.05°
+update). Some smaller parents are close (NW at 2°: 12 % of child points within 0.70°). The
+measured grains are about 60° apart (likely Σ3 twins). Untested hypotheses: twin-related
+parents share variants, so clusters merge across Σ3 and their estimate lands between; grain-mean
+voting loses the pixel-level evidence AZtecCrystal and MTEX use; the child segmentation
+threshold. Recorded in the phase-transformation validation matrix. Parent reconstruction stays
+experimental and makes no measured-validation claim.
+
+**Next, for parent reconstruction (highest scientific priority, OR flagship).** Register the
+child and measured maps (both cover ~52 × 43 µm), label each child pixel with its measured
+parent, then test the hypotheses in order: (1) child-grain clusters that span two measured
+parents, and whether they cross a Σ3 boundary; (2) the effect of the child segmentation
+threshold; (3) pixel- or variant-graph voting. Report measured-parent recovery and AZtecCrystal
+agreement separately, per pixel, before claiming anything.
 
 ## Research and teaching review (2026-12-05, blocked on external validation)
 

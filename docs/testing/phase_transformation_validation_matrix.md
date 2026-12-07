@@ -64,11 +64,11 @@ records the tested limits. Measured-data and MTEX comparison remain open.
 | Candidate | Independent measurements and reuse | External output and compatibility |
 | --- | --- | --- |
 | [Taylor et al. data, v1.0.0](https://zenodo.org/records/8348372) | The record lists CC BY 4.0. The authors measured austenite at 1000 °C before tracking martensitic and bainitic transformation. The independently acquired parent map is the physical reference, subject to registration and indexing uncertainty. [Paper](https://doi.org/10.1016/j.scriptamat.2023.115924) | The 10.4 GB 7z lists CTF frames, a format PyTex supports. The benchmark frame identities, registration, and a matching machine-readable external parent map or assignment table are unverified. |
-| [Collins et al. supplement, v1](https://zenodo.org/records/10469461) | The record lists CC BY 4.0 and the study measured high-temperature austenite and room-temperature BCC in the same region of SA-540 steel. [Paper](https://eprints.whiterose.ac.uk/id/eprint/213188/) | The published reconstruction used AZtecCrystal 3.1. Its output is a candidate separate software comparison if a registered numeric export is available. The 189 MB archive inventory and exact EBSD formats were inaccessible from Cloud. |
+| [Collins et al. supplement, v1](https://zenodo.org/records/10469461) | The record lists CC BY 4.0 and the study measured high-temperature austenite and room-temperature BCC in the same region of SA-540 steel. [Paper](https://eprints.whiterose.ac.uk/id/eprint/213188/) | The published reconstruction used AZtecCrystal 3.1. The archive (189,020,902 bytes, MD5 `561b75a0e197ac48e6f4c5fdad94d740`) was retrieved on 2026-12-07. Its `1. EBSD/Surface/GOI` folder holds the measured austenite, the BCC child map and the AZtecCrystal reconstruction of one field as CTF files; see the screening below. |
 | [Niessen et al. MTEX supplement, v1](https://zenodo.org/records/4727072) | The record lists CC BY 4.0 and provides scripts and a mixed-phase TRIP measurement in `.cpr/.crc`. PyTex's native scan reader does not accept that format. | The paper and tutorials show MTEX estimates. The supplement's file list contains scripts and input data. A frozen numeric reconstruction paired with independent full parent assignments was not identified. [Paper](https://doi.org/10.1107/S1600576721011560) |
 
-The Cloud proxy returned HTTP 403 for both steel archives. No archive contents
-or numerical measured reconstruction were verified. Resume with a specific
+The Cloud proxy returned HTTP 403 for both steel archives on 2026-12-06. The
+Collins archive downloaded on 2026-12-07; the Taylor archive was not retried. Resume with a specific
 parent/child frame pair, reuse terms and checksums, a shared coordinate
 registration and indexed overlap mask, and independently derived parent labels
 and orientations from the measured parent map. For the software comparison,
@@ -76,6 +76,37 @@ obtain a frozen external result for those same child pixels or grains, with its
 tool version, settings, orientation convention, and a mapping to the common
 coordinates. Report measured-parent recovery separately from agreement with
 the external estimate. Different tools may number the same grains differently.
+
+## Measured screening: Collins et al. GOI field (2026-12-07)
+
+`scripts/screen_measured_parent_reconstruction.py` reads the three GOI maps:
+austenite measured at temperature (52 × 43 points, 1 µm), the room-temperature
+BCC child (181 × 147 points, 0.3 µm) and AZtecCrystal's reconstruction of the
+child map (its phase 3). Reading them required two reader fixes: these AZtec
+files begin with a UTF-8 byte-order mark, and the reconstruction declares two
+phases named "Austenite".
+
+The comparison is by orientation only. The maps are not yet registered pixel
+to pixel, so these numbers bound orientation recovery and say nothing about
+parent grain shapes. The three largest measured grains are about 60° apart,
+consistent with annealing twins.
+
+| Estimate | Largest parents, disorientation to the nearest measured grain |
+| --- | --- |
+| AZtecCrystal 3.1 | 0.81°, 2.71°, 2.64° |
+| PyTex, nominal Kurdjumov-Sachs, 2–5° tolerance | the largest parent (16–59 % of child points) lies 11.8–27.9° away |
+| PyTex, nominal Nishiyama-Wassermann, 2–5° tolerance | the largest parent lies 13.5–24.4° away; at 2° a parent covering 12 % lies 0.70° away |
+| PyTex, relationship refined from 135 child boundaries (2.05° update) | the largest parent lies 13.0–23.2° away |
+
+**Finding.** PyTex's grain-graph reconstruction does not yet recover the
+measured parents of this field, while AZtecCrystal does to within 3°. This is
+the first test of the method against an independently measured parent, and it
+fails. Leading hypotheses, untested: twin-related parents share child variants,
+so clusters merge across a Σ3 boundary and the cluster's parent estimate falls
+between the two; the method votes with grain means, where AZtecCrystal and
+MTEX vote with pixels or variant graphs; and the 3° child segmentation may
+merge variants or split blocks. Until this is resolved, parent reconstruction
+stays experimental and claims no measured-data validation.
 
 ## Current Posture
 

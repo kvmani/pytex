@@ -13,6 +13,13 @@ downstream analyses depend on them.
 
 ### Fixed
 
+- CTF and ANG files that begin with a UTF-8 byte-order mark, as Oxford AZtec
+  writes them, are read. CTF files were rejected and an ANG file's first
+  header line would have been read as data.
+- CTF files that declare two phases under one name, as AZtecCrystal's
+  parent-reconstruction export does, are read. Later repeats take the record's
+  qualifier, or its phase ID, in brackets ("Austenite (AZtecCrystal)"), and the
+  manifest records each rename.
 - EBSD normalization binds supplied phases to a file's phase table by explicit
   phase ID, then by name or alias. A `phases` list is no longer read as phase
   IDs 0, 1, …, which attached a lattice to another phase's points or failed with

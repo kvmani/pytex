@@ -264,7 +264,7 @@ def read_ang(
     """
 
     file_path = Path(path)
-    text = file_path.read_text(encoding="utf-8", errors="replace")
+    text = file_path.read_text(encoding="utf-8-sig", errors="replace")
     header_lines = [line for line in text.splitlines() if line.startswith("#")]
     data_lines = [line for line in text.splitlines() if line.strip() and not line.startswith("#")]
     if not data_lines:
@@ -419,7 +419,37 @@ def _parse_ctf_phase_line(line: str, *, phase_id: int) -> dict[str, str]:
         "phase_id": str(phase_id),
         "name": fields[2] or f"phase_{phase_id}",
         "point_group": point_group,
+        # The free-text field after the space group; AZtecCrystal writes its own
+        # name there for the phases its reconstruction adds.
+        "qualifier": fields[5] if len(fields) > 5 else "",
     }
+
+
+def _disambiguate_ctf_phase_names(phase_records: list[dict[str, str]]) -> list[str]:
+    """Rename repeated phase names in place and describe each rename.
+
+    AZtecCrystal's parent-reconstruction export declares its reconstructed
+    parent as a second phase with the same name as the measured one (two
+    "Austenite" records, IDs 1 and 3). A crystal map needs distinct names, so
+    every later repeat takes the record's qualifier, or its phase ID, in
+    brackets. The first occurrence keeps the file's name.
+    """
+
+    seen = {record["name"] for record in phase_records[:1]}
+    renames: list[str] = []
+    for record in phase_records[1:]:
+        original = record["name"]
+        if original not in seen:
+            seen.add(original)
+            continue
+        qualifier = record.get("qualifier", "")
+        candidate = f"{original} ({qualifier})" if qualifier else ""
+        if not candidate or candidate in seen:
+            candidate = f"{original} (phase {record['phase_id']})"
+        record["name"] = candidate
+        seen.add(candidate)
+        renames.append(f"{record['phase_id']}: {original} -> {candidate}")
+    return renames
 
 
 def read_ctf(
@@ -438,7 +468,7 @@ def read_ctf(
     """
 
     file_path = Path(path)
-    lines = file_path.read_text(encoding="utf-8", errors="replace").splitlines()
+    lines = file_path.read_text(encoding="utf-8-sig", errors="replace").splitlines()
     if not lines or not lines[0].strip().lower().startswith("channel text file"):
         raise ValueError(f"'{file_path}' does not start with a Channel Text File header.")
 
@@ -510,6 +540,11 @@ def read_ctf(
     for key in ("JobMode", "XCells", "YCells", "XStep", "YStep", "Mag", "Prj"):
         if key in header:
             metadata[key.lower()] = header[key]
+    renamed_phases = _disambiguate_ctf_phase_names(phase_records)
+    if renamed_phases:
+        metadata["renamed_duplicate_phase_names"] = "; ".join(renamed_phases)
+    for record in phase_records:
+        record.pop("qualifier", None)
 
     payload: dict[str, Any] = {
         "coordinates": coordinates,
