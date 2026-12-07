@@ -43,7 +43,27 @@ peak bytes per pair or segment. Both memory tests failed on the old code (1.23 G
 pairs) and pass now. The algorithm page's cost paragraph, which already claimed that no batch
 surface forms every candidate matrix, now names these surfaces. 101 MDF, CSL, misorientation and
 EBSD tests; 204 worked-example and documentation-policy tests (generated pages unchanged); ruff,
-mypy (212 files) and repository integrity passed.
+mypy (212 files) and repository integrity passed. Commit `22b6c31`.
+
+**Step 2: phase binding and multi-rotation maps (landed).** Reading `_phase_lookups` showed that
+a `phases` list was keyed by position (0, 1, …) and that ID lookup took precedence over name. On
+an orix map with Fe = 0 and Ni = 1, `phases=[ni, fe]` attached Ni to the Fe points; the
+`CrystalMapPhase` name invariant then raised a name error that blamed valid input. An explicit
+`phases={3: Phase("nickel")}` against an orix phase named "Ni" failed the same way, and a list
+phase matching no name was silently dropped to point-group symmetry. One resolver
+(`adapters/ebsd.py::_resolve_phase_entries`) now serves vendor payloads, orix/KikuchiPy maps and
+multiphase overrides: explicit integer ID, then name/alias, then a sole supplied phase for a
+one-entry table. Every supplied phase must bind, and a bound phase must share the source point
+group's Laue class (symbols PyTex cannot parse are not compared). A renamed binding takes the
+PyTex name, keeps the file name as an entry alias and in `source_phase_aliases`; the manifest
+keeps the bound names, as `NormalizedEBSDDataset` requires. The single-phase branches check Laue
+agreement too. Orix maps with several rotations per point (dictionary indexing) keep column 0,
+the best-ranked match, which is what orix's own `CrystalMap.orientations` does (checked in the
+orix 0.15.0 source), and record `rotations_per_point`. The duplicate `_phase_lookups` and the
+unused `_resolved_phase_from_lookups` were removed. Seven new tests with real orix 0.15.0 objects
+and a vendor payload: all seven failed on the previous adapters and pass now. 586 tests across
+every test file that normalizes, reads scans or uses KikuchiPy; documentation policy (21); ruff,
+mypy (212 files) and repository integrity passed. The interop workflow page documents the rules.
 
 ## Research and teaching review (2026-12-05, blocked on external validation)
 

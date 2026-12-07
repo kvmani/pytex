@@ -92,6 +92,26 @@ their points. The adapter records the scan unit and removes pixels marked
 the manifest. Maps with missing raster cells use graph topology.
 An array-backed map payload continues to supply PyTex-convention quaternions.
 
+Supplied phases are bound to the file's phase table by rule, never by guess:
+
+1. an integer key in a `phases` dict names the source phase ID, so
+   `phases={3: nickel}` binds phase 3 even when the file spells it `"Ni"`;
+2. otherwise the file's phase name is matched against the supplied names,
+   aliases and string keys;
+3. a single supplied `Phase` binds a map whose table has one entry, whatever
+   its name.
+
+A `phases` list binds by name only, because list positions are not phase IDs:
+orix numbers phases from 0, 1 or any other value. A supplied phase that binds
+to no entry raises, naming the file's table, and so does a binding whose Laue
+class contradicts the file's point group. When the bound `Phase` has another
+name, the entry takes the PyTex name and keeps the file's name as an alias, so
+`select_phase("Ni")` still works and `source_phase_aliases` records it.
+
+Dictionary indexing can keep several ranked matches per point. The bridge keeps
+the first, best-ranked rotation, as orix's own `CrystalMap.orientations` does,
+and records `rotations_per_point` in the manifest metadata.
+
 Texture extraction from such a map requires an explicit `phase=` selector:
 
 ```python
@@ -118,9 +138,9 @@ odf = dataset.crystal_map.to_odf(phase="ferrite")
   transfer, not on the full ORIX workflow stack.
 - Normalization is tested with actual orix maps, including a missing raster
   cell and nonconsecutive phase IDs, alongside array-backed payload tests.
-- The bridge expects one rotation per point and a name and point group for
-  each indexed phase. Laboratory indexing and refinement remain separate
-  validation tasks.
+- The bridge keeps one rotation per point (the best-ranked match) and needs
+  a name and point group for each indexed phase. Laboratory indexing and
+  refinement remain separate validation tasks.
 - If you need release-specific package interoperability guarantees, treat the tests above as the
   current controlling evidence and add environment-pinned integration coverage before making
   stronger claims.

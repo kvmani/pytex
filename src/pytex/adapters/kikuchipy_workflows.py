@@ -9,6 +9,10 @@ import numpy as np
 from pytex.adapters.ebsd import (
     EBSDImportManifest,
     NormalizedEBSDDataset,
+    _bound_entry_names,
+    _build_phase_lookups,
+    _check_laue_agreement,
+    _resolve_phase_entries,
     normalize_kikuchipy_dataset,
 )
 from pytex.adapters.manifests import ExperimentManifest
@@ -159,46 +163,6 @@ def _phase_table_payload(xmap: Any) -> tuple[tuple[dict[str, str], ...], np.ndar
     return tuple(phases), phase_ids
 
 
-def _phase_lookups(
-    phase: Phase | None,
-    phases: dict[int | str, Phase] | tuple[Phase, ...] | list[Phase] | None,
-) -> tuple[dict[str, Phase], dict[int, Phase]]:
-    by_name: dict[str, Phase] = {}
-    by_id: dict[int, Phase] = {}
-    if phase is not None:
-        by_name[phase.name] = phase
-        for alias in phase.aliases:
-            by_name[alias] = phase
-    if phases is None:
-        return by_name, by_id
-    if isinstance(phases, dict):
-        for key, value in phases.items():
-            if isinstance(key, int):
-                by_id[key] = value
-            else:
-                by_name[str(key)] = value
-            by_name[value.name] = value
-            for alias in value.aliases:
-                by_name[alias] = value
-    else:
-        for index, value in enumerate(phases):
-            by_id[index] = value
-            by_name[value.name] = value
-            for alias in value.aliases:
-                by_name[alias] = value
-    return by_name, by_id
-
-
-def _resolved_phase_from_lookups(
-    phase_id_lookup: dict[int, Phase],
-    phase_name_lookup: dict[str, Phase],
-    *,
-    phase_id: int,
-    phase_name: str,
-) -> Phase | None:
-    return phase_id_lookup.get(phase_id) or phase_name_lookup.get(phase_name)
-
-
 def _dataset_from_xmap(
     xmap: Any,
     *,
@@ -219,6 +183,12 @@ def _dataset_from_xmap(
         raise ValueError("KikuchiPy crystal maps must expose a rotations attribute.")
     source = rotations.data if is_orix_map else rotations
     quaternions = np.asarray(source, dtype=np.float64)
+    rotations_per_point = 1
+    if is_orix_map and quaternions.ndim == 3 and quaternions.shape[2] == 4:
+        # Dictionary indexing keeps the best matches per point, best first;
+        # orix's own CrystalMap.orientations takes column 0 the same way.
+        rotations_per_point = int(quaternions.shape[1])
+        quaternions = np.ascontiguousarray(quaternions[:, 0, :])
     if quaternions.ndim != 2 or quaternions.shape[1] != 4:
         raise ValueError("KikuchiPy crystal-map rotations must have quaternion shape (n, 4).")
     coordinates, grid_shape, step_sizes = _coordinates_from_xmap(xmap)
@@ -231,6 +201,9 @@ def _dataset_from_xmap(
     metadata_value = dict(metadata or {})
     if is_orix_map:
         quaternions = _convert_orientation_direction(quaternions, "lab2crystal")
+        if rotations_per_point > 1:
+            metadata_value["rotations_per_point"] = str(rotations_per_point)
+            metadata_value["retained_rotation"] = "first (best-ranked) per point"
         if isinstance(xmap.scan_unit, str) and xmap.scan_unit:
             metadata_value["scan_unit"] = xmap.scan_unit
         if phase_ids is not None:
@@ -248,8 +221,14 @@ def _dataset_from_xmap(
         "kikuchipy",
         note="Normalized from a KikuchiPy/orix crystal map.",
     )
-    phase_name_lookup, phase_id_lookup = _phase_lookups(phase, phases)
+    phase_name_lookup, _ = _build_phase_lookups(phase, phases)
     if phase_table:
+        source_entries = tuple(
+            (int(raw["phase_id"]), raw["name"], raw["point_group"]) for raw in phase_table
+        )
+        bound_phases = _resolve_phase_entries(
+            source_entries, phase=phase, phases=phases, source_system="kikuchipy"
+        )
         orientations = OrientationSet.from_quaternions(
             quaternions,
             crystal_frame=crystal_frame,
@@ -257,13 +236,10 @@ def _dataset_from_xmap(
             provenance=resolved_provenance,
         )
         phase_entries: list[CrystalMapPhase] = []
-        for raw_phase in phase_table:
-            phase_id = int(raw_phase["phase_id"])
-            phase_entry_name = raw_phase["name"]
-            phase_entry_point_group = raw_phase["point_group"]
-            resolved_phase = (
-                phase_id_lookup.get(phase_id) or phase_name_lookup.get(phase_entry_name)
-            )
+        for (phase_id, phase_entry_name, phase_entry_point_group), resolved_phase in zip(
+            source_entries, bound_phases, strict=True
+        ):
+            entry_name, entry_aliases = _bound_entry_names(phase_entry_name, resolved_phase)
             symmetry = (
                 resolved_phase.symmetry
                 if resolved_phase is not None
@@ -275,9 +251,10 @@ def _dataset_from_xmap(
             phase_entries.append(
                 CrystalMapPhase(
                     phase_id=phase_id,
-                    name=phase_entry_name,
+                    name=entry_name,
                     symmetry=symmetry,
                     phase=resolved_phase,
+                    aliases=entry_aliases,
                     provenance=resolved_provenance,
                 )
             )
@@ -295,7 +272,10 @@ def _dataset_from_xmap(
             manifest=EBSDImportManifest(
                 source_system="kikuchipy",
                 source_file=source_file_value,
-                phases=phase_table,
+                phases=tuple(
+                    {**raw, "name": entry.name}
+                    for raw, entry in zip(phase_table, phase_entries, strict=True)
+                ),
                 crystal_frame={
                     "name": crystal_frame.name,
                     "axis_1": crystal_frame.axes[0],
@@ -309,6 +289,10 @@ def _dataset_from_xmap(
                     "axis_3": specimen_frame.axes[2],
                 },
                 metadata=metadata_value,
+            ),
+            # A file phase name that differs from the bound Phase stays traceable.
+            source_phase_aliases=tuple(
+                alias for entry in phase_entries for alias in entry.aliases
             ),
         )
     phase_name: str | None = (
@@ -325,6 +309,15 @@ def _dataset_from_xmap(
             "phase_name and point_group metadata."
         )
     resolved_phase = phase or phase_name_lookup.get(phase_name)
+    source_point_group = _first_string_attribute(xmap, ("point_group",))
+    if resolved_phase is not None and source_point_group is not None:
+        _check_laue_agreement(
+            resolved_phase,
+            phase_id=None,
+            name=_first_string_attribute(xmap, ("phase_name",)) or resolved_phase.name,
+            point_group=source_point_group,
+            source_system="kikuchipy",
+        )
     resolved_symmetry = (
         resolved_phase.symmetry
         if resolved_phase is not None
@@ -396,29 +389,28 @@ def _dataset_with_overrides(
             raise ValueError(
                 "Single-phase overrides are not supported for multiphase datasets; supply phases."
             )
-        phase_name_lookup, phase_id_lookup = _phase_lookups(None, phases)
+        existing_entries = dataset.crystal_map.phase_entries
+        bound_phases = _resolve_phase_entries(
+            tuple((entry.phase_id, entry.name, entry.point_group) for entry in existing_entries),
+            phase=None,
+            phases=phases,
+            source_system="kikuchipy",
+        )
         updated_entries: list[CrystalMapPhase] = []
-        for entry in dataset.crystal_map.phase_entries:
-            resolved_phase = (
-                _resolved_phase_from_lookups(
-                    phase_id_lookup,
-                    phase_name_lookup,
-                    phase_id=entry.phase_id,
-                    phase_name=entry.name,
-                )
-                or entry.phase
-            )
+        for entry, bound_phase in zip(existing_entries, bound_phases, strict=True):
+            resolved_phase = bound_phase or entry.phase
+            entry_name, extra_aliases = _bound_entry_names(entry.name, bound_phase)
             updated_entries.append(
                 CrystalMapPhase(
                     phase_id=entry.phase_id,
-                    name=entry.name,
+                    name=entry_name,
                     symmetry=(
                         resolved_phase.symmetry
                         if resolved_phase is not None
                         else entry.symmetry
                     ),
                     phase=resolved_phase,
-                    aliases=entry.aliases,
+                    aliases=tuple(dict.fromkeys((*entry.aliases, *extra_aliases))),
                     provenance=resolved_provenance,
                 )
             )
@@ -458,7 +450,18 @@ def _dataset_with_overrides(
             specimen_frame=dict(dataset.manifest.specimen_frame),
             metadata={**dataset.manifest.metadata, **(metadata or {})},
         )
-        return NormalizedEBSDDataset(crystal_map=crystal_map, manifest=manifest)
+        return NormalizedEBSDDataset(
+            crystal_map=crystal_map,
+            manifest=manifest,
+            source_phase_aliases=tuple(
+                dict.fromkeys(
+                    (
+                        *dataset.source_phase_aliases,
+                        *(alias for entry in phase_entries for alias in entry.aliases),
+                    )
+                )
+            ),
+        )
     resolved_phase = phase or dataset.crystal_map.orientations.phase
     if resolved_phase is not None:
         orientations = OrientationSet.from_quaternions(
@@ -547,7 +550,10 @@ def normalize_ebsd(
         Individual frame declarations.
     phase : Phase, optional
     phases : dict, tuple, or list of Phase, optional
-        Phase declarations for a multiphase map.
+        Phase declarations for a multiphase map. Integer dict keys bind a
+        source phase ID; otherwise phases bind by name or alias. List
+        positions are not phase IDs. A phase that binds to no source entry,
+        or contradicts its Laue class, raises ``ValueError``.
     source_file : str, optional
         Recorded in the import manifest.
     metadata : dict, optional

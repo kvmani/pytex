@@ -13,6 +13,14 @@ downstream analyses depend on them.
 
 ### Fixed
 
+- EBSD normalization binds supplied phases to a file's phase table by explicit
+  phase ID, then by name or alias. A `phases` list is no longer read as phase
+  IDs 0, 1, …, which attached a lattice to another phase's points or failed with
+  a name error. A supplied phase that binds to nothing, or whose Laue class
+  contradicts the file's point group, now raises instead of being dropped. When
+  the bound name differs, the file's name is kept as an alias and in
+  `source_phase_aliases`. Orix maps with several ranked rotations per point
+  keep the best-ranked one and record the count.
 - Uncorrelated misorientation distributions, random disorientation baselines
   and CSL boundary classification no longer materialize a per-pair
   symmetry-product tensor. They now use the blocked reduction behind

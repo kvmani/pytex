@@ -669,6 +669,157 @@ def test_normalize_ebsd_reads_real_orix_map(with_unindexed: bool) -> None:
     assert dataset.manifest.metadata["dropped_unindexed_points"] == str(int(with_unindexed))
 
 
+
+def _cubic_phase(name: str, a: float, crystal: ReferenceFrame, point_group: str = "m-3m") -> Phase:
+    return Phase(
+        name,
+        lattice=Lattice(a, a, a, 90.0, 90.0, 90.0, crystal_frame=crystal),
+        symmetry=SymmetrySpec.from_point_group(point_group, reference_frame=crystal),
+        crystal_frame=crystal,
+    )
+
+
+def _two_phase_orix_map(ids: tuple[int, int], names: tuple[str, str]) -> object:
+    from orix.crystal_map import CrystalMap as OrixCrystalMap
+    from orix.crystal_map import Phase as OrixPhase
+    from orix.crystal_map import PhaseList
+    from orix.quaternion import Rotation as OrixRotation
+
+    return OrixCrystalMap(
+        rotations=OrixRotation.identity(4),
+        phase_id=np.array([ids[0], ids[0], ids[1], ids[1]]),
+        x=np.array([0.0, 1.0, 2.0, 3.0]),
+        phase_list=PhaseList(
+            phases=[OrixPhase(name=name, point_group="m-3m") for name in names],
+            ids=list(ids),
+        ),
+    )
+
+
+def test_phase_list_binds_orix_phases_by_name_not_position() -> None:
+    # orix numbers Fe 0 and Ni 1; the caller lists Ni first. List positions are
+    # not phase IDs, so each lattice must reach the points of its own name.
+    crystal, specimen, _ = make_foundation()
+    nickel, iron = _cubic_phase("Ni", 3.52, crystal), _cubic_phase("Fe", 2.87, crystal)
+    xmap = _two_phase_orix_map((0, 1), ("Fe", "Ni"))
+    crystal_map = normalize_ebsd(
+        xmap, frames=(crystal, specimen, specimen), phases=[nickel, iron]
+    ).crystal_map
+    assert crystal_map.phase_entry_for_index(0).phase is iron
+    assert crystal_map.phase_entry_for_index(2).phase is nickel
+
+
+def test_explicit_phase_id_binding_keeps_the_file_name_as_an_alias() -> None:
+    crystal, specimen, _ = make_foundation()
+    nickel = _cubic_phase("nickel", 3.52, crystal)
+    xmap = _two_phase_orix_map((3, 7), ("Ni", "Fe"))
+    dataset = normalize_ebsd(xmap, frames=(crystal, specimen, specimen), phases={3: nickel})
+    entry = dataset.crystal_map.phase_entry_for_index(0)
+    assert entry.phase is nickel and entry.name == "nickel" and entry.aliases == ("Ni",)
+    assert len(dataset.crystal_map.select_phase("Ni").coordinates) == 2
+    assert dataset.crystal_map.phase_entry_for_index(2).phase is None
+    assert [phase["name"] for phase in dataset.manifest.phases] == ["nickel", "Fe"]
+    assert dataset.source_phase_aliases == ("Ni",)
+
+
+def test_a_supplied_phase_that_matches_no_orix_phase_is_rejected() -> None:
+    crystal, specimen, _ = make_foundation()
+    xmap = _two_phase_orix_map((3, 7), ("Ni", "Fe"))
+    with pytest.raises(ValueError, match=r"match no kikuchipy phase entry.*3: 'Ni'"):
+        normalize_ebsd(
+            xmap,
+            frames=(crystal, specimen, specimen),
+            phases=[_cubic_phase("nickel", 3.52, crystal)],
+        )
+    with pytest.raises(ValueError, match="match no kikuchipy phase entry"):
+        normalize_ebsd(
+            xmap, frames=(crystal, specimen, specimen), phase=_cubic_phase("Cu", 3.61, crystal)
+        )
+
+
+def test_a_sole_supplied_phase_binds_a_single_phase_orix_map_under_another_name() -> None:
+    from orix.crystal_map import CrystalMap as OrixCrystalMap
+    from orix.crystal_map import Phase as OrixPhase
+    from orix.crystal_map import PhaseList
+    from orix.quaternion import Rotation as OrixRotation
+
+    crystal, specimen, _ = make_foundation()
+    nickel = _cubic_phase("nickel", 3.52, crystal)
+    xmap = OrixCrystalMap(
+        rotations=OrixRotation.identity(2),
+        phase_id=np.array([3, 3]),
+        x=np.array([0.0, 1.0]),
+        phase_list=PhaseList(phases=[OrixPhase(name="Ni", point_group="432")], ids=[3]),
+    )
+    dataset = normalize_ebsd(xmap, frames=(crystal, specimen, specimen), phase=nickel)
+    crystal_map = dataset.crystal_map
+    assert crystal_map.phase_entry_for_index(1).phase is nickel
+    assert crystal_map.phase_ids.tolist() == [3, 3]
+
+
+def test_a_supplied_phase_with_another_laue_class_is_rejected() -> None:
+    crystal, specimen, _ = make_foundation()
+    titanium = Phase(
+        "Ni",
+        lattice=Lattice(2.95, 2.95, 4.68, 90.0, 90.0, 120.0, crystal_frame=crystal),
+        symmetry=SymmetrySpec.from_point_group("6/mmm", reference_frame=crystal),
+        crystal_frame=crystal,
+    )
+    xmap = _two_phase_orix_map((3, 7), ("Ni", "Fe"))
+    with pytest.raises(ValueError, match=r"Laue class 6/mmm.*Laue class m-3m"):
+        normalize_ebsd(xmap, frames=(crystal, specimen, specimen), phases=[titanium])
+
+
+def test_vendor_payload_phase_list_binds_by_name_not_position() -> None:
+    crystal, specimen, _ = make_foundation()
+    nickel, iron = _cubic_phase("Ni", 3.52, crystal), _cubic_phase("Fe", 2.87, crystal)
+    payload = {
+        "coordinates": [[0.0, 0.0], [1.0, 0.0]],
+        "euler_angles_deg": [[0.0, 0.0, 0.0], [10.0, 0.0, 0.0]],
+        "phase_ids": [0, 1],
+        "phases": [
+            {"phase_id": 0, "name": "Fe", "point_group": "m-3m"},
+            {"phase_id": 1, "name": "Ni", "point_group": "m-3m"},
+        ],
+    }
+    crystal_map = normalize_kikuchipy_payload(
+        payload,
+        crystal_frame=crystal,
+        specimen_frame=specimen,
+        map_frame=specimen,
+        phases=[nickel, iron],
+    ).crystal_map
+    assert crystal_map.phase_entry_for_index(0).phase is iron
+    assert crystal_map.phase_entry_for_index(1).phase is nickel
+
+
+def test_normalize_ebsd_keeps_the_best_of_several_rotations_per_point() -> None:
+    # Dictionary indexing stores the best matches per point, best first.
+    from orix.crystal_map import CrystalMap as OrixCrystalMap
+    from orix.crystal_map import Phase as OrixPhase
+    from orix.crystal_map import PhaseList
+    from orix.quaternion import Rotation as OrixRotation
+
+    crystal, specimen, phase = make_phase()
+    best_and_runner_up = OrixRotation.from_euler(
+        [[[90, 0, 0], [0, 0, 0]], [[270, 0, 0], [45, 0, 0]]], degrees=True
+    )
+    xmap = OrixCrystalMap(
+        rotations=best_and_runner_up,
+        phase_id=np.array([0, 0]),
+        x=np.array([0.0, 1.0]),
+        phase_list=PhaseList(phases=[OrixPhase(name=phase.name, point_group="432")], ids=[0]),
+    )
+    assert xmap.rotations_per_point == 2
+    dataset = normalize_ebsd(xmap, frames=(crystal, specimen, specimen), phase=phase)
+    assert_allclose(
+        dataset.crystal_map.orientations.as_matrices() @ [1.0, 0.0, 0.0],
+        [[0.0, 1.0, 0.0], [0.0, -1.0, 0.0]],
+        atol=1e-12,
+    )
+    assert dataset.manifest.metadata["rotations_per_point"] == "2"
+    assert dataset.manifest.metadata["retained_rotation"] == "first (best-ranked) per point"
+
 def test_kikuchipy_workflow_wrappers_normalize_hough_and_refinement_results() -> None:
     crystal, specimen, phase = make_phase()
 
