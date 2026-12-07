@@ -372,3 +372,15 @@ def test_the_bundled_math_font_is_shipped_with_its_licence() -> None:
     assert "SIL OPEN FONT LICENSE" in (fonts / "STIX-Two-Math-OFL.txt").read_text(encoding="utf-8")
     stylesheet = (fonts.parent / "app.css").read_text(encoding="utf-8")
     assert 'url("fonts/stix-two-math.woff2")' in stylesheet
+
+
+def test_installed_docs_check_refuses_a_source_checkout() -> None:
+    """The wheel check must not pass by reading the checkout's own docs."""
+
+    from scripts.check_installed_docs import _source_tree_of, check
+
+    repo_root = Path(__file__).resolve().parents[2]
+    assert _source_tree_of(repo_root / "src" / "pytex" / "__init__.py") == repo_root
+    assert _source_tree_of(Path("/opt/env/lib/python3.12/site-packages/pytex/__init__.py")) is None
+    (problem,) = check()
+    assert "imported from the checkout" in problem

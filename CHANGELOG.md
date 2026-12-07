@@ -11,6 +11,16 @@ downstream analyses depend on them.
 
 ## [Unreleased]
 
+### Added
+
+- The release workflow publishes only after a `verify-distribution` job builds
+  the documentation bundle and the wheel, installs the wheel in a clean
+  environment and runs `scripts/check_installed_docs.py` from outside the
+  checkout. The script checks that the installed PyTex resolves its bundled
+  docs, serves `/api/health` with its own version, the manifest, the docs index,
+  a theory page and the vendored MathJax, and that no page loads a network
+  asset. Before, the offline-docs unit test skipped when the bundle was absent.
+
 ### Fixed
 
 - CTF and ANG files that begin with a UTF-8 byte-order mark, as Oxford AZtec

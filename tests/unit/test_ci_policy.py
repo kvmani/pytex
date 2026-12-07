@@ -90,3 +90,26 @@ def test_the_policy_is_documented_where_contributors_look() -> None:
     assert "started by hand only" in agents
     assert "manual only" in strategy
     assert "macOS is\nnot a CI platform" in strategy or "macOS is not a CI platform" in strategy
+
+
+def test_a_release_is_published_only_after_its_wheel_serves_offline_docs() -> None:
+    """The release gate added after the 2026-12-06 review.
+
+    The offline-asset unit test skips when the documentation bundle is absent,
+    so only a check against the built, installed wheel proves that a released
+    PyTex serves its documentation on an air-gapped host.
+    """
+
+    import yaml
+
+    document = yaml.safe_load((WORKFLOWS / "release.yml").read_text(encoding="utf-8"))
+    jobs = document["jobs"]
+    assert jobs["publish"].get("needs") == "verify-distribution"
+    commands = "\n".join(step.get("run", "") for step in jobs["verify-distribution"]["steps"])
+    for required in (
+        "scripts/build_docs_bundle.py",
+        "python -m build --wheel",
+        "pip install dist/*.whl",
+        "scripts/check_installed_docs.py",
+    ):
+        assert required in commands, f"verify-distribution no longer runs {required!r}"

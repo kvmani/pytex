@@ -5,7 +5,7 @@ current enough that work can resume after an interrupted agent session without r
 history. Governed by the cardinal rule in `AGENTS.md`: ledger plus commit-and-push to `main`
 after every substantial increment.
 
-## Review follow-up: scaling, phase matching, release docs check (2026-12-07, Claude, in progress)
+## Review follow-up: scaling, phase matching, measured screening, release docs check (2026-12-07, Claude, complete)
 
 Claude (cloud session) re-evaluated the 6 December Codex review of baseline `34854f9`
 against `f9a266a`. Findings 1 (orix orientation direction, reciprocal basis) and 2 (real orix
@@ -93,6 +93,49 @@ parents share variants, so clusters merge across Σ3 and their estimate lands be
 voting loses the pixel-level evidence AZtecCrystal and MTEX use; the child segmentation
 threshold. Recorded in the phase-transformation validation matrix. Parent reconstruction stays
 experimental and makes no measured-validation claim.
+
+Commit `79f80d7`.
+
+**Step 4: installed-wheel documentation gate for releases (landed).** `release.yml` gains a
+`verify-distribution` job, and `publish` now `needs` it. The job installs `.[dev,docs]` and
+`build`, renders the bundle (`build_docs_bundle.py --clean`), builds the wheel, installs it into
+a fresh venv and runs `scripts/check_installed_docs.py` from `RUNNER_TEMP`. The script refuses a
+checkout import, requires `docs_root()` to resolve to the bundle inside the package with
+`PYTEX_DOCS_ROOT` unset, starts the installed server on a free port, checks `/api/health`
+reports the installed version, fetches `/api/manifest`, `/docs/`, two theory pages and the
+vendored MathJax, and scans every bundled page for network-loaded assets. The job is PyTex's
+own addition to the shared `ml_server_deploy` release template; the template's steps are
+unchanged, and the header comment says so. If the platform wants the gate in every component,
+the template in `ml_server_deploy` is the place (not done here: outside this repository).
+`test_ci_policy.py` now pins the `needs` and the four commands, and `test_release_metadata.py`
+checks that the script refuses a checkout. Local run of the job's exact steps: the bundle built
+with zero Sphinx warnings (595 files, 86.2 MB, 37 notebooks executed); the 49.7 MB
+`pytex-0.13.0` wheel installed into a clean Python 3.13 venv served 324 pages offline (6 routes
+plus health). Negative control: with the installed `static/docs` removed the script failed;
+against the checkout it refused. With the bundle present the offline-asset test in
+`test_app_server.py` ran instead of skipping (312 server, release and CI-policy tests passed).
+The generated bundle, wheel and caches were deleted afterwards. The hosted workflow was not
+started (CI runs only on request).
+
+**Quality scorecard (Claude, 2026-12-07, at `79f80d7`).** Scores out of 10, judged from the code
+and the evidence in this session (212 source files, 172.5k lines; 195 test files, 67.3k lines;
+9,369 tests at 92.47 % line coverage on `34854f9`; 55 theory notes, 23 algorithm pages, 37
+executed notebooks, 34 live worked examples, 63 SVG figures; 137 `describe()` surfaces).
+
+| Aspect | Score | Evidence |
+| --- | --- | --- |
+| Scientific scope and worth | 8.5 | Texture, EBSD, OR analysis, XRD, TEM, Kikuchi and FIB on one frame/symmetry model |
+| Correctness discipline | 7.5 | Explicit conventions and construction-time invariants; yet adapter and reader boundaries kept yielding defects (orix direction, reciprocal basis, list-position phase binding, BOM, duplicate phase names) |
+| External validation | 5 | Analytic and synthetic checks are strong; MTEX parity mostly "foundational"; the first measured reconstruction test failed |
+| Innovation | 7.5 | Explainable `describe()` results, registry-governed notation and symbols, equal-volume charts, OR dossiers, offline workbench; core algorithms are established methods |
+| Teaching value | 8.5 | Executed notebooks, cited theory notes, worked examples computed live, workbench |
+| Documentation | 8.5 | Zero-warning Sphinx, executable examples, cited sources; volume makes navigation hard |
+| Code quality | 7 | Ruff and mypy clean, frozen dataclasses; 4–5k-line modules, duplicated private helpers (two removed today), private helpers imported across modules |
+| Tests | 8 | High coverage, warnings as errors, policy tests; coverage did not catch semantic adapter bugs, memory scaling or real vendor-file quirks |
+| Performance and scaling | 6.5 | Blocked core reductions; two unbounded paths fixed today; no benchmark or memory lane |
+| Interoperability | 6.5 | orix, KikuchiPy, diffsims, vendor formats; real AZtec files failed until today |
+| Process and reproducibility | 9 | Ledger, provenance, manifests and schemas, CI policy tests; the ledger is very long |
+| **Overall** | **7.5** | Ready for teaching and for analytic or synthetic research workflows; not yet for measured parent-reconstruction claims |
 
 **Next, for parent reconstruction (highest scientific priority, OR flagship).** Register the
 child and measured maps (both cover ~52 × 43 µm), label each child pixel with its measured
