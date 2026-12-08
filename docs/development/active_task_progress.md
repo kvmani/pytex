@@ -144,6 +144,30 @@ parents, and whether they cross a Σ3 boundary; (2) the effect of the child segm
 threshold; (3) pixel- or variant-graph voting. Report measured-parent recovery and AZtecCrystal
 agreement separately, per pixel, before claiming anything.
 
+**Collins GOI registration checkpoint (2026-12-08, Codex Cloud).**
+The verified Collins inputs were absent from the authorized project locations
+in this workspace. No new measured comparison ran. The benchmark script now
+takes optional independent landmarks for each reference, fits and reports a
+physical translation and its residuals, and maps indexed child centres into
+occupied reference cells using the declared X and Y steps. Reports keep
+measured-parent recovery and AZtecCrystal agreement separate. Each includes
+overlap and scored-point counts, partition precision and recall, and angular
+mean, median and 95th percentile. The original orientation-only screen is
+still available.
+
+Planted tests verified unequal steps, separate translations, residuals, holes,
+field edges, split and merge accounting, and undefined scores when there is
+no jointly scored point. A synthetic CTF invocation passed in both modes,
+with the registered output reporting five of six scored points against the
+coarse parent map and six against the external map. 91 targeted tests, Ruff,
+mypy on 212 files, repository integrity, and strict Sphinx passed.
+
+Resume with the three verified Collins GOI maps and independently identified
+spatial landmarks. Reproduce the orientation-only screen, check registration
+and uncertainty, and score measured-parent recovery, the four annotated twin
+boundaries, and AZtecCrystal agreement. Include left-edge sensitivity with
+fixed reconstruction settings. The measured target and MTEX parity remain open.
+
 ## Research and teaching review (2026-12-05, blocked on external validation)
 
 Codex is reviewing PyTex on main, starting at commit `4cc4bbe7`. Resume from the

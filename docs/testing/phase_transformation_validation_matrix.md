@@ -108,6 +108,41 @@ MTEX vote with pixels or variant graphs; and the 3° child segmentation may
 merge variants or split blocks. Until this is resolved, parent reconstruction
 stays experimental and claims no measured-data validation.
 
+### Registered comparison procedure
+
+The benchmark script accepts an optional registration file:
+
+```bash
+python scripts/screen_measured_parent_reconstruction.py "<GOI folder>" --registration landmarks.json
+```
+
+Supply a JSON object with one entry named `measured_parent` and another named
+`external_agreement`. Each entry has paired `child_landmarks_um` and
+`reference_landmarks_um` arrays of physical `[x, y]` coordinates. Identify
+matching landmarks from independent spatial evidence and verify axes, units
+and the specimen orientation convention before fitting. Record the landmark
+provenance with the benchmark. The script fits a reference-to-child
+translation from those coordinates and reports every landmark residual in
+micrometres for each fit. This model requires common axes and permits an
+offset. Rotation, distortion, or uncertain landmarks require independent
+resolution before scoring the field.
+
+Each indexed child centre is sampled in the containing physical reference
+cell using that reference's X and Y steps. Cells are half-open on the positive
+edges. Outside positions and missing cells are excluded. The output reports
+the indexed child count, reference overlap and jointly scored points for each
+comparison. Partition precision and recall use same-parent pixel pairs among
+the jointly scored points, so arbitrary grain numbering has no effect.
+Angular mean, median and 95th percentile compare the reconstructed and
+reference grain means paired by registered location, with one sample per
+jointly scored point. Undefined metrics are emitted as JSON `null`.
+
+The method was checked using planted translations, unequal steps, a missing
+cell, and known split and merge cases. No new measured comparison was run.
+The four annotated twin boundaries and sensitivity to a documented left-edge
+exclusion still require the source maps and the spatial evidence. The
+orientation-only screening result above remains the measured evidence.
+
 ## Current Posture
 
 PyTex now has explicit transformation primitives, a dedicated manifest contract, named literature

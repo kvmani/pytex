@@ -25,15 +25,21 @@ and their disorientations, which measure external agreement. Then PyTex's
 grain-graph reconstruction from the child map with nominal Kurdjumov-Sachs and
 Nishiyama-Wassermann relationships, and with a relationship refined from the
 child boundaries, each compared with the nearest measured and AZtecCrystal
-parent grain. The comparison is by orientation only: the maps are not
-registered pixel to pixel, so it bounds orientation recovery and says nothing
-yet about parent grain shapes.
+parent grain. This nearest-orientation screen does not establish grain shapes.
+The optional ``--registration`` JSON supplies independently identified pairs
+of child and reference landmarks (physical X/Y coordinates in micrometres)
+for ``measured_parent`` and ``external_agreement``. Each entry contains
+``child_landmarks_um`` and ``reference_landmarks_um`` arrays. The additional
+output reports translation residuals, overlap, assignment agreement, and
+orientation differences separately for each reference.
 """
 
 from __future__ import annotations
 
 import argparse
-from collections.abc import Callable, Sequence
+import json
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
@@ -51,6 +57,7 @@ from pytex import (
 )
 from pytex.adapters import read_ctf
 from pytex.core import OrientationRelationship
+from pytex.ebsd import GrainGraph, GrainSegmentation
 from pytex.experimental import reconstruct_parent_grains_from_graph
 from pytex.experimental.or_refinement import refine_orientation_relationship_from_boundaries
 
@@ -101,13 +108,13 @@ def phase_map(path: Path, phase_id: int, phase: Phase) -> CrystalMap:
     )
 
 
-def largest_grains(crystal_map: CrystalMap, label: str, top: int = 3) -> list[Orientation]:
+def largest_grains(
+    segmentation: GrainSegmentation, means: Mapping[int, Orientation], label: str, top: int = 3
+) -> list[Orientation]:
     """Mean orientations of the largest grains at a 5 degree threshold."""
 
-    segmentation = crystal_map.segment_grains(max_misorientation_deg=5.0)
     labels = np.asarray(segmentation.labels)
     ids, counts = np.unique(labels, return_counts=True)
-    means = segmentation.grain_mean_orientations()
     grains = []
     for index in np.argsort(counts)[::-1][:top]:
         print(f"  {label} grain {int(ids[index])}: {counts[index] / labels.size:.1%} of points")
@@ -122,18 +129,119 @@ def disorientation_deg(left: Orientation, right: Orientation) -> float:
     return float(np.degrees(pair[0, 0]))
 
 
+@dataclass(frozen=True)
+class RegisteredReference:
+    """One reference sampled on indexed child points, with -1 for missing cells."""
+
+    labels: np.ndarray
+    orientations: Mapping[int, Orientation]
+    translation_um: np.ndarray
+    landmark_residuals_um: np.ndarray
+
+
+def register_reference(
+    child_coordinates: np.ndarray,
+    reference: GrainSegmentation,
+    orientations: Mapping[int, Orientation],
+    *,
+    child_landmarks_um: Sequence[Sequence[float]],
+    reference_landmarks_um: Sequence[Sequence[float]],
+) -> RegisteredReference:
+    """Fit reference-to-child translation and sample occupied physical cells.
+
+    The landmarks must be identified using spatial evidence. Both maps must
+    already share axes, units and specimen-orientation conventions.
+    """
+
+    child_landmarks = np.asarray(child_landmarks_um, dtype=float)
+    reference_landmarks = np.asarray(reference_landmarks_um, dtype=float)
+    if (
+        child_landmarks.shape != reference_landmarks.shape
+        or child_landmarks.ndim != 2
+        or child_landmarks.shape[1] != 2
+        or not np.all(np.isfinite(child_landmarks))
+        or not np.all(np.isfinite(reference_landmarks))
+        or np.unique(child_landmarks, axis=0).shape[0] < 2
+        or np.unique(reference_landmarks, axis=0).shape[0] < 2
+    ):
+        raise ValueError("Provide at least two distinct, paired finite X/Y landmarks per map.")
+    offsets = child_landmarks - reference_landmarks
+    translation = offsets.mean(axis=0)
+    residuals = np.linalg.norm(offsets - translation, axis=1)
+
+    crystal_map = reference.crystal_map
+    steps = crystal_map.step_sizes
+    if steps is None or len(steps) != 2 or not np.all(np.isfinite(steps)) or min(steps) <= 0:
+        raise ValueError("Registered scoring requires two finite positive reference scan steps.")
+    coordinates = crystal_map.coordinates
+    origin = coordinates.min(axis=0)
+    lattice = (coordinates - origin) / steps
+    reference_cells = np.rint(lattice).astype(np.int64)
+    if not np.allclose(lattice, reference_cells, atol=1e-5, rtol=0):
+        raise ValueError("Reference points must lie on the declared rectangular lattice.")
+    cell_labels = dict(zip(map(tuple, reference_cells), reference.labels, strict=True))
+    if len(cell_labels) != len(reference.labels):
+        raise ValueError("Reference has duplicate lattice cells.")
+
+    # A point belongs to its containing half-open reference cell. A hole has
+    # no label, even when a different indexed cell is nearby.
+    child_lattice = (child_coordinates - translation - origin) / steps
+    child_cells = np.floor(child_lattice + 0.5).astype(np.int64)
+    labels = np.array([cell_labels.get(tuple(cell), -1) for cell in child_cells], dtype=np.int64)
+    return RegisteredReference(labels, orientations, translation, residuals)
+
+
+def _same_label_pairs(counts: np.ndarray) -> int:
+    return int(np.sum(counts * (counts - 1) // 2))
+
+
+def score_reference(
+    labels: np.ndarray, orientations: Mapping[int, Orientation], reference: RegisteredReference
+) -> dict:
+    """Score label partitions and orientation differences on the indexed overlap."""
+
+    if labels.ndim != 1 or labels.shape != reference.labels.shape:
+        raise ValueError("Predicted and registered labels must align to the same child points.")
+    reference_covered = reference.labels >= 0
+    scored = reference_covered & (labels >= 0)
+    predicted, observed = labels[scored], reference.labels[scored]
+    pairs, counts = np.unique(np.column_stack((predicted, observed)), axis=0, return_counts=True)
+    common_pairs = _same_label_pairs(counts)
+    predicted_pairs = _same_label_pairs(np.unique(predicted, return_counts=True)[1])
+    reference_pairs = _same_label_pairs(np.unique(observed, return_counts=True)[1])
+    angles = np.repeat(
+        [disorientation_deg(orientations[a], reference.orientations[b]) for a, b in pairs], counts
+    )
+    return {
+        "indexed_child_points": int(labels.size),
+        "reference_overlap_points": int(reference_covered.sum()),
+        "scored_points": int(scored.sum()),
+        "partition_pair_precision": common_pairs / predicted_pairs if predicted_pairs else None,
+        "partition_pair_recall": common_pairs / reference_pairs if reference_pairs else None,
+        "orientation_difference_deg": (
+            {
+                "mean": float(angles.mean()),
+                "median": float(np.median(angles)),
+                "p95": float(np.percentile(angles, 95)),
+            }
+            if angles.size else None
+        ),
+    }
+
+
 def report_reconstruction(
     label: str,
-    graph: object,
+    graph: GrainGraph,
     labels: np.ndarray,
     relationship: OrientationRelationship,
     tolerances: Sequence[float],
     measured: list[Orientation],
     external: list[Orientation],
+    references: Mapping[str, RegisteredReference],
 ) -> None:
     for tolerance in tolerances:
         result = reconstruct_parent_grains_from_graph(
-            graph,  # type: ignore[arg-type]
+            graph,
             relationship,
             tolerance_deg=tolerance,
         )
@@ -161,18 +269,36 @@ def report_reconstruction(
         )
         for row in rows:
             print(f"      {row}")
+        if references:
+            orientations = {
+                int(parent): result.parent_orientations[int(parent)] for parent in parents
+            }
+            scores = {
+                name: score_reference(pixel_parent, orientations, reference)
+                for name, reference in references.items()
+            }
+            print(f"    Registered scores {json.dumps(scores)}")
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("goi_folder", type=Path, help="The unpacked '1. EBSD/Surface/GOI' folder.")
+    parser.add_argument("--registration", type=Path, help="Paired physical X/Y landmarks JSON.")
     args = parser.parse_args(argv)
     folder: Path = args.goi_folder
 
     print("== Measured austenite")
-    measured = largest_grains(phase_map(folder / MEASURED, 1, AUSTENITE), "measured")
+    measured_seg = phase_map(folder / MEASURED, 1, AUSTENITE).segment_grains(
+        max_misorientation_deg=5.0
+    )
+    measured_means = measured_seg.grain_mean_orientations()
+    measured = largest_grains(measured_seg, measured_means, "measured")
     print("== AZtecCrystal reconstruction")
-    external = largest_grains(phase_map(folder / EXTERNAL, 3, AUSTENITE), "AZtecCrystal")
+    external_seg = phase_map(folder / EXTERNAL, 3, AUSTENITE).segment_grains(
+        max_misorientation_deg=5.0
+    )
+    external_means = external_seg.grain_mean_orientations()
+    external = largest_grains(external_seg, external_means, "AZtecCrystal")
     print("== External agreement (degrees)")
     for index, grain in enumerate(external):
         nearest = min(disorientation_deg(grain, m) for m in measured)
@@ -180,6 +306,18 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     print("== PyTex reconstruction from the child map")
     child = phase_map(folder / CHILD, 2, FERRITE)
+    references: dict[str, RegisteredReference] = {}
+    if args.registration is not None:
+        landmarks = json.loads(args.registration.read_text(encoding="utf-8"))
+        for name, reference, means in (
+            ("measured_parent", measured_seg, measured_means),
+            ("external_agreement", external_seg, external_means),
+        ):
+            matched = register_reference(child.coordinates, reference, means, **landmarks[name])
+            references[name] = matched
+            shift = matched.translation_um.tolist()
+            print(f"  {name} reference-to-child translation (um): {shift}")
+            print(f"  {name} landmark residuals (um): {matched.landmark_residuals_um.tolist()}")
     segmentation = child.segment_grains(max_misorientation_deg=3.0)
     graph = segmentation.grain_graph()
     labels = np.asarray(segmentation.labels)
@@ -193,7 +331,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     }
     for label, builder in builders.items():
         relationship = builder(parent_phase=AUSTENITE, child_phase=FERRITE)
-        report_reconstruction(label, graph, labels, relationship, tolerances, measured, external)
+        report_reconstruction(
+            label, graph, labels, relationship, tolerances, measured, external, references
+        )
 
     # Refine from boundaries the nominal KS reconstruction places inside one parent.
     ks = OrientationRelationship.from_kurdjumov_sachs_correspondence(
@@ -217,7 +357,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         f" deg, rotation update {refinement.rotation_update_deg:.2f} deg"
     )
     report_reconstruction(
-        "refined", graph, labels, refinement.relationship, tolerances, measured, external
+        "refined",
+        graph,
+        labels,
+        refinement.relationship,
+        tolerances,
+        measured,
+        external,
+        references,
     )
     return 0
 
