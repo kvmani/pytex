@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from pytex._schema import schema_path
 from pytex._version import __version__
 from pytex.core import (
     AcquisitionGeometry,
@@ -1025,55 +1026,51 @@ def validate_transformation_manifest(payload: dict[str, Any]) -> None:
     TransformationManifest(**payload)
 
 
-def _schema_path(filename: str) -> Path:
-    return Path(__file__).resolve().parents[3] / "schemas" / filename
-
-
 def experiment_manifest_schema_path() -> Path:
     """Path to the JSON schema for experiment manifests.
     """
 
-    return _schema_path("experiment_manifest.schema.json")
+    return schema_path("experiment_manifest.schema.json")
 
 
 def benchmark_manifest_schema_path() -> Path:
     """Path to the JSON schema for benchmark manifests.
     """
 
-    return _schema_path("benchmark_manifest.schema.json")
+    return schema_path("benchmark_manifest.schema.json")
 
 
 def validation_manifest_schema_path() -> Path:
     """Path to the JSON schema for validation manifests.
     """
 
-    return _schema_path("validation_manifest.schema.json")
+    return schema_path("validation_manifest.schema.json")
 
 
 def workflow_result_manifest_schema_path() -> Path:
     """Path to the JSON schema for workflow-result manifests.
     """
 
-    return _schema_path("workflow_result_manifest.schema.json")
+    return schema_path("workflow_result_manifest.schema.json")
 
 
 def transformation_manifest_schema_path() -> Path:
     """Path to the JSON schema for transformation manifests.
     """
 
-    return _schema_path("transformation_manifest.schema.json")
+    return schema_path("transformation_manifest.schema.json")
 
 
 def composite_saed_manifest_schema_path() -> Path:
     """Path of the schema validating `pytex.diffraction.export` manifests."""
 
-    return _schema_path("composite_saed_manifest.schema.json")
+    return schema_path("composite_saed_manifest.schema.json")
 
 
 def measured_saed_pattern_schema_path() -> Path:
     """Path of the schema validating measured-pattern YAML files."""
 
-    return _schema_path("measured_saed_pattern.schema.json")
+    return schema_path("measured_saed_pattern.schema.json")
 
 
 def _read_manifest(path: str | Path) -> dict[str, Any]:

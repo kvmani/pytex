@@ -384,3 +384,12 @@ def test_installed_docs_check_refuses_a_source_checkout() -> None:
     assert _source_tree_of(Path("/opt/env/lib/python3.12/site-packages/pytex/__init__.py")) is None
     (problem,) = check()
     assert "imported from the checkout" in problem
+
+
+def test_schema_resources_are_packaged_and_readable() -> None:
+    from scripts.check_installed_docs import check_schemas
+
+    settings = tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))["tool"]["setuptools"]
+    assert settings["package-dir"]["pytex._schemas"] == "schemas"
+    assert "*.schema.json" in settings["package-data"]["pytex._schemas"]
+    assert check_schemas(REPO_ROOT / "schemas") == []

@@ -124,3 +124,46 @@ def test_property_threshold_mask_requires_a_bound() -> None:
     crystal_map = _single_phase_map({"ci": np.array([0.1, 0.6, 0.9, 0.2])})
     with pytest.raises(ValueError, match="minimum/maximum"):
         crystal_map.property_threshold_mask("ci")
+
+
+def _irregular_scan(points: np.ndarray) -> CrystalMap:
+    crystal, specimen = _frames()
+    orientations = OrientationSet.from_quaternions(
+        np.tile([1., 0., 0., 0.], (len(points), 1)),
+        crystal_frame=crystal,
+        specimen_frame=specimen,
+    )
+    return CrystalMap(coordinates=points, orientations=orientations, map_frame=specimen)
+
+
+@pytest.mark.parametrize("dimensions", [2, 3])
+@pytest.mark.parametrize("radius", [None, 1e-15, 0.4, np.sqrt(2)])
+def test_radius_graph_matches_dense_reference(dimensions: int, radius: float | None) -> None:
+    points = np.random.default_rng(24).random((57, dimensions))
+    points[0:3] = 0
+    points[3] = 1e-13
+    points[4, :2] = 1
+    points[4, 2:] = 0
+    graph = _irregular_scan(points).neighbor_graph(connectivity=8, max_distance=radius)
+    dense = np.linalg.norm(points[:, None] - points[None, :], axis=2)
+    expected = radius if radius is not None else dense[dense > 1e-12].min() * np.sqrt(2) + 1e-9
+    pairs = np.argwhere(np.triu(dense <= expected, k=1))
+    assert graph.max_distance == expected
+    np.testing.assert_array_equal(graph.pairs, pairs)
+    np.testing.assert_array_equal(graph.distances, dense[tuple(pairs.T)])
+
+
+def test_radius_graph_handles_empty_edges_and_coincident_points() -> None:
+    scan = _irregular_scan(np.zeros((3, 2)))
+    with pytest.raises(ValueError, match="distinct coordinates"):
+        scan.neighbor_graph()
+    isolated = _irregular_scan(np.eye(2)).neighbor_graph(max_distance=0.1)
+    assert isolated.pairs.shape == (0, 2)
+
+
+def test_sparse_radius_graph_storage_scales_with_edges() -> None:
+    n = 30_000
+    scan = _irregular_scan(np.column_stack((np.arange(n), np.zeros(n))))
+    graph = scan.neighbor_graph(connectivity=4)
+    np.testing.assert_array_equal(graph.pairs, np.column_stack((np.arange(n - 1), np.arange(1, n))))
+    assert graph.distances.nbytes + graph.pairs.nbytes <= 24 * n

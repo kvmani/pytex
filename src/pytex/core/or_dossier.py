@@ -48,6 +48,7 @@ from typing import Any
 
 import numpy as np
 
+from pytex._schema import schema_path
 from pytex.core.lattice import CrystalDirection, CrystalPlane, MillerIndex, Phase
 from pytex.core.miller import canonicalize_sign
 from pytex.core.notation import (
@@ -105,7 +106,7 @@ _CITATION_MORITO = (
 def or_dossier_schema_path() -> Path:
     """Path to the JSON schema the dossier's ``to_json()`` is written against."""
 
-    return Path(__file__).resolve().parents[3] / "schemas" / "or_dossier.schema.json"
+    return schema_path("or_dossier.schema.json")
 
 
 def _matrix_rows(values: Any) -> list[list[float]]:

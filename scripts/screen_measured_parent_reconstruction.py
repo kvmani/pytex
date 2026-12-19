@@ -31,7 +31,9 @@ of child and reference landmarks (physical X/Y coordinates in micrometres)
 for ``measured_parent`` and ``external_agreement``. Each entry contains
 ``child_landmarks_um`` and ``reference_landmarks_um`` arrays. The additional
 output reports translation residuals, overlap, assignment agreement, and
-orientation differences separately for each reference.
+orientation differences separately for each reference. Set each entry's
+optional quality_limits before scoring. Without limits the results remain
+unqualified diagnostics.
 """
 
 from __future__ import annotations
@@ -39,7 +41,7 @@ from __future__ import annotations
 import argparse
 import json
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from pathlib import Path
 
 import numpy as np
@@ -130,6 +132,24 @@ def disorientation_deg(left: Orientation, right: Orientation) -> float:
 
 
 @dataclass(frozen=True)
+class QualityLimits:
+    """Independent criteria for registration fit and scored support."""
+
+    max_residual_um: float
+    min_overlap_fraction: float
+    min_assignment_fraction: float
+
+    def __post_init__(self) -> None:
+        for value in asdict(self).values():
+            if type(value) not in (int, float) or not np.isfinite(value):
+                raise ValueError("Quality limits must be finite numbers.")
+        if self.max_residual_um < 0:
+            raise ValueError("max_residual_um must be nonnegative.")
+        if not (0 < self.min_overlap_fraction <= 1 and 0 < self.min_assignment_fraction <= 1):
+            raise ValueError("Coverage limits must lie in (0, 1].")
+
+
+@dataclass(frozen=True)
 class RegisteredReference:
     """One reference sampled on indexed child points, with -1 for missing cells."""
 
@@ -137,6 +157,7 @@ class RegisteredReference:
     orientations: Mapping[int, Orientation]
     translation_um: np.ndarray
     landmark_residuals_um: np.ndarray
+    quality_limits: QualityLimits | None = None
 
 
 def register_reference(
@@ -146,6 +167,7 @@ def register_reference(
     *,
     child_landmarks_um: Sequence[Sequence[float]],
     reference_landmarks_um: Sequence[Sequence[float]],
+    quality_limits: Mapping[str, float] | None = None,
 ) -> RegisteredReference:
     """Fit reference-to-child translation and sample occupied physical cells.
 
@@ -188,7 +210,8 @@ def register_reference(
     child_lattice = (child_coordinates - translation - origin) / steps
     child_cells = np.floor(child_lattice + 0.5).astype(np.int64)
     labels = np.array([cell_labels.get(tuple(cell), -1) for cell in child_cells], dtype=np.int64)
-    return RegisteredReference(labels, orientations, translation, residuals)
+    limits = QualityLimits(**quality_limits) if quality_limits is not None else None
+    return RegisteredReference(labels, orientations, translation, residuals, limits)
 
 
 def _same_label_pairs(counts: np.ndarray) -> int:
@@ -212,10 +235,36 @@ def score_reference(
     angles = np.repeat(
         [disorientation_deg(orientations[a], reference.orientations[b]) for a, b in pairs], counts
     )
+    overlap_count = int(reference_covered.sum())
+    scored_count = int(scored.sum())
+    overlap = overlap_count / labels.size if labels.size else None
+    assignment = scored_count / overlap_count if overlap_count else None
+    residual = float(np.max(reference.landmark_residuals_um))
+    limits = reference.quality_limits
+    flags = []
+    if not scored_count:
+        flags.append("no_scored_points")
+    if limits is None:
+        flags.append("limits_unspecified")
+    else:
+        if not np.isfinite(residual) or residual > limits.max_residual_um:
+            flags.append("excess_landmark_residual")
+        if overlap is None or overlap < limits.min_overlap_fraction:
+            flags.append("low_reference_overlap")
+        if assignment is None or assignment < limits.min_assignment_fraction:
+            flags.append("low_assignment_coverage")
     return {
+        "support": {
+            "reference_overlap_fraction": overlap,
+            "assigned_fraction_of_overlap": assignment,
+            "max_residual_um": residual,
+            "quality_limits": asdict(limits) if limits is not None else None,
+            "qualified": not flags,
+            "flags": flags,
+        },
         "indexed_child_points": int(labels.size),
-        "reference_overlap_points": int(reference_covered.sum()),
-        "scored_points": int(scored.sum()),
+        "reference_overlap_points": overlap_count,
+        "scored_points": scored_count,
         "partition_pair_precision": common_pairs / predicted_pairs if predicted_pairs else None,
         "partition_pair_recall": common_pairs / reference_pairs if reference_pairs else None,
         "orientation_difference_deg": (

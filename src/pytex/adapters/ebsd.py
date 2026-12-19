@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from pytex._schema import schema_path
 from pytex._version import __version__
 from pytex.core.conventions import PYTEX_CANONICAL_CONVENTIONS
 from pytex.core.frames import ReferenceFrame
@@ -299,7 +300,7 @@ def validate_ebsd_import_manifest(payload: dict[str, Any]) -> None:
 def manifest_schema_path() -> Path:
     """Path to the JSON schema for EBSD import manifests."""
 
-    return Path(__file__).resolve().parents[3] / "schemas" / "ebsd_import_manifest.schema.json"
+    return schema_path("ebsd_import_manifest.schema.json")
 
 
 def read_ebsd_import_manifest(path: str | Path) -> EBSDImportManifest:

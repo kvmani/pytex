@@ -132,3 +132,33 @@ def test_cli_hrem_simulate_runs_the_pytex_multislice(
         "zone_axis_uvw": [1, 1, 0],
         "requested_thickness_angstrom": 15.0,
     }
+
+
+def test_manifest_cli_requires_real_inputs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from pytex import cli
+
+    monkeypatch.setattr(cli, "_repo_root", lambda: tmp_path)
+    parser = build_parser()
+
+    def validate(*paths: Path) -> int:
+        args = parser.parse_args(["validate", "manifests", *map(str, paths)])
+        return args.func(args)
+
+    assert validate() != 0
+    assert "Supply manifest files" in capsys.readouterr().err
+    folder = tmp_path / "benchmarks"
+    folder.mkdir()
+    assert validate() != 0
+    assert "No manifests found" in capsys.readouterr().err
+    repo = Path(__file__).resolve().parents[2]
+    valid = repo / "benchmarks/ebsd/foundation_benchmark_manifest.json"
+    assert validate(valid) == 0
+    assert validate(valid.parent) == 0
+    assert validate(valid, folder) != 0
+    invalid = folder / "invalid.json"
+    for data in ("{", "{}", '{"schema_id":"pytex.benchmark_manifest"}'):
+        invalid.write_text(data, encoding="utf-8")
+        assert validate(valid, invalid) != 0
+    assert "invalid.json" in capsys.readouterr().err

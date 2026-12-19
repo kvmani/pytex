@@ -122,9 +122,8 @@ def _cmd_validate_repo(_: argparse.Namespace) -> int:
     )
 
 
-def _cmd_validate_manifests(_: argparse.Namespace) -> int:
+def _cmd_validate_manifests(args: argparse.Namespace) -> int:
     repo_root = _repo_root()
-    manifest_paths = sorted((repo_root / "benchmarks").glob("**/*.json"))
     readers = {
         "pytex.benchmark_manifest": read_benchmark_manifest,
         "pytex.ebsd_import_manifest": read_ebsd_import_manifest,
@@ -133,14 +132,34 @@ def _cmd_validate_manifests(_: argparse.Namespace) -> int:
         "pytex.validation_manifest": read_validation_manifest,
         "pytex.workflow_result_manifest": read_workflow_result_manifest,
     }
-    for manifest_path in manifest_paths:
-        payload = json.loads(manifest_path.read_text(encoding="utf-8"))
-        schema_id = payload.get("schema_id")
-        reader = readers.get(schema_id)
-        if reader is None:
-            continue
-        reader(manifest_path)
-        print(manifest_path.relative_to(repo_root))
+    for source in args.paths or [repo_root / "benchmarks"]:
+        checked = 0
+        paths = sorted(source.rglob("*.json")) if source.is_dir() else [source]
+        for path in paths:
+            try:
+                payload = json.loads(path.read_text(encoding="utf-8"))
+                schema_id = payload.get("schema_id") if isinstance(payload, dict) else None
+                # The checkout includes a separate fixture audit beside its manifests.
+                if source.is_dir() and schema_id == "pytex.structure_import_fixture_audit":
+                    continue
+                reader = readers.get(schema_id) if isinstance(schema_id, str) else None
+                if reader is None:
+                    raise ValueError(f"unsupported manifest schema_id {schema_id!r}")
+                reader(path)
+            except (OSError, ValueError, TypeError, KeyError) as exc:
+                print(
+                    f"Cannot validate {path}: {exc}. Supply manifest files or a directory.",
+                    file=sys.stderr,
+                )
+                return 1
+            checked += 1
+            print(path if args.paths else path.relative_to(repo_root))
+        if not checked:
+            print(
+                f"No manifests found in {source}. Supply manifest files or a directory.",
+                file=sys.stderr,
+            )
+            return 1
     return 0
 
 
@@ -427,6 +446,10 @@ def build_parser() -> argparse.ArgumentParser:
     validate_manifests_parser = validate_subparsers.add_parser(
         "manifests",
         help="Read and validate benchmark and workflow manifests.",
+    )
+    validate_manifests_parser.add_argument(
+        "paths", nargs="*", type=Path,
+        help="Manifest files or directories of JSON manifests (default: checkout benchmarks).",
     )
     validate_manifests_parser.set_defaults(func=_cmd_validate_manifests)
 

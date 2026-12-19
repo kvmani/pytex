@@ -137,6 +137,17 @@ Angular mean, median and 95th percentile compare the reconstructed and
 reference grain means paired by registered location, with one sample per
 jointly scored point. Undefined metrics are emitted as JSON `null`.
 
+For each reference, specify a `quality_limits` object before examining results.
+Choose `max_residual_um` (nonnegative) from the registration uncertainty and
+`min_overlap_fraction` and `min_assignment_fraction` (both in (0, 1]) from the
+support required by the study. No cutoffs have been validated for Collins.
+The `support` record reports the maximum landmark residual, overlap divided by
+indexed child count and scored points divided by overlap, with null for a zero
+denominator. Missing limits, excessive residuals, inadequate fractions or no
+scored points leave `qualified` false and give diagnostic flags. Conditional
+scores remain available. Qualification concerns fit and coverage alone and
+cannot establish reconstruction accuracy or independent landmark provenance.
+
 The method was checked using planted translations, unequal steps, a missing
 cell, and known split and merge cases. No new measured comparison was run.
 The four annotated twin boundaries and sensitivity to a documented left-edge

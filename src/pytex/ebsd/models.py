@@ -10,6 +10,7 @@ import numpy as np
 from numpy.typing import ArrayLike
 from scipy.sparse import csr_matrix, triu
 from scipy.sparse.csgraph import connected_components
+from scipy.spatial import cKDTree
 
 from pytex.core._arrays import normalize_vector
 from pytex.core.acquisition import AcquisitionGeometry, CalibrationRecord, MeasurementQuality
@@ -206,21 +207,33 @@ def _disorientation_angles_from_relative_matrices(
     return _reduced_pair_disorientation_angles(relative_matrices, left_ops, right_ops)
 
 
-def _pairwise_distances(coordinates: np.ndarray) -> np.ndarray:
-    deltas = coordinates[:, None, :] - coordinates[None, :, :]
-    return np.asarray(np.linalg.norm(deltas, axis=2), dtype=np.float64)
-
-
-def _inferred_base_spacing(coordinates: np.ndarray, step_sizes: tuple[float, ...] | None) -> float:
-    if step_sizes is not None:
-        return float(min(step_sizes))
-    distances = _pairwise_distances(coordinates)
-    positive = distances[distances > 1e-12]
-    if positive.size == 0:
-        raise ValueError(
-            "CrystalMap requires at least two distinct coordinates for graph workflows."
-        )
-    return float(np.min(positive))
+def _inferred_base_spacing(tree: cKDTree) -> float:
+    """Smallest separation above the historical near-coincidence cutoff."""
+    # Duplicate coordinates change the number of returned edges, but never
+    # the smallest positive spacing. Avoid scanning all coincident rows.
+    unique = np.unique(tree.data, axis=0)
+    if len(unique) != tree.n:
+        tree = cKDTree(unique)
+    if tree.n > 1:
+        # Only the second neighbour is needed for ordinary scans. Expand one
+        # row at a time for near-coincident points to keep temporary storage linear.
+        nearest = tree.query(tree.data, k=2)[1][:, 1]
+        distances = np.linalg.norm(tree.data - tree.data[nearest], axis=1)
+        for index in np.flatnonzero(distances <= 1e-12):
+            count = 2
+            while count < tree.n:
+                count = min(count * 2, tree.n)
+                neighbors = tree.query(tree.data[index], k=count)[1]
+                offsets = tree.data[neighbors] - tree.data[index]
+                candidates = np.linalg.norm(offsets, axis=1)
+                valid = candidates[candidates > 1e-12]
+                if valid.size:
+                    distances[index] = valid.min()
+                    break
+        positive = distances[distances > 1e-12]
+        if positive.size:
+            return float(positive.min())
+    raise ValueError("CrystalMap requires at least two distinct coordinates for graph workflows.")
 
 
 def _vectorized_regular_grid_pairs(
@@ -1317,13 +1330,15 @@ class GrainSegmentation:
         return deviations
 
     def grain_mean_orientation(self, grain: Grain) -> Orientation:
-        """Symmetry-aware mean orientation of one grain's member points.
+        """Mean orientation using the grain phase and segmentation symmetry setting.
 
         Uses quaternion eigenvector averaging with per-member symmetry-branch
         selection; see :meth:`~pytex.core.orientation.OrientationSet.mean_orientation`.
         """
 
-        return self.crystal_map.orientations.subset(grain.member_indices).mean_orientation()
+        return self.crystal_map._same_phase_members(
+            grain.member_indices, symmetry_aware=self.symmetry_aware
+        ).mean_orientation()
 
     def grain_mean_orientations(self) -> dict[int, Orientation]:
         """Mean orientation of every grain, keyed by grain id."""
@@ -1335,7 +1350,9 @@ class GrainSegmentation:
 
         spreads: dict[int, float] = {}
         for grain in self.grains:
-            member_set = self.crystal_map.orientations.subset(grain.member_indices)
+            member_set = self.crystal_map._same_phase_members(
+                grain.member_indices, symmetry_aware=self.symmetry_aware
+            )
             mean = member_set.mean_orientation()
             angles = member_set.spread_angles_deg(
                 reference=mean,
@@ -2625,7 +2642,8 @@ class CrystalMap:
 
         A point is a wild spike when its minimum disorientation to every one of
         its same-phase neighbors exceeds ``threshold_deg``; such points are
-        overwritten with the symmetry-aware mean orientation of those neighbors.
+        overwritten with the mean orientation of those neighbors. The mean uses
+        the phase symmetry unless raw comparisons were requested.
         The map geometry, phase assignments, and property channels are preserved.
         """
 
@@ -2664,7 +2682,9 @@ class CrystalMap:
             return self
         for index in np.flatnonzero(spike_mask):
             neighbor_indices = np.asarray(adjacency[int(index)], dtype=np.int64)
-            neighbor_mean = self.orientations.subset(neighbor_indices).mean_orientation()
+            neighbor_mean = self._same_phase_members(
+                neighbor_indices, symmetry_aware=symmetry_aware
+            ).mean_orientation()
             quaternions[int(index)] = neighbor_mean.rotation.quaternion
         orientations = OrientationSet.from_quaternions(
             quaternions,
@@ -2690,6 +2710,19 @@ class CrystalMap:
             properties=cast("Mapping[str, np.ndarray]", self.properties) or None,
             provenance=self.provenance,
         )
+
+    def _same_phase_members(
+        self, indices: np.ndarray, *, symmetry_aware: bool
+    ) -> OrientationSet:
+        """Resolve a nonempty single-phase grain or neighborhood before averaging."""
+        members = self.orientations.subset(indices)
+        if not symmetry_aware:
+            return replace(members, symmetry=None, phase=None)
+        if self.phase_entries:
+            entry = self.phase_entry_for_index(int(indices[0]))
+            if entry is not None:
+                return replace(members, symmetry=entry.symmetry, phase=entry.phase)
+        return members
 
     def _same_phase_pair_mask(self, pairs: np.ndarray) -> np.ndarray:
         phase_ids = self.phase_id_array
@@ -3232,16 +3265,29 @@ class CrystalMap:
                     order=order,
                     mode="coordinate_lattice",
                 )
+        tree = cKDTree(self.coordinates)
         radius = max_distance
         if radius is None:
-            base_spacing = _inferred_base_spacing(self.coordinates, self.step_sizes)
+            base_spacing = (
+                float(min(self.step_sizes))
+                if self.step_sizes is not None
+                else _inferred_base_spacing(tree)
+            )
             radius_scale = float(order) * (np.sqrt(2.0) if resolved_connectivity == 8 else 1.0)
             radius = base_spacing * radius_scale + 1e-9
-        distances = _pairwise_distances(self.coordinates)
-        upper_mask = np.triu(np.ones_like(distances, dtype=bool), k=1)
-        pair_mask = upper_mask & (distances <= radius)
-        indices = np.column_stack(np.nonzero(pair_mask)).astype(np.int64)
-        pair_distances = np.asarray(distances[pair_mask], dtype=np.float64)
+        if not np.isfinite(radius) or radius <= 0:
+            raise ValueError("max_distance must be positive and finite.")
+        # A bounding cube includes exact-radius ties even when the tree's
+        # Euclidean rounding differs from NumPy. Restore row-major edge order.
+        candidates = tree.query_pairs(radius, p=np.inf, output_type="ndarray")
+        distances = np.linalg.norm(
+            self.coordinates[candidates[:, 0]] - self.coordinates[candidates[:, 1]], axis=1
+        )
+        keep = distances <= radius
+        indices = candidates[keep]
+        order_by_pair = np.lexsort((indices[:, 1], indices[:, 0]))
+        indices = indices[order_by_pair]
+        pair_distances = distances[keep][order_by_pair]
         return CoordinateNeighborGraph(
             pairs=indices,
             distances=pair_distances,
@@ -3458,11 +3504,7 @@ class CrystalMap:
         # allocates an (n, n) matrix, and members tied to within floating-point
         # noise resolve to the lowest index rather than to whatever the
         # summation order happened to produce.
-        members = self.orientations.subset(member_indices)
-        if symmetry_aware and self.phase_entries:
-            entry = self.phase_entry_for_index(int(member_indices[0]))
-            if entry is not None and members.symmetry is not entry.symmetry:
-                members = replace(members, symmetry=entry.symmetry, phase=entry.phase)
+        members = self._same_phase_members(member_indices, symmetry_aware=symmetry_aware)
         best = _disorientation_medoid_index(members, symmetry_aware=symmetry_aware)
         return int(member_indices[best])
 

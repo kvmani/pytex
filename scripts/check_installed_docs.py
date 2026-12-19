@@ -28,6 +28,7 @@ What it checks
    installed version, and ``/api/manifest``, the documentation index, a theory
    page and the vendored MathJax with HTTP 200.
 4. No served page loads a script, stylesheet or image from the network.
+5. Every public schema path resolves to a readable schema inside the wheel.
 """
 
 from __future__ import annotations
@@ -77,6 +78,31 @@ def _source_tree_of(package_file: Path) -> Path | None:
     return None
 
 
+def check_schemas(directory: Path) -> list[str]:
+    """Verify the public paths against the expected distribution directory."""
+    from pytex import adapters, core
+
+    errors = []
+    for resolve in (
+        adapters.manifest_schema_path,
+        adapters.benchmark_manifest_schema_path,
+        adapters.composite_saed_manifest_schema_path,
+        adapters.experiment_manifest_schema_path,
+        adapters.measured_saed_pattern_schema_path,
+        adapters.transformation_manifest_schema_path,
+        adapters.validation_manifest_schema_path,
+        adapters.workflow_result_manifest_schema_path,
+        core.or_dossier_schema_path,
+    ):
+        try:
+            path = resolve()
+            if path.parent != directory or "$schema" not in json.loads(path.read_text("utf-8")):
+                errors.append(f"Unexpected schema resource at {path}")
+        except (OSError, ValueError) as error:
+            errors.append(f"{resolve.__name__}: {error}")
+    return errors
+
+
 def check(*, allow_checkout: bool = False) -> list[str]:
     """Run every check and return the problems found (empty when all pass)."""
 
@@ -93,6 +119,9 @@ def check(*, allow_checkout: bool = False) -> list[str]:
             "wheel; run this script with the wheel environment's interpreter from "
             "outside the checkout."
         ]
+
+    if checkout is None:
+        problems.extend(check_schemas(Path(pytex.__file__).resolve().parent / "_schemas"))
 
     bundled = (STATIC_ROOT / "docs").resolve()
     resolved = docs_root()

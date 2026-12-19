@@ -133,17 +133,15 @@ plotting = []
 pytex = "pytex.cli:main"
 
 [tool.setuptools]
-package-dir = {"" = "src"}
+package-dir = {"" = "src", "pytex._schemas" = "schemas"}
 
 # The version has exactly one literal, in src/pytex/_version.py. setuptools reads
 # it statically, so the build never imports the package or its dependencies.
 [tool.setuptools.dynamic]
 version = {attr = "pytex._version.__version__"}
 
-[tool.setuptools.packages.find]
-where = ["src"]
-
 [tool.setuptools.package-data]
+"pytex._schemas" = ["*.schema.json"]
 "pytex" = ["py.typed"]
 # The frontend is the application. It must be inside the wheel, or an installed
 # PyTex serves a 500 from an empty static root.

@@ -488,3 +488,49 @@ def test_neighbor_graph_includes_diagonals_for_eight_connectivity() -> None:
     kam_8 = crystal_map.kernel_average_misorientation_deg(connectivity=8, symmetry_aware=False)
     assert kam_4[0, 0] == pytest.approx(0.0)
     assert kam_8[0, 0] > 0.0
+
+
+def _two_symmetries(angles: list[float]) -> CrystalMap:
+    crystal, specimen = _foundation()
+    cubic = SymmetrySpec.from_point_group("432", reference_frame=crystal)
+    triclinic = SymmetrySpec.identity(reference_frame=crystal)
+    orientations = OrientationSet.from_quaternions(
+        [Rotation.from_axis_angle([0, 0, 1], np.deg2rad(d)).quaternion for d in angles * 2],
+        crystal_frame=crystal,
+        specimen_frame=specimen,
+    )
+    n = len(angles)
+    return CrystalMap(
+        coordinates=np.column_stack((np.arange(2 * n), np.zeros(2 * n))),
+        orientations=orientations,
+        map_frame=specimen,
+        phase_entries=(CrystalMapPhase(7, "cubic", cubic), CrystalMapPhase(23, "tri", triclinic)),
+        phase_ids=[7] * n + [23] * n,
+        grid_shape=(1, 2 * n),
+        step_sizes=(1.0, 1.0),
+    )
+
+
+def test_grain_statistics_match_phase_selection_and_raw_control() -> None:
+    scan = _two_symmetries([0, 90])
+    grains = scan.segment_grains(max_misorientation_deg=95, connectivity=4)
+    assert grains.grain_orientation_spread_deg() == pytest.approx({0: 0, 1: 45}, abs=1e-9)
+    np.testing.assert_allclose(grains.gos_map_deg(), [[0, 0, 45, 45]], atol=1e-9)
+    for index, phase_id in enumerate((7, 23)):
+        phase = scan.select_phase(phase_id)
+        selected = phase.segment_grains(max_misorientation_deg=95, connectivity=4)
+        mean = grains.grain_mean_orientations()[index]
+        assert mean.symmetry == phase.orientations.symmetry
+        assert mean.distance_to(selected.grain_mean_orientations()[0]) < 1e-7
+        raw = phase.segment_grains(
+            max_misorientation_deg=95, connectivity=4, symmetry_aware=False
+        )
+        assert raw.grain_orientation_spread_deg()[0] == pytest.approx(45)
+
+
+def test_spike_replacement_uses_the_neighbors_phase_symmetry() -> None:
+    scan = _two_symmetries([0, 0, 35, 90, 90])
+    cleaned = scan.remove_wild_spikes(threshold_deg=20, connectivity=4)
+    angles = np.degrees(cleaned.orientations.to_axes_angles()[1])
+    np.testing.assert_allclose(angles[[2, 7]], [0, 45], atol=1e-7)
+    np.testing.assert_array_equal(cleaned.phase_ids, scan.phase_ids)

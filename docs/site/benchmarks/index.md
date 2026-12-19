@@ -31,6 +31,14 @@ pytex benchmarks inventory
 pytex validate manifests
 ```
 
+With an installed wheel, supply one or more manifest files or directories.
+For example, if you copied the EBSD benchmarks into the current directory, run
+`pytex validate manifests foundation_benchmark_manifest.json`. Each directory
+is searched recursively for JSON files. Directory scans omit the separate
+structure fixture audit. Missing inputs, empty searches, unsupported manifests
+and invalid records return a nonzero exit code. The default search uses the
+source checkout's benchmarks. JSON schema helpers also work in the wheel.
+
 ## Related Material
 
 - {doc}`../validation/index`

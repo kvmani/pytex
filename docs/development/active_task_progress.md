@@ -5,6 +5,32 @@ current enough that work can resume after an interrupted agent session without r
 history. Governed by the cardinal rule in `AGENTS.md`: ledger plus commit-and-push to `main`
 after every substantial increment.
 
+## EBSD and installed validation review (2026-12-19, Codex, complete)
+
+Base `a3a37b78`. The four review findings travel together in this commit.
+
+- Grain means, GOS and spike cleanup now resolve the member phase. Cubic
+  quarter turns and a triclinic control agree with phase-selected results.
+- Registered diagnostics retain the joint-support metrics. Independent fit
+  and coverage limits qualify each reference separately. All twelve synthetic
+  CTF screening runs flagged inconsistent external landmarks. Measured data
+  and independent landmarks remain outstanding. No measured result was added.
+- Coordinate-radius graphs use a spatial index. Dense 2-D and 3-D controls
+  match in pair order and distances. A separate 100,000-point line yielded
+  99,999 edges with 8.8 MB peak traced allocations during graph construction.
+  A dense requested graph still requires space for its edges.
+- Built the wheel from the sdist and installed outside the checkout. All nine
+  schema helpers resolved inside the wheel and twelve schema files matched
+  the canonical bytes. The installed command validated eighteen manifests
+  and exited 1 for missing or empty inputs. No release or CI was started.
+
+Verification on Python 3.12 with NumPy 2.4.6 passed 542 targeted unit and
+policy checks plus 44 pinned EBSD, app analytics and FIB selection checks.
+A further 88 tests repeated against the installed wheel passed. The installed
+and editable commands, Ruff on changed paths, mypy on all 213 source files,
+dependency consistency and repository integrity also passed. No full suite,
+live MTEX run or measured validation was attempted.
+
 ## Review follow-up: scaling, phase matching, measured screening, release docs check (2026-12-07, Claude, complete)
 
 Claude (cloud session) re-evaluated the 6 December Codex review of baseline `34854f9`
