@@ -34,6 +34,11 @@ downstream analyses depend on them.
   side (``dx / sqrt(3)`` on a regular grid) rather than the centre spacing,
   which was ``sqrt(3)`` times too long. 4-connected rectangular results are
   unchanged.
+- The matplotlib boundary overlay draws each boundary along the face the two
+  cells share. It had drawn the line joining the two centres, which crosses the
+  boundary at right angles. The overlay and the workbench now use one
+  construction, `GrainBoundaryNetwork.face_endpoints()`, and neither draws a
+  corner-only contact.
 - Grain mean orientations and GOS no longer depend on the order in which a
   map lists its points. The mean's branch iteration started at the grain's
   first (top-left, boundary) pixel, and a stray pixel there could settle the

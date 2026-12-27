@@ -151,3 +151,46 @@ def test_hexagonal_boundary_faces_are_hexagon_sides() -> None:
     np.testing.assert_allclose(
         [segment.length for segment in network.segments], dx / np.sqrt(3.0), rtol=1e-9
     )
+
+
+@pytest.mark.parametrize("connectivity", [4, 8])
+def test_boundary_faces_lie_on_the_boundary_in_every_renderer(connectivity: int) -> None:
+    """A straight boundary between columns is drawn as vertical faces on that line.
+
+    The matplotlib overlay once drew the line joining the two cell centres,
+    which crosses the boundary at right angles; corner-only contacts have no
+    face and must not be drawn at all.
+    """
+
+    import matplotlib.pyplot as plt
+    from matplotlib.collections import LineCollection
+
+    from pytex.app.services.ebsd import _boundary_lines
+    from pytex.plotting import plot_ipf_map
+
+    crystal_map = _two_grain_square_map(6, 4, dx=0.5, dy=2.0)
+    network = crystal_map.segment_grains(
+        max_misorientation_deg=5.0, connectivity=connectivity
+    ).boundary_network()
+    boundary_x = 0.5 * (1 * 0.5 + 2 * 0.5)  # between columns 1 and 2
+
+    faces = network.face_endpoints()
+    drawn = faces[[segment.length > 0.0 for segment in network.segments]]
+    assert drawn.shape == (6, 2, 2)
+    np.testing.assert_allclose(drawn[:, :, 0], boundary_x)
+    np.testing.assert_allclose(np.abs(drawn[:, 1, 1] - drawn[:, 0, 1]), 2.0)
+
+    figure = plot_ipf_map(crystal_map, boundary_overlay=network)
+    try:
+        (collection,) = [
+            artist for artist in figure.axes[0].collections if isinstance(artist, LineCollection)
+        ]
+        plotted = np.array(collection.get_segments())
+        np.testing.assert_allclose(plotted, drawn)
+    finally:
+        plt.close(figure)
+
+    lines = _boundary_lines(network, crystal_map)
+    assert len(lines) == 6
+    np.testing.assert_allclose([line["x1"] for line in lines], boundary_x)
+    np.testing.assert_allclose([line["x2"] for line in lines], boundary_x)

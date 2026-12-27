@@ -75,14 +75,14 @@ def _overlay_boundaries(
     # One artist for the whole network, not one per segment. A real scan
     # carries tens of thousands of boundary faces, and a Line2D apiece costs
     # both the construction and every redraw the figure ever does.
-    endpoints = np.array(
-        [[segment.left_index, segment.right_index] for segment in network.segments],
-        dtype=np.int64,
-    )
-    coordinates = np.asarray(crystal_map.coordinates, dtype=np.float64)[:, :2]
+    # Draw each face where it lies, not the line joining the two centres
+    # (which crosses the boundary at right angles); corner-only contacts have
+    # no face.
+    faces = network.face_endpoints()
+    lengths = np.array([segment.length for segment in network.segments], dtype=np.float64)
     ax.add_collection(
         LineCollection(
-            list(coordinates[endpoints]),
+            list(faces[lengths > 0.0]),
             colors=color,
             linewidths=linewidth,
             alpha=0.9,

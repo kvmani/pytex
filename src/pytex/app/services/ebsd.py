@@ -414,35 +414,18 @@ def _grain_colours(labels: np.ndarray) -> np.ndarray:
 def _boundary_lines(network: GrainBoundaryNetwork, crystal_map: Any) -> list[dict[str, Any]]:
     """Turn boundary segments into drawable line segments in map coordinates.
 
-    A segment is a *pixel face*: the shared edge of two neighbouring points. Its
-    endpoints are not stored, because they are implied — the face is
-    perpendicular to the line joining the two point centres, centred on the
-    stored midpoint, and one step long. Reconstructing it here keeps the drawn
-    boundary exactly on the face rather than on a smoothed contour through the
-    midpoints, which would round off the corners where three grains meet.
+    A segment is a *cell face*: the shared edge of two neighbouring points. Its
+    end points come from :meth:`GrainBoundaryNetwork.face_endpoints`, the one
+    construction every renderer uses, so the drawn boundary lies exactly on the
+    face rather than on a smoothed contour through the midpoints, which would
+    round off the corners where three grains meet. A diagonal (corner-only)
+    contact has no face and is not drawn.
     """
 
-    coordinates = np.asarray(crystal_map.coordinates, dtype=float)
-    steps = crystal_map.step_sizes or (1.0, 1.0)
-    step_x = float(steps[0])
-    step_y = float(steps[-1])
     lines: list[dict[str, Any]] = []
-    for segment in network.segments:
-        left = coordinates[segment.left_index]
-        right = coordinates[segment.right_index]
-        joining = right[:2] - left[:2]
-        norm = float(np.linalg.norm(joining))
-        if norm <= 0.0:
+    for segment, (start, end) in zip(network.segments, network.face_endpoints(), strict=True):
+        if segment.length <= 0.0:
             continue
-        # Perpendicular to the join, in the plane of the map.
-        normal = np.array([-joining[1], joining[0]]) / norm
-        # The face runs along the normal, so its length is the step of *that*
-        # axis: a face between two points separated in x is one y-step long.
-        # Equal on a square grid, and not on a rectangular one.
-        half = 0.5 * (step_y if abs(normal[1]) >= abs(normal[0]) else step_x)
-        midpoint = np.asarray(segment.midpoint, dtype=float)[:2]
-        start = midpoint - normal * half
-        end = midpoint + normal * half
         lines.append(
             {
                 "x1": float(start[0]),

@@ -14,50 +14,100 @@ tranche's review checklist completed, not a claim that the area is free of defec
 
 | Tranche | Area | Weight | Done | Status |
 | --- | --- | ---: | ---: | --- |
-| T1 | EBSD: maps, segmentation, grain statistics, boundaries, cleanup, CSL, GND, import speed | 20% | 75% | in progress |
+| T1 | EBSD: maps, segmentation, grain statistics, boundaries, cleanup, CSL, GND, import, overlays | 20% | 90% | session 1 complete |
 | T2 | Core: orientation, symmetry, Euler conventions, misorientation, fundamental regions | 15% | 10% | partial (shared EBSD kernels only) |
 | T3 | Orientation relationships, transformation, parent reconstruction (Collins gap) | 20% | 0% | planned |
 | T4 | Texture: ODF, kernels, harmonics, pole and inverse pole figures | 15% | 0% | planned |
 | T5 | Diffraction and TEM: XRD, SAED, CBED, Kikuchi, stage geometry | 15% | 0% | planned |
 | T6 | Adapters, file readers, app services and workbench consistency | 15% | 0% | planned |
-| | **Program total** | 100% | **16.5%** | |
+| | **Program total** | 100% | **19.5%** | |
 
-Program total is the weighted sum: 0.20 x 75% + 0.15 x 10% = 16.5%.
+Program total is the weighted sum: 0.20 x 90% + 0.15 x 10% = 19.5%.
 
 ### T1 checklist
 
 | Item | State |
 | --- | --- |
 | Benchmark harness for every EBSD step, synthetic and measured | done |
-| Import (Euler to quaternion) | optimized, equivalence to 2.2e-16 |
-| Small-grain merge | optimized, label-for-label reference test |
-| Majority smoothing | optimized, point-by-point reference test |
-| Grain medoids with stray members | optimized, exact-sum test against full group search |
+| Import (Euler to quaternion) | optimized; agreement 2.2e-16 |
+| Small-grain merge | optimized; label-for-label reference test |
+| Majority smoothing | optimized; point-by-point reference test |
+| Grain medoids with stray members | optimized; exact-sum test against the full group search |
 | Symmetry-operator conversion per grain | cached |
-| CSL classification | angle-bound pruning, unpruned reference test |
-| Neighbour misorientation kernel | quaternion path, full-precision raw angles |
-| Grain mean / GOS order dependence | bug fixed, failing-before test |
-| Boundary segment lengths (8-connectivity, hexagonal) | bug fixed, failing-before tests |
-| KAM-based GND length scale at order > 1 | bug fixed, failing-before test |
-| GROD, GAM, KAM semantics | reviewed, consistent with documentation |
-| Grain shape (perimeter, ellipse, area, ECD) | reviewed, no defect found |
-| ANG / CTF / OH5 header semantics | not yet reviewed |
-| EBSD plotting overlays, app EBSD services | not yet reviewed |
-| Measured-map benchmark (Collins CTF) | not yet run |
-| 1,000,000-point scale run | not yet run |
+| CSL classification | angle-bound pruning; unpruned reference test; identical on 2441 measured boundaries |
+| Neighbour misorientation kernel | quaternion path; full-precision raw angles |
+| Grain mean / GOS order dependence | **bug fixed**; failing-before test |
+| Boundary segment lengths (8-connectivity, hexagonal) | **bug fixed**; failing-before tests |
+| Boundary overlay geometry (matplotlib, workbench) | **bug fixed**; one shared face construction |
+| KAM-based GND length scale at order > 1 | **bug fixed**; failing-before test |
+| GROD, GAM, KAM semantics; neighbour shells; labelling | reviewed; consistent with documentation |
+| Grain shape (perimeter, ellipse, area, ECD) | reviewed; no defect found |
+| ANG / CTF units, sentinels, phase columns | reviewed; no defect found |
+| Vendor Euler frame vs map frame | finding moved to T6: kept as vendor frame, documented only in metadata |
+| Measured-map benchmark (Collins CTF) | done |
+| 1,000,000-point run | done |
+| OH5 reader, spike-removal and per-grain mean loops at 10^6 points | remaining |
 
-## Results by tranche
+## Summary report: T1, session 1 (2026-12-27)
 
-### T1, session 1 (2026-12-27)
+**Aim.** Review the EBSD subsystem for accuracy and consistency, fix defects, and remove the
+performance bottlenecks that made EBSD work slow on real map sizes.
 
-See the summary report below for timings. Bugs fixed: three accuracy defects (boundary length,
-order-dependent grain mean, GND kernel length). Performance: the two dominant costs were
-quadratic or per-point Python work and are now linear vectorized passes.
+**Done.** 90% of the T1 checklist. That is 19.5% of the whole program.
+
+**Bugs fixed, each with a test that fails on the previous code.**
+
+| Defect | Size of the error | Fix |
+| --- | --- | --- |
+| Diagonal (8-connected) contacts counted their centre distance as a boundary face | straight boundary 3.5x too long; length-weighted CSL and boundary fractions biased | corner contacts contribute zero length |
+| Hexagonal boundary faces measured as centre spacing | 1.73x too long | Voronoi face length (`dx / sqrt(3)` on a regular grid) |
+| Grain mean orientation and GOS depended on point order | up to 2.6 degrees between orderings of the same grain | branch iteration starts at the grain medoid |
+| Matplotlib boundary overlay drew centre-to-centre lines | every face drawn across the boundary instead of along it | shared `face_endpoints()` used by both renderers |
+| KAM-based GND ignored `kam_order` | density 1.47x high at order 2, 1.98x at order 3 | divides by the kernel's mean offset length |
+
+**Performance.** Seeded synthetic map at 300 x 300 (90,000 points, 1,534 grains, 1% noise),
+best of two runs, base `18121a1` against the new code on the same machine. Timings vary by
+about 30% between runs, so only ratios well above that are claimed.
+
+| Step | Before (s) | After (s) | Speed-up |
+| --- | ---: | ---: | ---: |
+| CTF import | 15.35 | 0.113 | 136x |
+| Small-grain merge (`min_size=5`) | > 2,640 (not finished in 44 min) | 1.40 | > 1,900x |
+| Majority smoothing | 6.69 | 1.24 | 5.4x |
+| CSL classification | 1.83 | 0.50 | 3.7x |
+| KAM, first shell | 0.48 | 0.15 | 3.2x |
+| GROD map | 0.125 | 0.043 | 2.9x |
+| Segmentation | 1.69 | 0.70 | 2.4x |
+| Grain mean orientations | 1.10 | 0.52 | 2.1x |
+| KAM, second shell | 0.87 | 0.44 | 2.0x |
+| GOS | 1.57 | 0.89 | 1.8x |
+| Spike removal | 1.60 | 0.95 | 1.7x |
+| Boundary network, grain graph | 0.19, 0.33 | 0.16, 0.24 | no change beyond noise |
+
+At 100 x 100 the merge went from 44.5 s to 0.40 s and import from 3.1 s to 0.03 s. A
+1,000,000-point map (6,666 seeded grains) now runs every step: import 1.7 s, segmentation
+7.6 s, merge 16.6 s, smoothing 20.3 s, CSL 7.1 s, and about 2 minutes for the whole workflow.
+Before, import alone took about 3 minutes, and the merge could not finish on a 90,000-point map.
+
+On the measured Collins et al. martensite map (16,252 points), import fell from 3.4 s to
+0.033 s and CSL from 0.25 s to 0.12 s. KAM, GROD and GAM agree with the base commit to 1e-15,
+and all 2,441 boundaries receive the same Sigma and deviation.
+
+**Evidence.** Commits `d97d0c4` and its successor on `main`. 912 targeted tests passed for step
+1 and 1,244 for step 2, with 0 failures (6 skips are by design in `test_app_manifest`). Ruff and
+mypy are clean on 213 files. The 9 EBSD browser tests pass, run with the pinned
+`@playwright/test` against the preinstalled Chromium. No full suite or CI run was made.
+
+**Not done in T1.** OH5 reader review. At 10^6 points, spike removal (17 s) and the per-grain
+mean and GOS loops (6 and 12 s) still run in Python per grain and are the next performance
+target. The exact medoid is quadratic in grain size, which matters for grains of 10^5 pixels.
 
 ## Next steps
 
-1. Finish T1: vendor header semantics, overlays and app services; a measured-map benchmark; a
-   1,000,000-point run.
+1. Finish T1: OH5 reader; vectorize spike replacement and per-grain means; bound the medoid
+   cost for very large grains.
 2. T2: Euler conventions round trips, fundamental-region keys, disorientation axis conventions
-   against MTEX tables, `mean_orientation` convergence.
+   against MTEX tables, `mean_orientation` convergence and start dependence outside EBSD.
 3. T3: the Collins measured-parent gap (Sigma-3 merging, grain-mean voting, threshold).
+4. T6: document the vendor Euler-frame policy in the EBSD import guide, against MTEX's
+   `convertEuler2SpatialReferenceFrame`.

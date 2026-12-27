@@ -5,7 +5,7 @@ current enough that work can resume after an interrupted agent session without r
 history. Governed by the cardinal rule in `AGENTS.md`: ledger plus commit-and-push to `main`
 after every substantial increment.
 
-## Code review and EBSD performance program (2026-12-27, Claude, in progress)
+## Code review and EBSD performance program (2026-12-27, Claude, T1 session 1 complete; T2-T6 open)
 
 Owner request: a thorough multi-session review of the major components for accuracy and
 consistency, bugs fixed, EBSD performance improved, with tranche tracking and a concise summary
@@ -36,6 +36,25 @@ previous code; each optimization lands with a reference-equivalence test.
   policy); ruff and mypy (213 files) clean. No full suite and no CI run.
 - Next: timing evidence at 300x300 and 1000x1000 against the base commit, then the rest of the
   T1 checklist.
+
+### T1 step 2: overlay geometry, timing evidence, summary report
+
+- Fixed: the matplotlib boundary overlay drew centre-to-centre lines across each boundary; the
+  workbench derived face length from the axis step. Both now use
+  `GrainBoundaryNetwork.face_endpoints()` and skip corner-only contacts.
+- Reviewed with no defect found: ANG/CTF units, sentinels and phase columns; neighbour
+  shells; labelling; app EBSD length-weighted summaries. The vendor Euler-frame policy (no
+  remapping, metadata only) is deferred to T6 as a documentation finding.
+- Timing, 300x300 best of two against `18121a1`: import 15.35 -> 0.113 s, merge > 2,640 s
+  (stopped at the one-hour cap) -> 1.40 s, smoothing 6.69 -> 1.24 s, CSL 1.83 -> 0.50 s.
+  1,000,000 points: about two minutes for the whole workflow. Collins measured map: KAM, GROD,
+  GAM to 1e-15 and identical CSL labels on 2,441 boundaries.
+- Evidence: 1,244 targeted tests passed (6 skipped by design); 9 EBSD browser tests passed with
+  the pinned runner against the preinstalled Chromium (scratch config outside the repository);
+  ruff and mypy clean. No full suite, no CI.
+- Summary report and coverage (T1 90%, program 19.5%) in
+  [code_review_program_2026_12.md](code_review_program_2026_12.md).
+- Next: T1 remainder (OH5, spike and per-grain loops at 10^6 points, large-grain medoid), then T2.
 
 ## EBSD and installed validation review (2026-12-19, Codex, complete)
 

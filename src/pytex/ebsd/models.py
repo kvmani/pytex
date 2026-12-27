@@ -861,6 +861,54 @@ class GrainBoundaryNetwork:
             return 0.0
         return float(np.mean([segment.misorientation_deg for segment in self.segments]))
 
+    def face_endpoints(self) -> np.ndarray:
+        """End points of every segment's shared cell face, shape ``(count, 2, 2)``.
+
+        Purpose
+        -------
+        Draw a boundary where it is: along the face two neighbouring cells
+        share, not along the line joining their centres, which crosses the
+        boundary at right angles. Every renderer uses this one construction.
+
+        Method
+        ------
+        A face is the perpendicular bisector of the two centres, centred on the
+        segment midpoint and :attr:`GrainBoundarySegment.length` long, so on a
+        rectangular grid a column neighbour's face is one ``dy`` step tall and
+        a hexagonal face is the Voronoi side. A corner-only contact has zero
+        length and its two end points coincide; renderers may skip it.
+
+        Returns
+        -------
+        np.ndarray
+            ``[segment, end, (x, y)]`` in map coordinates, read-only.
+        """
+
+        if not self.segments:
+            empty = np.empty((0, 2, 2), dtype=np.float64)
+            empty.setflags(write=False)
+            return empty
+        coordinates = np.asarray(self.segmentation.crystal_map.coordinates, dtype=np.float64)[
+            :, :2
+        ]
+        pairs = np.array(
+            [[segment.left_index, segment.right_index] for segment in self.segments],
+            dtype=np.int64,
+        )
+        lengths = np.array([segment.length for segment in self.segments], dtype=np.float64)
+        midpoints = np.array(
+            [np.asarray(segment.midpoint, dtype=np.float64)[:2] for segment in self.segments]
+        )
+        joining = coordinates[pairs[:, 1]] - coordinates[pairs[:, 0]]
+        norms = np.linalg.norm(joining, axis=1)
+        normals = np.column_stack([-joining[:, 1], joining[:, 0]]) / np.where(
+            norms > 0.0, norms, 1.0
+        )[:, None]
+        half = 0.5 * lengths[:, None] * normals
+        endpoints = np.ascontiguousarray(np.stack([midpoints - half, midpoints + half], axis=1))
+        endpoints.setflags(write=False)
+        return endpoints
+
     @property
     def total_length(self) -> float:
         """Summed length of all boundary segments, in map coordinate units."""
