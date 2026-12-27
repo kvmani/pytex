@@ -303,21 +303,23 @@ class RotationSet:
         angles cannot be interpreted under the wrong convention.
         """
 
-        from pytex.core.orientation import Rotation
+        from pytex.core.orientation import _euler_axes_for_convention, quaternions_multiply
 
-        quaternions = np.stack(
-            [
-                Rotation.from_euler(
-                    angle1,
-                    angle2,
-                    angle3,
-                    convention=euler_set.convention,
-                    degrees=euler_set.degrees,
-                ).quaternion
-                for angle1, angle2, angle3 in euler_set.angles
-            ],
-            axis=0,
-        )
+        # Vectorized form of Rotation.from_euler: the product of the three
+        # elementary axis quaternions, evaluated for every row at once. The
+        # per-row scalar construction this replaces dominated EBSD file import
+        # (about 0.6 ms per orientation).
+        angles = np.asarray(euler_set.angles, dtype=np.float64).reshape(-1, 3)
+        if euler_set.degrees:
+            angles = np.deg2rad(angles)
+        quaternions = np.zeros((angles.shape[0], 4), dtype=np.float64)
+        quaternions[:, 0] = 1.0
+        for column, axis_name in enumerate(_euler_axes_for_convention(euler_set.convention)):
+            half = angles[:, column] / 2.0
+            elementary = np.zeros_like(quaternions)
+            elementary[:, 0] = np.cos(half)
+            elementary[:, 1 + "xyz".index(axis_name)] = np.sin(half)
+            quaternions = quaternions_multiply(quaternions, elementary)
         return cls(quaternions=quaternions, provenance=euler_set.provenance)
 
     @classmethod

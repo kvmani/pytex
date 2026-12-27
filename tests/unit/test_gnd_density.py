@@ -294,6 +294,44 @@ def test_the_kam_and_curvature_routes_agree_for_a_pure_tilt() -> None:
     assert kam_route[4, 5] == pytest.approx(curvature_route[4, 5], rel=1e-6)
 
 
+@pytest.mark.parametrize("order", [1, 2, 3])
+def test_kam_density_divides_by_the_distance_the_kernel_spans(order: int) -> None:
+    """``u`` in ``rho = 2 theta / (b u)`` is the kernel's mean offset length.
+
+    A kernel of order ``n`` averages every neighbour with
+    ``|d_row| + |d_col| <= n``, so its misorientation was taken over the mean
+    length of those offsets, not over one step. Dividing by one step at every
+    order made a pure tilt read 1.67 and 2.33 times the curvature route at
+    orders 2 and 3. With the kernel distance the ratio is 1.00, 1.13 and 1.18:
+    what remains is the diamond kernel sampling a one-directional gradient.
+    """
+
+    crystal_map = _tilt_map(0.8)
+    offsets = [
+        (d_row, d_col)
+        for d_row in range(-order, order + 1)
+        for d_col in range(-order, order + 1)
+        if 0 < abs(d_row) + abs(d_col) <= order
+    ]
+    mean_length_um = float(np.mean([np.hypot(*offset) for offset in offsets])) * _STEP_UM
+    kam_rad = np.deg2rad(
+        crystal_map.kernel_average_misorientation_deg(order=order, threshold_deg=5.0)
+    )
+    density = np.asarray(
+        geometrically_necessary_dislocation_density(
+            crystal_map, burgers_vector_nm=_BURGERS_NM, method="kam", kam_order=order
+        )
+    )
+    expected = 2.0 * kam_rad / (_BURGERS_NM * 1e-9 * mean_length_um * 1e-6)
+    np.testing.assert_allclose(density, expected, rtol=1e-12)
+    curvature = np.asarray(
+        geometrically_necessary_dislocation_density(
+            crystal_map, burgers_vector_nm=_BURGERS_NM, method="curvature"
+        )
+    )
+    assert 1.0 - 1e-9 <= density[4, 5] / curvature[4, 5] <= 1.2
+
+
 @pytest.mark.parametrize("metres_per_unit", [1e-6, 2e-6])
 def test_scalar_kam_density_keeps_defined_zero_and_calibrates_positive_values(
     metres_per_unit: float,

@@ -5,6 +5,38 @@ current enough that work can resume after an interrupted agent session without r
 history. Governed by the cardinal rule in `AGENTS.md`: ledger plus commit-and-push to `main`
 after every substantial increment.
 
+## Code review and EBSD performance program (2026-12-27, Claude, in progress)
+
+Owner request: a thorough multi-session review of the major components for accuracy and
+consistency, bugs fixed, EBSD performance improved, with tranche tracking and a concise summary
+report. The tranches, weights, checklist and coverage live in
+[code_review_program_2026_12.md](code_review_program_2026_12.md); this entry records steps.
+
+Plan: T1 EBSD (this session), T2 core orientation, T3 OR and reconstruction, T4 texture,
+T5 diffraction and TEM, T6 adapters and app services. Each fix lands with a test that fails on the
+previous code; each optimization lands with a reference-equivalence test.
+
+### T1 step 1: EBSD hot spots and three accuracy bugs (base `18121a1`)
+
+- New `scripts/benchmark_ebsd_performance.py` (seeded Voronoi CTF or a measured CTF; JSON
+  output; `--compare`). The 100x100 baseline showed `merge_small_grains` at 44.5 s and CTF import
+  at 3.1 s; everything else was below 1 s.
+- Optimized: vectorized Euler import; incremental `merge_small_grains`; one-pass
+  `majority_smoothed`; core/outlier split for grain medoids; cached operator quaternions;
+  Brandon-bound pruning in CSL classification; quaternion pair-misorientation kernel.
+- Fixed: 8-connectivity diagonal and hexagonal boundary lengths (a straight 10-pixel boundary
+  measured 35.5); grain mean and GOS depended on point order (up to 2.6 degrees); KAM-based GND
+  ignored `kam_order` (1.47x at order 2).
+- Evidence: new `tests/unit/test_ebsd_performance_equivalence.py` (merge and majority rules
+  against plain reference implementations; the references also pass on the old code),
+  `tests/unit/test_ebsd_grain_geometry_review.py`, new cases in
+  `test_misorientation_angles_vectorized.py`, `test_csl_classification.py` and
+  `test_gnd_density.py`. Every bug test fails on `18121a1`. Targeted run: 912 passed, 0 failed
+  (EBSD, app EBSD, scan files, parity, worked examples, orientation, texture, documentation
+  policy); ruff and mypy (213 files) clean. No full suite and no CI run.
+- Next: timing evidence at 300x300 and 1000x1000 against the base commit, then the rest of the
+  T1 checklist.
+
 ## EBSD and installed validation review (2026-12-19, Codex, complete)
 
 Base `a3a37b78`. The four review findings travel together in this commit.

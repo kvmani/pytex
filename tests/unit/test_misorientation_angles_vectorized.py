@@ -400,3 +400,47 @@ def test_a_real_separation_is_not_swallowed_by_the_tie_band() -> None:
     )
 
     assert _disorientation_medoid_index(members) == 1
+
+
+@pytest.mark.parametrize("point_group", ["m-3m", "6/mmm", "mmm", "-1"])
+@pytest.mark.parametrize("outliers", [1, 5, 40])
+@pytest.mark.parametrize("outlier_first", [False, True])
+def test_core_and_outlier_row_sums_match_the_full_group_search(
+    point_group: str, outliers: int, outlier_first: bool
+) -> None:
+    """A tight grain with stray members keeps exact totals without a full search.
+
+    A mis-indexed pixel or an absorbed twin defeats the whole-set certificate;
+    the split path must still reproduce the full-group row sums for every
+    member, including when the stray member is the first one (the branch
+    reference of the whole-set alignment), and must pick the same medoid.
+    """
+
+    from pytex.core.orientation import _common_branch_and_spread, _core_and_outlier_row_sums
+
+    rng = np.random.default_rng(len(point_group) * 31 + outliers)
+    members = _clustered_set(120, 4.0, point_group, seed=outliers * 7 + 3)
+    quaternions = np.asarray(members.quaternions, dtype=np.float64).copy()
+    stray = _haar_uniform_quaternions(outliers, rng)
+    positions = rng.choice(quaternions.shape[0], size=outliers, replace=False)
+    if outlier_first:
+        positions[0] = 0
+    quaternions[positions] = stray
+    operators = members.symmetry.operators
+    aligned, _spread, certificate = _common_branch_and_spread(quaternions, operators)
+
+    exact = _exact_pair_angle_row_sums(quaternions, operators, max_pairs_per_block=4_000_000)
+    for block in (4_000_000, 333):
+        split = _core_and_outlier_row_sums(
+            quaternions, aligned, operators, certificate, max_pairs_per_block=block
+        )
+        assert np.abs(split - exact).max() < 1e-6
+    rebuilt = OrientationSet.from_quaternions(
+        quaternions,
+        crystal_frame=members.crystal_frame,
+        specimen_frame=members.specimen_frame,
+        symmetry=members.symmetry,
+    )
+    expected = int(np.flatnonzero(exact <= exact.min() + 1e-9 * max(abs(exact.min()), 1.0))[0])
+    chosen = _disorientation_medoid_index(rebuilt)
+    assert exact[chosen] <= exact[expected] * (1.0 + 1e-9) + 1e-9

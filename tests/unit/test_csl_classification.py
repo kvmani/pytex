@@ -207,3 +207,71 @@ def test_csl_classification_memory_does_not_scale_with_group_order_squared() -> 
         tracemalloc.stop()
     assert len(matches) == 20_000
     assert peak / len(matches) < 16_000
+
+
+@pytest.mark.parametrize("include_sigma1", [False, True])
+def test_angle_prefilter_reproduces_the_unpruned_classification(include_sigma1: bool) -> None:
+    """Skipping boundaries by disorientation angle must never change a match.
+
+    Misorientations are drawn on shells around every catalogued ideal at
+    deviations straddling its Brandon tolerance, plus random ones, and the
+    classification is compared with the full group search applied to every
+    boundary for every type.
+    """
+
+    from pytex.core.orientation import matrices_to_quaternions, quaternions_to_matrices
+    from pytex.ebsd.csl import CUBIC_CSL_TYPES, _reduced_deviation_deg
+
+    operators = _cubic_operators()
+    rng = np.random.default_rng(11)
+    batches = []
+    for csl in CUBIC_CSL_TYPES:
+        tolerance = brandon_tolerance_deg(csl.sigma)
+        deviations = rng.uniform(0.2, 1.8, size=40) * tolerance
+        axes = rng.normal(size=(40, 3))
+        axes /= np.linalg.norm(axes, axis=1, keepdims=True)
+        perturb = [
+            Rotation.from_axis_angle(axis, np.radians(angle)).as_matrix()
+            for axis, angle in zip(axes, deviations, strict=True)
+        ]
+        side = rng.integers(0, operators.shape[0], size=(40, 2))
+        batches.append(
+            np.stack(
+                [
+                    operators[i] @ csl.matrix() @ p @ operators[j]
+                    for p, (i, j) in zip(perturb, side, strict=True)
+                ]
+            )
+        )
+    random_q = rng.normal(size=(400, 4))
+    random_q /= np.linalg.norm(random_q, axis=1, keepdims=True)
+    batches.append(quaternions_to_matrices(random_q))
+    matrices = np.concatenate(batches)
+
+    matches = classify_misorientations(
+        matrices, operators=operators, include_sigma1=include_sigma1
+    )
+
+    quaternions = matrices_to_quaternions(matrices)
+    best = [(math.inf, None)] * matrices.shape[0]
+    for csl in CUBIC_CSL_TYPES:
+        if csl.sigma == 1 and not include_sigma1:
+            continue
+        tolerance = brandon_tolerance_deg(csl.sigma)
+        deviation = _reduced_deviation_deg(quaternions, csl.matrix(), operators)
+        for index, value in enumerate(deviation):
+            current, current_csl = best[index]
+            if value <= tolerance and (
+                value < current
+                or (value == current and current_csl is not None and csl.sigma < current_csl.sigma)
+            ):
+                best[index] = (float(value), csl)
+    classified = sum(csl is not None for _, csl in best)
+    assert classified > 300
+    for match, (deviation, csl) in zip(matches, best, strict=True):
+        if csl is None:
+            assert match is None
+        else:
+            assert match is not None
+            assert match.sigma == csl.sigma
+            assert match.deviation_deg == pytest.approx(deviation, abs=1e-9)

@@ -71,6 +71,7 @@ generated figures, and the site's own README.
 ## Development
 
 - [Repository Review, September 2026](development/repository_review_2026_09.md) — evidence, selected improvements and validation boundaries
+- [Code Review and Performance Program, December 2026](development/code_review_program_2026_12.md) — multi-session review tranches, coverage and measured gains
 
 - [Local Development](development/local_development.md)
 - [Active Task Progress](development/active_task_progress.md) — the durable handoff record for the current task

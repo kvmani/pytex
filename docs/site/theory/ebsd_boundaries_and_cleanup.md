@@ -6,6 +6,17 @@ This note describes grain-boundary extraction and small-grain cleanup on EBSD ne
 
 PyTex defines grain-boundary segments from same-phase neighbour pairs whose grain labels differ. Each segment records endpoint indices, grain ids, midpoint, and the misorientation across that local boundary. A symmetry-aware segmentation reduces each boundary angle using the phase shared by its two points. For example, a 96° rotation about a cubic fourfold axis reduces to 6°. The corresponding rotation in a triclinic phase is 96°.
 
+Segment lengths are the lengths of the cell faces the two points share, so that summed lengths
+measure boundary length rather than neighbour count. On a rectangular grid with steps $\Delta x$
+and $\Delta y$ a row neighbour shares a face of length $\Delta y$ and a column neighbour one of
+length $\Delta x$; a diagonal neighbour under 8-connectivity touches only at a corner and
+contributes zero length while still recording the adjacency and its misorientation. On a staggered
+hexagonal grid the faces of the Voronoi cell are $(\Delta y^2 - \Delta x^2/4)/\Delta y$ for a
+same-row neighbour and $\tfrac{1}{2}\Delta x\sqrt{1 + \Delta x^2/(4\Delta y^2)}$ for an
+adjacent-row neighbour, both equal to the hexagon side $\Delta x/\sqrt{3}$ when
+$\Delta y = \tfrac{\sqrt{3}}{2}\Delta x$. A map without a declared lattice has no cell model, and
+the centre distance stands in for the face length.
+
 The high-angle cutoff is inclusive, with a tolerance of $10^{-10}$ degrees for numerical round-off. The minimum angle used to filter segments has the same tolerance. The boundary network, workbench overlay, and length summaries use the same high-angle classification.
 
 ## Grain Graph Aggregation

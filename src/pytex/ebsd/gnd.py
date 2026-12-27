@@ -127,6 +127,18 @@ def _rotation_vectors(left_matrices: np.ndarray, right_matrices: np.ndarray) -> 
     return freeze_array(np.ascontiguousarray(skew * scale[:, None]))
 
 
+def _kernel_mean_distance(step_x: float, step_y: float, order: int) -> float:
+    """Mean length of the four-connected KAM kernel offsets of ``order``."""
+
+    lengths = [
+        float(np.hypot(d_col * step_x, d_row * step_y))
+        for d_row in range(-order, order + 1)
+        for d_col in range(-order, order + 1)
+        if 0 < abs(d_row) + abs(d_col) <= order
+    ]
+    return float(np.mean(lengths))
+
+
 def _require_regular_grid_with_steps(
     crystal_map: CrystalMap,
 ) -> tuple[int, int, float, float]:
@@ -339,8 +351,12 @@ def geometrically_necessary_dislocation_density(
 
     ``"kam"`` uses the widely quoted scalar estimate
     :math:`\\rho = 2\\theta / (b u)`, with :math:`\\theta` the kernel average
-    misorientation in radians and :math:`u` the arithmetic mean of the X
-    and Y step sizes. The factor of two is fixed for this scalar proxy.
+    misorientation in radians and :math:`u` the distance it was averaged
+    over: the mean length of the kernel's neighbour offsets. For
+    ``kam_order=1`` that is the arithmetic mean of the X and Y step sizes;
+    the order-2 kernel (offsets with ``|d_row| + |d_col| <= 2``) averages
+    about 1.47 steps on a square grid. The factor of two is fixed for this
+    scalar proxy.
     The estimate depends on the kernel and cutoff.
 
     Parameters
@@ -360,7 +376,8 @@ def geometrically_necessary_dislocation_density(
         Without it, boundary pixels report the boundary misorientation and the
         density there is meaningless. Ignored by the curvature method.
     kam_order : int
-        Neighbour shell for the ``"kam"`` method.
+        Kernel order for the ``"kam"`` method: every neighbour within this
+        many first-shell steps contributes, and :math:`u` follows the kernel.
     undefined_as_nan : bool
         For the scalar method, use NaN where KAM has no admissible neighbour.
         The default preserves the historical zero fill. The curvature method
@@ -405,9 +422,13 @@ def geometrically_necessary_dislocation_density(
             ),
             dtype=np.float64,
         ).reshape(rows, cols)
-        # The conventional estimate uses one step length; a rectangular grid has
-        # two, so the mean is used and the choice is stated rather than hidden.
-        step_m = 0.5 * (step_x + step_y) * step_scale_m
+        # theta / u is a misorientation per unit length, so u must be the
+        # distance the kernel average was taken over. The kernel of order n
+        # holds every offset with |d_row| + |d_col| <= n, so u is the mean
+        # physical length of those offsets. For order 1 that is the mean of the
+        # two grid steps; using one step at every order overstated the density
+        # by about 1.5x at order 2 and 2x at order 3.
+        step_m = _kernel_mean_distance(step_x, step_y, kam_order) * step_scale_m
         density = 2.0 * np.deg2rad(kam_deg) / (burgers_m * step_m)
         return freeze_array(np.ascontiguousarray(density))
 

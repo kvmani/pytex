@@ -13,6 +13,9 @@ downstream analyses depend on them.
 
 ### Added
 
+- `scripts/benchmark_ebsd_performance.py` times every EBSD workflow step on a
+  seeded synthetic Voronoi map or a measured CTF, writes JSON and compares two
+  runs, so a performance change is judged by measurement.
 - The release workflow publishes only after a `verify-distribution` job builds
   the documentation bundle and the wheel, installs the wheel in a clean
   environment and runs `scripts/check_installed_docs.py` from outside the
@@ -22,6 +25,24 @@ downstream analyses depend on them.
   asset. Before, the offline-docs unit test skipped when the bundle was absent.
 
 ### Fixed
+
+- Grain boundary segment lengths are now the lengths of the cell faces the two
+  points share. Under 8-connectivity a diagonal neighbour touches only at a
+  corner and now contributes zero length; it had added its centre distance,
+  which made a straight boundary about 3.5 times too long and biased
+  length-weighted CSL fractions. On a hexagonal grid a face is now the Voronoi
+  side (``dx / sqrt(3)`` on a regular grid) rather than the centre spacing,
+  which was ``sqrt(3)`` times too long. 4-connected rectangular results are
+  unchanged.
+- Grain mean orientations and GOS no longer depend on the order in which a
+  map lists its points. The mean's branch iteration started at the grain's
+  first (top-left, boundary) pixel, and a stray pixel there could settle the
+  iteration on another fixed point, up to 2.6 degrees away. It now starts at the
+  grain's medoid reference.
+- KAM-based GND density divides by the distance the kernel spans, the mean
+  length of its neighbour offsets. It had used one step at every `kam_order`,
+  overstating the density by 1.47 times at order 2 and 1.98 times at order 3.
+  Order 1 is unchanged.
 
 - CTF and ANG files that begin with a UTF-8 byte-order mark, as Oxford AZtec
   writes them, are read. CTF files were rejected and an ANG file's first
@@ -62,6 +83,29 @@ downstream analyses depend on them.
 - EBSD normalization reads real orix maps, preserves their phase IDs, and
   records dropped unindexed pixels. A PyTex map with a single declared phase
   uses that phase's ID when per-point assignments are omitted.
+
+### Changed
+
+Performance only; results are unchanged except where noted.
+
+- EBSD import builds orientations from Euler angles in one vectorized pass
+  (105 times faster on a 10,000-point CTF; agreement with the scalar
+  construction to 2.2e-16).
+- `merge_small_grains` keeps an incremental grain-contact table and builds the
+  segmentation once instead of after every merge, 110 times faster on a
+  10,000-point map with identical labels and references.
+- `majority_smoothed` counts every vote in one sorted pass, reproducing the
+  point-by-point rule exactly.
+- Grain medoids of grains with stray members use the single-branch product for
+  core pairs and the symmetry search only for rows touching an outlier; the
+  totals agree with the full search to 1e-6 radians. Symmetry-operator
+  quaternions are converted once per group rather than once per grain.
+- CSL classification skips the symmetry search for boundaries whose
+  disorientation angle differs from a type's by more than its Brandon
+  tolerance, a bound the angle metric guarantees.
+- Neighbour misorientations are evaluated in quaternions without building and
+  re-validating 3x3 matrices, and raw (symmetry-unaware) angles now keep full
+  precision near zero.
 
 ## [0.13.0] - 2026-10-29
 

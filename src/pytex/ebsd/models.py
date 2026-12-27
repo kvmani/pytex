@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import heapq
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from itertools import pairwise
@@ -12,6 +13,7 @@ from scipy.sparse import csr_matrix, triu
 from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
 
+from pytex.core._angles import rotation_angle_from_quaternion_rad
 from pytex.core._arrays import normalize_vector
 from pytex.core.acquisition import AcquisitionGeometry, CalibrationRecord, MeasurementQuality
 from pytex.core.conventions import FrameDomain
@@ -22,6 +24,8 @@ from pytex.core.orientation import (
     OrientationSet,
     _disorientation_medoid_index,
     _reduced_pair_disorientation_angles,
+    _reduced_pair_disorientation_angles_from_quaternions,
+    quaternions_multiply,
 )
 from pytex.core.provenance import ProvenanceRecord
 from pytex.core.symmetry import SymmetrySpec
@@ -205,6 +209,12 @@ def _disorientation_angles_from_relative_matrices(
     # block, instead of expanding an (n, |S_l|, |S_r|, 3, 3) candidate array
     # that grows without limit in the number of pairs.
     return _reduced_pair_disorientation_angles(relative_matrices, left_ops, right_ops)
+
+
+def _symmetry_operators_or_identity(symmetry: SymmetrySpec | None) -> np.ndarray:
+    if symmetry is None:
+        return np.eye(3, dtype=np.float64)[None, :, :]
+    return np.asarray(symmetry.operators, dtype=np.float64)
 
 
 def _inferred_base_spacing(tree: cKDTree) -> float:
@@ -746,7 +756,10 @@ class GrainBoundarySegment:
     misorientation_deg : float
         Non-negative; symmetry-reduced when the segmentation was.
     length : float
-        Face length in map coordinate units.
+        Length of the shared cell face in map coordinate units: ``dx`` or
+        ``dy`` on a rectangular grid, the Voronoi face on a hexagonal grid,
+        zero for a diagonal (corner-only) contact under 8-connectivity, and the
+        centre distance as a proxy on an unstructured map.
     midpoint : np.ndarray
         Face centre, for plotting the boundary network.
     provenance : ProvenanceRecord, optional
@@ -1338,7 +1351,16 @@ class GrainSegmentation:
 
         return self.crystal_map._same_phase_members(
             grain.member_indices, symmetry_aware=self.symmetry_aware
-        ).mean_orientation()
+        )._mean_orientation_from(self._reference_position(grain))
+
+    @staticmethod
+    def _reference_position(grain: Grain) -> int:
+        # Start the mean at the grain's medoid reference, not at its first
+        # (raster-order) member: a stray boundary pixel listed first can steer
+        # the branch iteration to a different fixed point, which made the mean
+        # and GOS depend on scan order.
+        positions = np.flatnonzero(grain.member_indices == grain.reference_orientation_index)
+        return int(positions[0]) if positions.size else 0
 
     def grain_mean_orientations(self) -> dict[int, Orientation]:
         """Mean orientation of every grain, keyed by grain id."""
@@ -1353,7 +1375,7 @@ class GrainSegmentation:
             member_set = self.crystal_map._same_phase_members(
                 grain.member_indices, symmetry_aware=self.symmetry_aware
             )
-            mean = member_set.mean_orientation()
+            mean = member_set._mean_orientation_from(self._reference_position(grain))
             angles = member_set.spread_angles_deg(
                 reference=mean,
                 symmetry_aware=self.symmetry_aware,
@@ -1647,21 +1669,9 @@ class GrainSegmentation:
             coordinates = self.crystal_map.coordinates
             left_coordinates = coordinates[boundary_pairs[:, 0]]
             right_coordinates = coordinates[boundary_pairs[:, 1]]
-            lengths = np.linalg.norm(left_coordinates - right_coordinates, axis=1)
-            grid_shape = self.crystal_map.grid_shape
-            if grid_shape is not None and len(grid_shape) == 2:
-                dx, dy = self._grid_step_sizes()
-                left_rows, left_cols = np.divmod(boundary_pairs[:, 0], grid_shape[1])
-                right_rows, right_cols = np.divmod(boundary_pairs[:, 1], grid_shape[1])
-                # Column neighbours share a vertical face, and row
-                # neighbours share a horizontal face.
-                lengths[left_rows == right_rows] = dy
-                lengths[left_cols == right_cols] = dx
-            elif neighbor_graph.mode == "coordinate_lattice":
-                dx, dy = self._grid_step_sizes()
-                deltas = np.abs(left_coordinates - right_coordinates)
-                lengths[deltas[:, 1] < dy / 2] = dy
-                lengths[deltas[:, 0] < dx / 2] = dx
+            lengths = self._boundary_face_lengths(
+                boundary_pairs, left_coordinates, right_coordinates, neighbor_graph.mode
+            )
             midpoints = 0.5 * (left_coordinates + right_coordinates)
             keep = misorientation_deg >= min_misorientation_deg - _BOUNDARY_ANGLE_ROUNDOFF_DEG
             for position in np.flatnonzero(keep):
@@ -1686,6 +1696,58 @@ class GrainSegmentation:
             high_angle_threshold_deg=high_angle_threshold_deg,
             provenance=self.provenance,
         )
+
+    def _boundary_face_lengths(
+        self,
+        pairs: np.ndarray,
+        left_coordinates: np.ndarray,
+        right_coordinates: np.ndarray,
+        mode: str,
+    ) -> np.ndarray:
+        """Length of the cell face each neighbour pair shares.
+
+        On a rectangular grid a row neighbour shares a face of length ``dy`` and
+        a column neighbour one of length ``dx``. A diagonal (8-connectivity)
+        neighbour touches only at a corner, so it contributes no length: it
+        still records the adjacency and its misorientation, but counting the
+        centre distance as a face once made a straight boundary about 3.5 times
+        too long. On a staggered hexagonal grid with column step ``dx`` and row
+        step ``dy`` the Voronoi cell faces are ``(dy^2 - dx^2/4) / dy`` for a
+        same-row neighbour and ``(dx/2) sqrt(1 + dx^2 / (4 dy^2))`` for an
+        adjacent-row one; both reduce to the hexagon side ``dx / sqrt(3)`` on a
+        regular grid. Unstructured maps have no cell model, and keep the centre
+        distance as a proxy.
+        """
+
+        deltas = np.abs(left_coordinates - right_coordinates)
+        lengths: np.ndarray = np.asarray(
+            np.linalg.norm(left_coordinates - right_coordinates, axis=1), dtype=np.float64
+        )
+        grid_shape = self.crystal_map.grid_shape
+        rectangular = (grid_shape is not None and len(grid_shape) == 2) or (
+            mode == "coordinate_lattice"
+        )
+        if rectangular and self.crystal_map.grid_kind != "hexagonal":
+            dx, dy = self._grid_step_sizes()
+            if grid_shape is not None and len(grid_shape) == 2:
+                left_rows, left_cols = np.divmod(pairs[:, 0], grid_shape[1])
+                right_rows, right_cols = np.divmod(pairs[:, 1], grid_shape[1])
+                same_row = (left_rows == right_rows) & (np.abs(left_cols - right_cols) == 1)
+                same_col = (left_cols == right_cols) & (np.abs(left_rows - right_rows) == 1)
+            else:
+                same_row = (deltas[:, 1] < dy / 2) & (np.abs(deltas[:, 0] - dx) < dx / 2)
+                same_col = (deltas[:, 0] < dx / 2) & (np.abs(deltas[:, 1] - dy) < dy / 2)
+            lengths = np.zeros(pairs.shape[0], dtype=np.float64)
+            lengths[same_row] = dy
+            lengths[same_col] = dx
+        elif mode == "hexagonal_grid":
+            dx, dy = self._grid_step_sizes()
+            same_row = deltas[:, 1] < dy / 2
+            adjacent_row = ~same_row & (np.abs(deltas[:, 1] - dy) < dy / 2)
+            lengths = np.zeros(pairs.shape[0], dtype=np.float64)
+            lengths[same_row] = max((dy * dy - dx * dx / 4.0) / dy, 0.0)
+            lengths[adjacent_row] = 0.5 * dx * np.sqrt(1.0 + dx * dx / (4.0 * dy * dy))
+        return lengths
 
     def grain_graph(
         self,
@@ -1744,24 +1806,24 @@ class GrainSegmentation:
         labels = np.array(self.labels, copy=True)
         neighbor_pairs = self.crystal_map.neighbor_pairs(connectivity=self.connectivity)
         neighbor_pairs = neighbor_pairs[self.crystal_map._same_phase_pair_mask(neighbor_pairs)]
-        adjacency: dict[int, list[int]] = {index: [] for index in range(len(labels))}
-        for left_index, right_index in neighbor_pairs:
-            adjacency[int(left_index)].append(int(right_index))
-            adjacency[int(right_index)].append(int(left_index))
+        # Every neighbour pair votes in both directions. The vote for point i
+        # is the most frequent label among its neighbours, the lowest label
+        # winning a tie; counting (point, label) keys once and sorting them by
+        # (point, -count, label) evaluates that rule for the whole map at once.
+        voters = np.concatenate([neighbor_pairs[:, 0], neighbor_pairs[:, 1]])
+        voted = np.concatenate([neighbor_pairs[:, 1], neighbor_pairs[:, 0]])
+        label_span = int(labels.max()) + 1 if labels.size else 1
         for _ in range(iterations):
+            if voters.size == 0:
+                break
+            keys, counts = np.unique(voters * label_span + labels[voted], return_counts=True)
+            points, candidates = np.divmod(keys, label_span)
+            order = np.lexsort((candidates, -counts, points))
+            first = order[np.r_[True, points[order][1:] != points[order][:-1]]]
+            winners, best_labels, best_counts = points[first], candidates[first], counts[first]
+            change = (best_counts >= min_neighbor_votes) & (best_labels != labels[winners])
             updated = labels.copy()
-            for index in range(len(labels)):
-                neighbor_labels = [int(labels[neighbor]) for neighbor in adjacency[index]]
-                if not neighbor_labels:
-                    continue
-                unique, counts = np.unique(
-                    np.asarray(neighbor_labels, dtype=np.int64), return_counts=True
-                )
-                best_position = int(np.argmax(counts))
-                best_label = int(unique[best_position])
-                best_count = int(counts[best_position])
-                if best_count >= min_neighbor_votes and best_label != int(labels[index]):
-                    updated[index] = best_label
+            updated[winners[change]] = best_labels[change]
             labels = updated
         same_label = labels[neighbor_pairs[:, 0]] == labels[neighbor_pairs[:, 1]]
         component_labels = _connected_grain_labels(
@@ -1818,64 +1880,122 @@ class GrainSegmentation:
             raise ValueError("min_size must be strictly positive.")
         if min_size <= 1:
             return self
-        labels = self.labels
-        neighbor_pairs: np.ndarray | None = None
-        iterations = 0
-        while True:
-            current = self.crystal_map._segmentation_from_labels(
-                labels,
-                max_misorientation_deg=self.max_misorientation_deg,
-                symmetry_aware=self.symmetry_aware,
-                connectivity=self.connectivity,
+        # The merge decisions read only grain sizes, grain contacts and pair
+        # misorientations, never a grain's reference orientation, so the loop
+        # runs on an incremental grain-contact table and the segmentation (with
+        # its per-grain medoids) is built once at the end. Grain ids are kept as
+        # the original label values throughout: relabelling is monotone, so
+        # every "lowest grain id" tie-break resolves exactly as it would after
+        # renumbering. Rebuilding the whole segmentation after every merge made
+        # this quadratic in the number of small grains.
+        labels = np.asarray(self.labels, dtype=np.int64)
+        label_count = int(labels.max()) + 1 if labels.size else 0
+        merge_limit = max_iterations
+        if not until_stable:
+            merge_limit = 1 if merge_limit is None else min(1, merge_limit)
+        if merge_limit is not None and merge_limit <= 0:
+            return self._rebuilt_from_labels(labels)
+        sizes = np.bincount(labels, minlength=label_count).astype(np.int64)
+        if not np.any((sizes > 0) & (sizes < min_size)):
+            return self._rebuilt_from_labels(labels)
+
+        neighbor_pairs = self.crystal_map.neighbor_pairs(connectivity=self.connectivity)
+        neighbor_pairs = neighbor_pairs[self.crystal_map._same_phase_pair_mask(neighbor_pairs)]
+        pair_labels = labels[neighbor_pairs]
+        crossing = pair_labels[:, 0] != pair_labels[:, 1]
+        crossing_pairs = neighbor_pairs[crossing]
+        crossing_labels = pair_labels[crossing]
+        angles_deg = np.rad2deg(
+            self.crystal_map._pair_misorientation_rad(
+                crossing_pairs, symmetry_aware=self.symmetry_aware
             )
-            if max_iterations is not None and iterations >= max_iterations:
-                return current
-            if not until_stable and iterations > 0:
-                return current
-            small_grains = [grain for grain in current.grains if grain.size < min_size]
-            if not small_grains:
-                return current
-            if neighbor_pairs is None:
-                neighbor_pairs = self.crystal_map.neighbor_pairs(connectivity=self.connectivity)
-                same_phase = self.crystal_map._same_phase_pair_mask(neighbor_pairs)
-                neighbor_pairs = neighbor_pairs[same_phase]
-            pair_labels = current.labels[neighbor_pairs]
-            boundary_mask = pair_labels[:, 0] != pair_labels[:, 1]
-            adjacent_labels = set(pair_labels[boundary_mask].ravel())
-            grain = min(
-                (candidate for candidate in small_grains if candidate.grain_id in adjacent_labels),
-                key=lambda grain: (grain.size, grain.grain_id),
-                default=None,
+        )
+        # contacts[a][b] = [shared neighbour pairs, summed misorientation in degrees]
+        contacts: list[dict[int, list[float]]] = [{} for _ in range(label_count)]
+        if crossing_labels.size:
+            low = crossing_labels.min(axis=1)
+            high = crossing_labels.max(axis=1)
+            keys = low * label_count + high
+            unique_keys, inverse = np.unique(keys, return_inverse=True)
+            counts = np.bincount(inverse)
+            sums = np.bincount(inverse, weights=angles_deg)
+            for key, count, total in zip(
+                unique_keys.tolist(), counts.tolist(), sums.tolist(), strict=True
+            ):
+                a, b = divmod(key, label_count)
+                # One shared record per grain pair, reachable from either side.
+                record = [count, total]
+                contacts[a][b] = record
+                contacts[b][a] = record
+
+        parent = np.arange(label_count, dtype=np.int64)
+        heap = [
+            (int(sizes[label]), label)
+            for label in range(label_count)
+            if 0 < sizes[label] < min_size and contacts[label]
+        ]
+        heapq.heapify(heap)
+        merges = 0
+        while heap and (merge_limit is None or merges < merge_limit):
+            size, source = heapq.heappop(heap)
+            if parent[source] != source or size != sizes[source] or not contacts[source]:
+                continue  # stale entry: absorbed, grown, or no longer adjacent
+            neighbours = contacts[source]
+            most_contacts = max(entry[0] for entry in neighbours.values())
+            candidate_labels = sorted(
+                label for label, entry in neighbours.items() if entry[0] == most_contacts
             )
-            if grain is None:
-                return current
-            source_contacts = boundary_mask & np.any(pair_labels == grain.grain_id, axis=1)
-            contact_labels = pair_labels[source_contacts]
-            targets = np.where(
-                contact_labels[:, 0] == grain.grain_id, contact_labels[:, 1], contact_labels[:, 0]
-            )
-            contact_counts = np.bincount(targets)
-            most_contacts = contact_counts.max()
-            candidate_labels = np.flatnonzero(contact_counts == most_contacts)
-            if candidate_labels.size > 1:
-                tied_contacts = contact_counts[targets] == most_contacts
-                angles = np.rad2deg(
-                    self.crystal_map._pair_misorientation_rad(
-                        neighbor_pairs[source_contacts][tied_contacts],
-                        symmetry_aware=self.symmetry_aware,
-                    )
+            if len(candidate_labels) > 1:
+                mean_angles = np.array(
+                    [neighbours[label][1] / most_contacts for label in candidate_labels]
                 )
-                angle_sums = np.bincount(
-                    targets[tied_contacts], weights=angles, minlength=contact_counts.size
-                )
-                mean_angles = angle_sums[candidate_labels] / most_contacts
                 mean_angles = np.where(np.isfinite(mean_angles), mean_angles, np.inf)
                 angle_cutoff = mean_angles.min() + _BOUNDARY_ANGLE_ROUNDOFF_DEG
-                candidate_labels = candidate_labels[mean_angles <= angle_cutoff]
-            labels = current.labels.copy()
-            # Candidates remain in grain-id order for the final tie-break.
-            labels[grain.member_indices] = candidate_labels[0]
-            iterations += 1
+                candidate_labels = [
+                    label
+                    for label, mean in zip(candidate_labels, mean_angles, strict=True)
+                    if mean <= angle_cutoff
+                ]
+            target = candidate_labels[0]
+            # Fold the source's contacts into the target's.
+            target_contacts = contacts[target]
+            del target_contacts[source]
+            for label, (count, total) in neighbours.items():
+                if label == target:
+                    continue
+                other = contacts[label]
+                del other[source]
+                merged = target_contacts.get(label)
+                if merged is None:
+                    merged = [count, total]
+                    target_contacts[label] = merged
+                else:
+                    merged[0] += count
+                    merged[1] += total
+                other[target] = merged
+            contacts[source] = {}
+            parent[source] = target
+            sizes[target] += sizes[source]
+            sizes[source] = 0
+            if sizes[target] < min_size:
+                heapq.heappush(heap, (int(sizes[target]), target))
+            merges += 1
+
+        # Resolve chains of absorptions (a -> b -> c) to the surviving label.
+        while True:
+            hop = parent[parent]
+            if np.array_equal(hop, parent):
+                break
+            parent = hop
+        return self._rebuilt_from_labels(parent[labels])
+
+    def _rebuilt_from_labels(self, labels: np.ndarray) -> GrainSegmentation:
+        return self.crystal_map._segmentation_from_labels(
+            labels,
+            max_misorientation_deg=self.max_misorientation_deg,
+            symmetry_aware=self.symmetry_aware,
+            connectivity=self.connectivity,
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -2738,16 +2858,23 @@ class CrystalMap:
     ) -> np.ndarray:
         if pairs.size == 0:
             return np.empty(0, dtype=np.float64)
-        matrices = self.orientations.as_matrices()
-        relative = _relative_rotation_matrices(matrices[pairs[:, 0]], matrices[pairs[:, 1]])
+        # The crystal-frame relative rotation g_i^T g_j is the quaternion
+        # conj(q_i) * q_j. Working in quaternions skips building, multiplying
+        # and re-validating 3x3 matrices for every pair, and the angle comes
+        # from 2 atan2(|v|, |w|), which keeps full precision near zero where
+        # the trace formula floors out at about 3e-8 rad.
+        quaternions = self.orientations.quaternions
+        relative = quaternions_multiply(
+            quaternions[pairs[:, 0]] * np.array([1.0, -1.0, -1.0, -1.0]),
+            quaternions[pairs[:, 1]],
+        )
         if not symmetry_aware:
-            return _rotation_angles_from_matrices(relative)
+            return rotation_angle_from_quaternion_rad(relative)
         phase_ids = self.phase_id_array
         if phase_ids is None:
-            return _disorientation_angles_from_relative_matrices(
-                relative,
-                left_symmetry=self.orientations.symmetry,
-                right_symmetry=self.orientations.symmetry,
+            operators = _symmetry_operators_or_identity(self.orientations.symmetry)
+            return _reduced_pair_disorientation_angles_from_quaternions(
+                relative, operators, operators
             )
         angles = np.full(pairs.shape[0], np.nan, dtype=np.float64)
         phase_lookup = self._phase_entry_by_id()
@@ -2758,11 +2885,9 @@ class CrystalMap:
             return angles
         for phase_id in np.unique(left_ids[same_phase]):
             mask = same_phase & (left_ids == phase_id)
-            entry = phase_lookup[int(phase_id)]
-            angles[mask] = _disorientation_angles_from_relative_matrices(
-                relative[mask],
-                left_symmetry=entry.symmetry,
-                right_symmetry=entry.symmetry,
+            operators = _symmetry_operators_or_identity(phase_lookup[int(phase_id)].symmetry)
+            angles[mask] = _reduced_pair_disorientation_angles_from_quaternions(
+                relative[mask], operators, operators
             )
         return angles
 

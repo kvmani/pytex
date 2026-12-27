@@ -837,6 +837,27 @@ def _group_minimum_nonidentity_angle_cached(operators_key: bytes, count: int) ->
     return float(non_identity.min()) if non_identity.size else float("inf")
 
 
+@lru_cache(maxsize=64)
+def _operator_quaternions_cached(operators_key: bytes, count: int) -> np.ndarray:
+    quaternions = matrices_to_quaternions(
+        np.frombuffer(operators_key, dtype=np.float64).reshape(count, 3, 3)
+    )
+    quaternions.setflags(write=False)
+    return quaternions
+
+
+def _operator_quaternions(operators: np.ndarray) -> np.ndarray:
+    """Quaternions of a symmetry group's operator matrices, computed once per group.
+
+    Grain statistics convert the same 24 (or 12, or 2) operators for every
+    grain of a map; validating and converting them each time cost more than
+    the grain arithmetic for small grains. The result is read-only.
+    """
+
+    array = np.ascontiguousarray(np.asarray(operators, dtype=np.float64))
+    return _operator_quaternions_cached(array.tobytes(), array.shape[0])
+
+
 def _group_minimum_nonidentity_angle(operators: np.ndarray) -> float:
     array = np.ascontiguousarray(np.asarray(operators, dtype=np.float64))
     return _group_minimum_nonidentity_angle_cached(array.tobytes(), array.shape[0])
@@ -917,7 +938,7 @@ def _common_branch_and_spread(
     certificate_rad = 0.5 * _group_minimum_nonidentity_angle(operators)
     aligned = _align_quaternions_to_common_branch(
         quaternions,
-        matrices_to_quaternions(operators),
+        _operator_quaternions(operators),
     )
     mean = aligned.sum(axis=0)
     norm = float(np.linalg.norm(mean))
@@ -997,6 +1018,111 @@ def _exact_pair_angle_row_sums(
     return totals
 
 
+def _aligned_to_reference(
+    variants: np.ndarray,
+    reference: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Each member on its branch nearest ``reference``, and its angle to it in radians.
+
+    ``variants`` holds every member times every group operator, shape
+    ``(n, |G|, 4)``, so trying several references costs one product each.
+    """
+
+    dots = variants @ reference
+    best = np.argmax(np.abs(dots), axis=1)
+    rows = np.arange(variants.shape[0])
+    aligned = variants[rows, best] * np.where(dots[rows, best] < 0.0, -1.0, 1.0)[:, None]
+    return np.ascontiguousarray(aligned), rotation_angle_between_quaternions_rad(
+        aligned, reference
+    )
+
+
+def _core_and_outlier_row_sums(
+    quaternions: np.ndarray,
+    aligned: np.ndarray,
+    operators: np.ndarray,
+    certificate_rad: float,
+    *,
+    max_pairs_per_block: int,
+) -> np.ndarray:
+    r"""Exact disorientation row sums for a set with a coherent core and outliers.
+
+    Purpose
+    -------
+    A measured grain is usually one tight cluster plus a few points that are
+    not: mis-indexed pixels, or a twin absorbed by small-grain cleanup. One
+    such point defeats the whole-set certificate of
+    :func:`_certified_single_branch_row_sums`, and searching the symmetry group
+    for every one of the ``n^2`` pairs then costs a full group reduction per
+    pair. This splits the work instead.
+
+    Method
+    ------
+    Choose a centre ``r`` and put every member on its branch nearest ``r``.
+    Members closer to ``r`` than half the certificate angle form the core.
+    For two core members the triangle inequality bounds the single-branch
+    angle by the sum of their distances to ``r``, which is below the
+    certificate, so that angle *is* their disorientation (the argument of
+    :func:`_certified_single_branch_row_sums`, applied pair by pair). Only
+    rows touching an outlier are reduced over the group. The result is exact
+    whatever centre is chosen; the centre only decides how much of the set is
+    core, so it is chosen to make the core as large as possible.
+    """
+
+    variants = quaternions_multiply(
+        quaternions[:, None, :],
+        _operator_quaternions(operators)[None, :, :],
+    )
+    count = quaternions.shape[0]
+    core_radius = 0.5 * certificate_rad
+    sample = np.unique(np.linspace(0, count - 1, num=min(count, 9)).astype(np.int64))
+    mean = aligned.sum(axis=0)
+    centres = [aligned[index] for index in sample]
+    if np.linalg.norm(mean) > 0.0:
+        centres.insert(0, mean / np.linalg.norm(mean))
+    best_aligned = aligned
+    best_core = np.zeros(count, dtype=bool)
+    for centre in centres:
+        candidate, distances = _aligned_to_reference(variants, centre)
+        core = distances < core_radius
+        if core.sum() > best_core.sum():
+            best_aligned, best_core = candidate, core
+    if best_core.any():
+        # Re-centre on the core's own mean; adopt it only if the core grows.
+        core_mean = best_aligned[best_core].sum(axis=0)
+        norm = float(np.linalg.norm(core_mean))
+        if norm > 0.0:
+            candidate, distances = _aligned_to_reference(variants, core_mean / norm)
+            core = distances < core_radius
+            if core.sum() > best_core.sum():
+                best_aligned, best_core = candidate, core
+
+    totals = np.zeros(count, dtype=np.float64)
+    core_indices = np.flatnonzero(best_core)
+    outlier_indices = np.flatnonzero(~best_core)
+    if core_indices.size > 1:
+        totals[core_indices] = _single_branch_pair_angle_row_sums(
+            best_aligned[core_indices],
+            max_pairs_per_block=max_pairs_per_block,
+        )
+    if outlier_indices.size:
+        conjugates = quaternions * np.array([1.0, -1.0, -1.0, -1.0])
+        rows_per_block = max(1, int(max_pairs_per_block // count))
+        for start in range(0, outlier_indices.size, rows_per_block):
+            rows = outlier_indices[start : start + rows_per_block]
+            relative = quaternions_multiply(
+                conjugates[rows, None, :], quaternions[None, :, :]
+            ).reshape(-1, 4)
+            angles = _reduced_pair_disorientation_angles_from_quaternions(
+                relative, operators, operators
+            ).reshape(rows.size, count)
+            # Each outlier row is complete; its core columns are the outlier's
+            # share of the core members' totals (the matrix is symmetric).
+            totals[rows] = angles.sum(axis=1)
+            totals[core_indices] += angles[:, core_indices].sum(axis=0)
+    return totals
+
+
 def _disorientation_medoid_index(
     orientations: OrientationSet,
     *,
@@ -1051,9 +1177,11 @@ def _disorientation_medoid_index(
             max_pairs_per_block=max_pairs_per_block,
         )
     else:
-        totals = _exact_pair_angle_row_sums(
+        totals = _core_and_outlier_row_sums(
             quaternions,
+            aligned,
             operators,
+            certificate_rad,
             max_pairs_per_block=max_pairs_per_block,
         )
     minimum = float(totals.min())
@@ -3726,7 +3854,7 @@ class OrientationSet:
     def _crystal_symmetry_quaternions(self) -> np.ndarray:
         if self.symmetry is None:
             return np.array([[1.0, 0.0, 0.0, 0.0]], dtype=np.float64)
-        return matrices_to_quaternions(self.symmetry.operators)
+        return _operator_quaternions(self.symmetry.operators)
 
     def mean_orientation(
         self,
@@ -3774,9 +3902,29 @@ class OrientationSet:
         the dispersion with :meth:`spread_angles_deg` before trusting it.
         """
 
+        return self._mean_orientation_from(0, weights=weights, max_iterations=max_iterations)
+
+    def _mean_orientation_from(
+        self,
+        start_index: int,
+        *,
+        weights: ArrayLike | None = None,
+        max_iterations: int = 10,
+    ) -> Orientation:
+        """:meth:`mean_orientation`, with the branch iteration started at one member.
+
+        The fixed-point iteration is not globally convergent: on a set with
+        stray members (mis-indexed pixels) different starting members can settle
+        on different self-consistent branch assignments, so starting at member
+        ``0`` makes the answer depend on storage order. Callers that know a
+        robust member, such as a grain's medoid reference, start there instead.
+        """
+
         if len(self) == 0:
             raise ValueError("mean_orientation requires at least one orientation.")
         count = len(self)
+        if not 0 <= start_index < count:
+            raise ValueError("start_index must index a member of the set.")
         if weights is None:
             weight_values = np.full(count, 1.0 / count, dtype=np.float64)
         else:
@@ -3794,7 +3942,7 @@ class OrientationSet:
             self.quaternions[:, None, :],
             symmetry_quaternions[None, :, :],
         )
-        reference = self.quaternions[0]
+        reference = self.quaternions[start_index]
         row_indices = np.arange(count)
         for _ in range(max_iterations):
             dots = candidates @ reference

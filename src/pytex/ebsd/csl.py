@@ -208,9 +208,35 @@ def classify_misorientations(
     best_sigma = np.full(matrices.shape[0], np.iinfo(np.int64).max, dtype=np.int64)
     best_deviation = np.full(matrices.shape[0], np.inf, dtype=np.float64)
     best_type: list[CSLType | None] = [None] * matrices.shape[0]
+    # The rotation angle is a bi-invariant metric, so for any operators
+    #   angle(S_a M S_b C^T) >= |angle(S_a M S_b) - angle(C)| >= |theta_M - theta_C|
+    # with theta the disorientation angle (the second step applies the same
+    # bound with the roles of M and C exchanged). A boundary whose disorientation
+    # angle differs from the ideal's by more than the Brandon tolerance cannot
+    # match, so the group search runs only on boundaries that pass this test.
+    # The margin absorbs round-off between the two reductions; it can only
+    # admit extra candidates, never exclude a match.
+    boundary_angles = np.degrees(
+        _reduced_pair_disorientation_angles_from_quaternions(
+            quaternions, operator_array, operator_array
+        )
+    )
     for csl in candidates:
         tolerance = brandon_tolerance_deg(csl.sigma, theta0_deg=theta0_deg)
-        deviation = _reduced_deviation_deg(quaternions, csl.matrix(), operator_array)
+        ideal_angle = float(
+            np.degrees(
+                _reduced_pair_disorientation_angles_from_quaternions(
+                    matrices_to_quaternions(csl.matrix()), operator_array, operator_array
+                )[0]
+            )
+        )
+        possible = np.flatnonzero(np.abs(boundary_angles - ideal_angle) <= tolerance + 1e-6)
+        if possible.size == 0:
+            continue
+        deviation = np.full(matrices.shape[0], np.inf, dtype=np.float64)
+        deviation[possible] = _reduced_deviation_deg(
+            quaternions[possible], csl.matrix(), operator_array
+        )
         within = deviation <= tolerance
         improves = within & (
             (deviation < best_deviation)
