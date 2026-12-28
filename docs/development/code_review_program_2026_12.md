@@ -15,14 +15,14 @@ tranche's review checklist completed, not a claim that the area is free of defec
 | Tranche | Area | Weight | Done | Status |
 | --- | --- | ---: | ---: | --- |
 | T1 | EBSD: maps, segmentation, grain statistics, boundaries, cleanup, CSL, GND, import, overlays | 20% | 100% | complete (sessions 1-2) |
-| T2 | Core: orientation, symmetry, Euler conventions, misorientation, fundamental regions | 15% | 70% | session 2: four findings, three fixes |
+| T2 | Core: orientation, symmetry, Euler conventions, misorientation, fundamental regions | 15% | 100% | complete (session 2) |
 | T3 | Orientation relationships, transformation, parent reconstruction (Collins gap) | 20% | 0% | planned |
 | T4 | Texture: ODF, kernels, harmonics, pole and inverse pole figures | 15% | 0% | planned |
 | T5 | Diffraction and TEM: XRD, SAED, CBED, Kikuchi, stage geometry | 15% | 0% | planned |
 | T6 | Adapters, file readers, app services and workbench consistency | 15% | 0% | planned |
-| | **Program total** | 100% | **30.5%** | |
+| | **Program total** | 100% | **35%** | |
 
-Program total is the weighted sum: 0.20 x 100% + 0.15 x 70% = 30.5%.
+Program total is the weighted sum: 0.20 x 100% + 0.15 x 100% = 35%.
 
 ### T1 checklist
 
@@ -60,16 +60,17 @@ Program total is the weighted sum: 0.20 x 100% + 0.15 x 70% = 30.5%.
 | Euler round trips at both poles, all conventions | **bug fixed**; failing-before tests |
 | Fundamental-region keys under symmetry | reviewed; 0.2% rounding-boundary splits, documented |
 | Maximum disorientation per group (Mackenzie bounds) | checked on 200,000 samples per group; within bounds |
-| Symmetry group construction, Laue/proper groups, point-group tables | remaining |
-| Rodrigues / homochoric / axis-angle conversions near 180 degrees | remaining |
-| Specimen symmetry in fundamental-region projection | remaining |
+| Symmetry group construction, Laue/proper groups, point-group tables | checked for all 32 groups: orders, closure, Laue classes; sectors tile exactly |
+| Representation conversions over 0-180 degrees | **bugs fixed** (Rodrigues-Frank near 180, homochoric near 0, axis); failing-before tests |
+| `isclose`/`allclose` relative-tolerance audit (90 sites) | done; two result-changing sites fixed, mean convergence restored to 1e-12 |
+| Specimen symmetry in fundamental-region projection | checked: keys invariant under specimen x crystal operators |
 
 ## Summary report: T2, session 2 (2026-12-28)
 
 **Aim.** Review the core orientation layer (means, disorientation, Euler conventions,
 fundamental regions) for accuracy and consistency.
 
-**Done.** 70% of the T2 checklist; the program stands at 30.5%.
+**Done.** T2 is complete (100%); the program stands at 35%.
 
 | Finding | Size | Resolution |
 | --- | --- | --- |
@@ -77,11 +78,13 @@ fundamental regions) for accuracy and consistency.
 | Euler angles near `Phi = 180` deg | zyz (Matthies) 180 deg wrong; Bunge 2e-5 deg | `atan2` Phi, symmetric threshold, correct zyz pole formula; failing-before tests |
 | Disorientation axis outside the conventional sector | about 50% of axes; `m` and `m^-1` disagreed | opt-in `grain_exchange=True`; default's doubled sector documented |
 | Fundamental-region keys split at rounding boundaries | about 0.2% of cubic rows | documented; tolerance comparison recommended |
+| Rodrigues-Frank near 180 deg; homochoric/cubochoric near 0; `Rotation.axis` | 1e-3 deg; whole rotation below 1e-6 deg; axis below 2e-8 rad | absolute half-turn test, Taylor series, `|v|` axis; all kinds round-trip to 2e-12 deg |
+| Mean convergence test effectively 1e-5, not 1e-12 | iteration could stop after a 0.5 deg move | `rtol=0` in both mean routines |
 
 **Performance.** `Misorientation.disorientation` 9.9 s -> 0.34 s on 520 misorientations (29x,
 same representative to 2.2e-16). `mean_orientation` costs 30-60% more for its robust start.
 
-**Evidence.** Commits `ba8a7f1`, `682da1b`, `c47c5f1` and the documentation commit after them.
+**Evidence.** Commits `ba8a7f1`, `682da1b`, `c47c5f1`, `fd95c95`, `c43089d` and the closing documentation commit.
 Targeted lanes: 934 + 58, 822 and 803 passed, 0 failed. Ruff and mypy clean. No full suite or
 CI run.
 
@@ -180,9 +183,9 @@ target. The exact medoid is quadratic in grain size, which matters for grains of
 
 ## Next steps
 
-1. Finish T2: symmetry-group tables, Rodrigues/homochoric conversions near 180 degrees,
-   specimen symmetry in fundamental-region projection.
-2. T3: the Collins measured-parent gap (Sigma-3 merging, grain-mean voting, threshold).
-3. T6: the vendor Euler-frame policy in the EBSD import guide (against MTEX's
+1. T3 (in progress): orientation relationships, transformation, variant enumeration, parent
+   reconstruction, and the Collins measured-parent gap.
+2. T6: the vendor Euler-frame policy in the EBSD import guide (against MTEX's
    `convertEuler2SpatialReferenceFrame`); a multiphase OIM 8 `.ang` to settle the phase-column
    base; whether EBSD/workbench boundary reports should use `grain_exchange=True`.
+3. T4 texture, T5 diffraction/TEM.

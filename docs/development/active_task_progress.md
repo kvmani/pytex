@@ -38,6 +38,12 @@ Collins measured-parent gap).
   representations, EBSD, texture, app EBSD/texture, worked examples, parent, GND, CSL, OR,
   variant, transformation): 1,156 passed + the one Frank contract test after the absolute
   threshold. Ruff, mypy clean.
+- T2 closing checks: all 32 point groups (proper subgroup, order, closure, orthogonality, Laue
+  class) consistent; the 11 IPF sectors tile the sphere exactly (each of 4,000 random directions
+  has exactly one +-G image in the sector). PyTex stores the rotations a group contains (6mm ->
+  6), documented; EBSD readers supply Laue groups. Specimen symmetry: keys invariant under
+  random specimen x crystal operators (m-3m, 6/mmm with orthorhombic and monoclinic). T2
+  complete; program 35%. Next: T3.
 
 ### T2 step 4 (2026-12-28, Claude): fundamental-region keys and Mackenzie bounds
 
