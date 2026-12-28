@@ -43,6 +43,7 @@ from pytex.core.point_groups import (
     PointGroup,
     all_point_group_symbols,
     point_group_for_cell,
+    point_group_setting,
     point_group_setting_symbols,
 )
 from pytex.core.provenance import ProvenanceRecord
@@ -202,8 +203,9 @@ class PhaseSpec:
     alpha, beta, gamma : float
         Cell angles in degrees.
     point_group : str
-        Hermann-Mauguin symbol, one of the 32 crystallographic point groups.
-        This — not the space group — is what symmetry operations come from.
+        Hermann-Mauguin point-group symbol, optionally naming a setting.
+        A bare monoclinic symbol takes its unique axis from the cell angles.
+        The point group supplies the symmetry operations.
     space_group_symbol, space_group_number : str, int, optional
         Supplied together or not at all. The *centring letter* of the symbol is
         what determines systematic absences, so a diffraction result computed
@@ -291,6 +293,10 @@ class PhaseSpec:
 
         return str(PointGroup.from_symbol(self.point_group).crystal_system)
 
+    @property
+    def _cell_point_group(self) -> str:
+        return point_group_for_cell(self.point_group, self.alpha, self.beta, self.gamma)
+
     def _check_crystal_system(self) -> None:
         """Reject cell parameters that contradict the point group.
 
@@ -322,7 +328,14 @@ class PhaseSpec:
             fixed_angles = (("alpha", 90.0), ("beta", 90.0), ("gamma", 90.0))
         elif system == "monoclinic":
             equal_edges = ()
-            fixed_angles = (("alpha", 90.0), ("gamma", 90.0))
+            # All angles except the one between the other two axes are right angles.
+            _, setting = point_group_setting(self._cell_point_group)
+            unique_axis = int(np.argmax(np.abs(setting[:, 2])))
+            fixed_angles = tuple(
+                (name, 90.0)
+                for axis, name in enumerate(("alpha", "beta", "gamma"))
+                if axis != unique_axis
+            )
         else:  # triclinic imposes nothing
             equal_edges = ()
             fixed_angles = ()
@@ -600,7 +613,7 @@ class PhaseSpec:
             crystal_frame=APP_CRYSTAL_FRAME,
         )
         # A bare monoclinic symbol takes its unique axis from the cell angles.
-        point_group = point_group_for_cell(self.point_group, self.alpha, self.beta, self.gamma)
+        point_group = self._cell_point_group
         symmetry = SymmetrySpec.from_point_group(point_group, reference_frame=APP_CRYSTAL_FRAME)
         mismatch = lattice.symmetry_mismatch(symmetry.point_group_operators)
         if mismatch > 1e-4:

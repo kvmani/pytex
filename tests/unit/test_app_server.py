@@ -238,6 +238,21 @@ class TestApiRoutes:
         assert payload["ok"] is True
         assert payload["result"]["table"]["rows"]
 
+    def test_a_unique_monoclinic_plane_angle_via_the_workbench(self, server: AppServer) -> None:
+        phase = dict(a=4, b=5, c=6, alpha=101, beta=90, gamma=90, point_group="2/m11")
+        status, payload = post(
+            server,
+            "/api/call",
+            {
+                "operation": "calc.plane_angles",
+                "params": {"phase": phase, "planes": [[0, 1, 0], [0, 0, 1]]},
+            },
+        )
+        assert status == 200
+        # With both edges perpendicular to a, the two reciprocal normals
+        # are separated by the supplement of the direct-space angle.
+        assert payload["result"]["table"]["rows"][0]["angle_deg"] == pytest.approx(79)
+
     def test_a_service_error_becomes_a_400_envelope(self, server: AppServer) -> None:
         status, payload = post(
             server,

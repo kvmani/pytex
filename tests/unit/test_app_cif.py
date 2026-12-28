@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 
+import numpy as np
 import pytest
 
 from pytex.app.errors import InvalidInputError
@@ -64,6 +65,36 @@ def test_phase_spec_from_phase_preserves_metric_symmetry_and_atomic_basis() -> N
         (site.x, site.y, site.z) for site in original.sites
     ]
     assert restored.source == "test source"
+
+
+@pytest.mark.parametrize(
+    ("point_group", "angles", "axis"),
+    [
+        ("2/m11", (101, 90, 90), 0),
+        ("12/m1", (90, 101, 90), 1),
+        ("2/m", (90, 90, 101), 2),
+        ("2/m", (101, 90, 90), 0),
+        ("2/m", (90, 101, 90), 1),
+    ],
+)
+def test_workbench_accepts_the_monoclinic_unique_axis(
+    point_group: str, angles: tuple[float, float, float], axis: int
+) -> None:
+    alpha, beta, gamma = angles
+    request = dict(a=4, b=5, c=6, alpha=alpha, beta=beta, gamma=gamma, point_group=point_group)
+    spec, _ = phase_from_request(request)
+    _, phase = phase_from_request(spec.to_json())
+    # The 180-degree rotation about the unique axis fixes it and reverses the other two.
+    diagonal = -np.ones(3)
+    diagonal[axis] = 1
+    expected = np.diag(diagonal)
+    assert any(np.allclose(operator, expected, atol=1e-12) for operator in phase.symmetry.operators)
+
+
+def test_workbench_rejects_an_angle_inconsistent_with_the_named_axis() -> None:
+    with pytest.raises(InvalidInputError) as error:
+        phase_from_request(dict(a=4, b=5, c=6, alpha=90, beta=101, gamma=90, point_group="2/m11"))
+    assert error.value.details["field"] == "beta"
 
 
 def test_cif_upload_rejects_another_extension_before_calling_the_parser(

@@ -33,6 +33,14 @@ Starting point. `5960106f7582b89396128822ae22a8af015ef308`, independently matche
    reject a malformed time vector. A file omitting both exposure fields retains the 1 s default.
    Seven regression cases failed before the fix. The XRDML, measured powder, and workbench
    texture-import lane passed all 54 tests. Next, verify the monoclinic and texture checkpoints.
+3. Workbench monoclinic phases. The phase form had a fixed `b`-unique angle check, even
+   when the parser and symmetry model recognized `a`- and `c`-unique cells. The check now
+   follows the same effective setting as the computation. Three valid-setting and one
+   conflicting-setting case failed before the fix. The HTTP calculator returned the analytic
+   79° angle between reciprocal normals for an `a`-unique cell with α = 101°. Calculator,
+   CIF, server and point-group settings checks passed 295 tests. Six bundled-docs tests
+   skipped pending the running Sphinx build. Next, finish the dVP kernel and diffraction-angle
+   checks and cover EBSD/parent reconstruction and diffraction with reference cases.
 
 ## Code review and EBSD performance program (2026-12-27, Claude; T1-T6 complete on 2026-12-28)
 
