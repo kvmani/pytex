@@ -107,6 +107,11 @@ Performance only; results are unchanged except where noted.
   and stopping rule. On a 1,000,000-point map: grain means 6.2 to 2.1 s, GOS
   11.6 to 2.2 s, spike removal 17.0 to 3.2 s; agreement with the per-grain and
   per-spike methods to 1e-7 degrees.
+- The medoid of a grain whose members all lie on one certified symmetry branch
+  uses an exact sub-quadratic search (trimed, Newling and Fleuret 2017) above
+  4,096 members: 20,000 members 0.70 to 0.13 s, 1,000,000 members (a
+  single-crystal map) about 30 minutes to 52 s, with the same index and the
+  same lowest-index tie rule.
 - Grain medoids of grains with stray members use the single-branch product for
   core pairs and the symmetry search only for rows touching an outlier; the
   totals agree with the full search to 1e-6 radians. Symmetry-operator

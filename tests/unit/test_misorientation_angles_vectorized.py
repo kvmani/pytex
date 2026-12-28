@@ -444,3 +444,53 @@ def test_core_and_outlier_row_sums_match_the_full_group_search(
     expected = int(np.flatnonzero(exact <= exact.min() + 1e-9 * max(abs(exact.min()), 1.0))[0])
     chosen = _disorientation_medoid_index(rebuilt)
     assert exact[chosen] <= exact[expected] * (1.0 + 1e-9) + 1e-9
+
+
+@pytest.mark.parametrize("point_group", ["m-3m", "6/mmm", "-1"])
+@pytest.mark.parametrize("spread_deg", [1.0, 10.0])
+@pytest.mark.parametrize("seed", [0, 1])
+def test_trimed_medoid_matches_the_full_row_sums(
+    point_group: str, spread_deg: float, seed: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The pruned medoid search returns exactly the member the full sums pick."""
+
+    import pytex.core.orientation as orientation_module
+
+    members = _clustered_set(1500, spread_deg, point_group, seed=seed)
+    monkeypatch.setattr(orientation_module, "_TRIMED_MIN_COUNT", 10**9)
+    expected = _disorientation_medoid_index(members)
+    monkeypatch.setattr(orientation_module, "_TRIMED_MIN_COUNT", 2)
+    assert _disorientation_medoid_index(members) == expected
+
+
+def test_trimed_medoid_keeps_the_lowest_index_among_exact_ties(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Mirror-image members tie exactly; the pruning must not skip the lower one."""
+
+    import pytex.core.orientation as orientation_module
+
+    crystal, specimen = _frames()
+    rng = np.random.default_rng(3)
+    axes = rng.normal(size=(400, 3))
+    axes /= np.linalg.norm(axes, axis=1, keepdims=True)
+    angles = np.deg2rad(rng.uniform(0.5, 3.0, size=400))
+    # q and its inverse are equally far from every member of the set, so the
+    # set {q_k, conj(q_k)} has tied totals in mirror pairs and no member at
+    # the identity: the medoid is decided by the lowest-index rule.
+    half = quaternions_from_axes_angles(axes, angles)
+    quaternions = np.concatenate([half * np.array([1.0, -1.0, -1.0, -1.0]), half])
+    members = OrientationSet.from_quaternions(
+        quaternions,
+        crystal_frame=crystal,
+        specimen_frame=specimen,
+        symmetry=SymmetrySpec.from_point_group("m-3m", reference_frame=crystal),
+    )
+    monkeypatch.setattr(orientation_module, "_TRIMED_MIN_COUNT", 10**9)
+    totals = members.misorientation_angles_to(members).sum(axis=1)
+    expected = _disorientation_medoid_index(members)
+    mirror = (expected + 400) % 800
+    assert totals[mirror] == pytest.approx(totals[expected], rel=1e-12)
+    assert expected < mirror
+    monkeypatch.setattr(orientation_module, "_TRIMED_MIN_COUNT", 2)
+    assert _disorientation_medoid_index(members) == expected

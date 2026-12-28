@@ -14,15 +14,15 @@ tranche's review checklist completed, not a claim that the area is free of defec
 
 | Tranche | Area | Weight | Done | Status |
 | --- | --- | ---: | ---: | --- |
-| T1 | EBSD: maps, segmentation, grain statistics, boundaries, cleanup, CSL, GND, import, overlays | 20% | 90% | session 1 complete |
+| T1 | EBSD: maps, segmentation, grain statistics, boundaries, cleanup, CSL, GND, import, overlays | 20% | 100% | complete (sessions 1-2) |
 | T2 | Core: orientation, symmetry, Euler conventions, misorientation, fundamental regions | 15% | 10% | partial (shared EBSD kernels only) |
 | T3 | Orientation relationships, transformation, parent reconstruction (Collins gap) | 20% | 0% | planned |
 | T4 | Texture: ODF, kernels, harmonics, pole and inverse pole figures | 15% | 0% | planned |
 | T5 | Diffraction and TEM: XRD, SAED, CBED, Kikuchi, stage geometry | 15% | 0% | planned |
 | T6 | Adapters, file readers, app services and workbench consistency | 15% | 0% | planned |
-| | **Program total** | 100% | **19.5%** | |
+| | **Program total** | 100% | **21.5%** | |
 
-Program total is the weighted sum: 0.20 x 90% + 0.15 x 10% = 19.5%.
+Program total is the weighted sum: 0.20 x 100% + 0.15 x 10% = 21.5%.
 
 ### T1 checklist
 
@@ -46,7 +46,48 @@ Program total is the weighted sum: 0.20 x 90% + 0.15 x 10% = 19.5%.
 | Vendor Euler frame vs map frame | finding moved to T6: kept as vendor frame, documented only in metadata |
 | Measured-map benchmark (Collins CTF) | done |
 | 1,000,000-point run | done |
-| OH5 reader, spike-removal and per-grain mean loops at 10^6 points | remaining |
+| Per-grain mean / GOS and spike replacement at 10^6 points | batched; equivalence tests against the scalar methods |
+| Medoid of very large grains | exact sub-quadratic search (trimed); identical index, ties included |
+| OH5 reader | reviewed; no defect found; one open question for the owner (below) |
+
+## Summary report: T1, session 2 (2026-12-28)
+
+**Aim.** Finish T1: the remaining per-grain Python loops at 10^6 points, the quadratic medoid,
+and the OH5 reader.
+
+**Done.** T1 is complete (100%); the program stands at 21.5%.
+
+| Step (1,000,000 points) | Session 1 (s) | Session 2 (s) | Speed-up |
+| --- | ---: | ---: | ---: |
+| Grain mean orientations | 6.2 | 2.2 | 2.9x |
+| GOS | 11.6 | 2.2 | 5.3x |
+| Spike removal | 17.0 | 3.4 | 5.0x |
+| Whole 17-step workflow | about 117 | 57 | 2.0x |
+
+| Medoid of one grain | full row sums (s) | trimed (s) | same index |
+| --- | ---: | ---: | --- |
+| 20,000 members, 0.5 degree spread | 0.70 | 0.13 | yes |
+| 20,000 members, 5 degree spread | 0.64 | 0.13 | yes |
+| 100,000 members | about 17 (extrapolated) | 1.6 | not run in full |
+| 1,000,000 members (a single-crystal map) | about 1,750 (extrapolated) | 52 | not run in full |
+
+How: one batched mean iteration per phase reproduces `mean_orientation` for every grain or
+spike neighbourhood (same start, branch choice and per-set stopping rule). The medoid of a
+certified grain uses the exact trimed search (Newling and Fleuret, AISTATS 2017): triangle
+inequality bounds skip rows that cannot be the minimum or tie with it.
+
+**Evidence.** Commit `2d8bcad` (batching) and its successor (medoid). New tests: 16 batched
+equivalence cases (pass on the previous code too, so they pin unchanged results), 12 trimed
+cases against the full row sums plus an exact mirror-tie case. Targeted lanes: 554 and 518
+passed, 0 failed. Ruff and mypy clean (213 files). No full suite or CI run.
+
+**OH5 reader.** Consistent with the measured OIM 8.6 file recorded in the 2026-08-20 ledger
+entry. I tried and reverted one change: treating a `-1` phase value as proof of zero-based
+numbering in `.ang` files. orix 0.15 writes phase `1` with `-1` for unindexed points, so `-1`
+proves nothing, and the existing single-phase policy is deliberate. **Open question for the
+owner:** whether OIM 8 writes *multiphase* `.ang` phase columns zero-based. The only measured
+evidence is single-phase. If it does, the `.ang` reader would drop phase 1 and relabel phase 2
+in those files. Settling it needs one real multiphase OIM 8 `.ang` file.
 
 ## Summary report: T1, session 1 (2026-12-27)
 
@@ -104,10 +145,10 @@ target. The exact medoid is quadratic in grain size, which matters for grains of
 
 ## Next steps
 
-1. Finish T1: OH5 reader; vectorize spike replacement and per-grain means; bound the medoid
-   cost for very large grains.
-2. T2: Euler conventions round trips, fundamental-region keys, disorientation axis conventions
-   against MTEX tables, `mean_orientation` convergence and start dependence outside EBSD.
-3. T3: the Collins measured-parent gap (Sigma-3 merging, grain-mean voting, threshold).
-4. T6: document the vendor Euler-frame policy in the EBSD import guide, against MTEX's
-   `convertEuler2SpatialReferenceFrame`.
+1. T2 (in progress from session 2): Euler conventions round trips, fundamental-region keys,
+   disorientation axis conventions against MTEX tables, `mean_orientation` convergence and start
+   dependence outside EBSD.
+2. T3: the Collins measured-parent gap (Sigma-3 merging, grain-mean voting, threshold).
+3. T6: document the vendor Euler-frame policy in the EBSD import guide, against MTEX's
+   `convertEuler2SpatialReferenceFrame`; obtain a multiphase OIM 8 `.ang` to settle the
+   phase-column base.

@@ -888,6 +888,53 @@ def _align_quaternions_to_common_branch(
     return np.ascontiguousarray(aligned * signs[:, None])
 
 
+_TRIMED_MIN_COUNT = 4096
+"""Above this many members a certified set's medoid is found by trimed."""
+
+
+def _trimed_single_branch_medoid_index(aligned: np.ndarray, *, tie_rtol: float) -> int:
+    """The medoid of quaternions on a common branch, without every row sum.
+
+    The single-branch pair angle ``d(i, j) = 2 arccos |q_i . q_j|`` is the
+    rotation metric, so the triangle inequality bounds any member's total
+    ``S_j`` from one evaluated row ``i``: ``S_j >= |S_i - n d(i, j)|``
+    (Newling and Fleuret, *A Sub-Quadratic Exact Medoid Algorithm*, AISTATS
+    2017). Members are visited in a fixed pseudo-random order; a member whose
+    bound already exceeds the best total found so far, plus the tie tolerance,
+    cannot be the minimum or tied with it and is skipped. Every member within
+    the tie tolerance of the minimum is therefore evaluated, and the
+    lowest-index rule of :func:`_disorientation_medoid_index` picks the same
+    member the full row sums would.
+
+    ``arccos`` near 1 is accurate only to about 1.5e-8 rad, so the triangle
+    inequality holds to that tolerance; a margin of ``n * 1e-7`` rad on the
+    bound covers it at a negligible cost in pruning.
+    """
+
+    count = aligned.shape[0]
+    lower = np.zeros(count, dtype=np.float64)
+    totals = np.full(count, np.inf, dtype=np.float64)
+    margin = 1e-7 * count
+    best = np.inf
+    order = np.random.default_rng(0x5EED).permutation(count)
+    for index in order.tolist():
+        if lower[index] > best + tie_rtol * max(best, 1.0) + margin:
+            continue
+        row = np.abs(aligned @ aligned[index])
+        np.minimum(row, 1.0, out=row)
+        np.arccos(row, out=row)
+        row *= 2.0
+        total = float(row.sum())
+        totals[index] = total
+        best = min(best, total)
+        row *= count
+        np.subtract(row, total, out=row)
+        np.abs(row, out=row)
+        np.maximum(lower, row, out=lower)
+    tied = totals <= best + tie_rtol * max(abs(best), 1.0)
+    return int(np.flatnonzero(tied)[0])
+
+
 def _single_branch_pair_angle_row_sums(
     aligned: np.ndarray,
     *,
@@ -1171,6 +1218,8 @@ def _disorientation_medoid_index(
         # grain reference orientation a property of the machine; the lowest
         # index is the reproducible choice, and it is as correct as any.
         return 0
+    if 2.0 * spread_rad < certificate_rad and count > _TRIMED_MIN_COUNT:
+        return _trimed_single_branch_medoid_index(aligned, tie_rtol=tie_rtol)
     if 2.0 * spread_rad < certificate_rad:
         totals = _single_branch_pair_angle_row_sums(
             aligned,

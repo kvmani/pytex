@@ -5,7 +5,7 @@ current enough that work can resume after an interrupted agent session without r
 history. Governed by the cardinal rule in `AGENTS.md`: ledger plus commit-and-push to `main`
 after every substantial increment.
 
-## Code review and EBSD performance program (2026-12-27, Claude, T1 session 1 complete; T2-T6 open)
+## Code review and EBSD performance program (2026-12-27, Claude; T1 complete 2026-12-28; T2 in progress; T3-T6 open)
 
 Owner request: a thorough multi-session review of the major components for accuracy and
 consistency, bugs fixed, EBSD performance improved, with tranche tracking and a concise summary
@@ -16,7 +16,7 @@ Plan: T1 EBSD (this session), T2 core orientation, T3 OR and reconstruction, T4 
 T5 diffraction and TEM, T6 adapters and app services. Each fix lands with a test that fails on the
 previous code; each optimization lands with a reference-equivalence test.
 
-### T1 session 2 (2026-12-28, Claude, in progress)
+### T1 session 2 (2026-12-28, Claude, complete)
 
 Plan: batch per-grain means/GOS and spike replacement (the remaining per-grain Python loops at
 10^6 points), review the OH5 reader, then start T2 (core orientation conventions).
@@ -31,6 +31,15 @@ Plan: batch per-grain means/GOS and spike replacement (the remaining per-grain P
   also pass on the previous code; EBSD/app/GND/parent/scan/hex/worked-example lane 554 passed.
 - Test note: a rebuilt map renormalizes quaternions, so "changed point" detection compares by
   angle, not bit for bit.
+- Done: exact trimed medoid (`_trimed_single_branch_medoid_index`, `core/orientation.py`) for
+  certified sets above 4,096 members; margin n*1e-7 rad covers arccos rounding in the triangle
+  inequality. Same index as the full sums at 5k-20k members; 10^5 members 1.6 s, 10^6 52 s
+  (full sums extrapolate to ~17 s and ~30 min). 13 new tests incl. an exact mirror tie.
+- OH5 review: no defect. Reverted an attempted `.ang` change (a `-1` phase as proof of zero-based
+  numbering) because orix 0.15 writes `1`/`-1`. Open owner question: zero-based multiphase OIM 8
+  `.ang` columns (only single-phase evidence exists); needs a real multiphase OIM 8 file.
+- 10^6-point full benchmark: 57 s total for 17 steps (session 1: ~117 s).
+- T1 complete. Next: T2 (core orientation conventions).
 
 ### T1 step 1: EBSD hot spots and three accuracy bugs (base `18121a1`)
 
