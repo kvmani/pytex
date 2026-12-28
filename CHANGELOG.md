@@ -43,6 +43,8 @@ downstream analyses depend on them.
   13.0 to 0.60 degrees from a measured austenite grain, and pixel agreement with
   AZtecCrystal from 0-2 % to about 40 % within 3 degrees; twin-related parents
   still merge.
+- The composite SAED operation refuses a variant range that ends before it
+  starts (`6-1`, `1--3`) instead of silently selecting no variants.
 - Parent reconstruction gives a child grain that two parents explain equally
   (a variant shared by Sigma-3 twins) to the group most of its neighbours
   belong to, instead of always to the larger group.

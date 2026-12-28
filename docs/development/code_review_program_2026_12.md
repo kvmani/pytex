@@ -16,13 +16,13 @@ tranche's review checklist completed, not a claim that the area is free of defec
 | --- | --- | ---: | ---: | --- |
 | T1 | EBSD: maps, segmentation, grain statistics, boundaries, cleanup, CSL, GND, import, overlays | 20% | 100% | complete (sessions 1-2) |
 | T2 | Core: orientation, symmetry, Euler conventions, misorientation, fundamental regions | 15% | 100% | complete (session 2) |
-| T3 | Orientation relationships, transformation, parent reconstruction (Collins gap) | 20% | 80% | in progress (session 3) |
+| T3 | Orientation relationships, transformation, parent reconstruction (Collins gap) | 20% | 100% | complete (session 3) |
 | T4 | Texture: ODF, kernels, harmonics, pole and inverse pole figures | 15% | 0% | planned |
 | T5 | Diffraction and TEM: XRD, SAED, CBED, Kikuchi, stage geometry | 15% | 0% | planned |
 | T6 | Adapters, file readers, app services and workbench consistency | 15% | 0% | planned |
-| | **Program total** | 100% | **51%** | |
+| | **Program total** | 100% | **55%** | |
 
-Program total is the weighted sum: 0.20 x 100% + 0.15 x 100% + 0.20 x 80% = 51%.
+Program total is the weighted sum: 0.20 x 100% + 0.15 x 100% + 0.20 x 100% = 55%.
 
 ### T1 checklist
 
@@ -76,16 +76,16 @@ Program total is the weighted sum: 0.20 x 100% + 0.15 x 100% + 0.20 x 80% = 51%.
 | Sigma-3 twins sharing variants | diagnosed; neighbour tie-break added (failing-before test); residual is a grain-level resolution limit |
 | Vote cost and memory | k-d tree support count: linear memory, identical partitions |
 | Intervariant angle sets (KS, NW, Burgers) and variant counts | match Morito 2003, Gey & Humbert 2002; KS numbering deviation already documented |
-| Pixel-level parent assignment (Collins twin gap) | open |
-| GT and Pitsch intervariant angles against a published table | open |
-| Variant selection and transformation-texture prediction | open |
+| Pixel-level parent assignment (Collins twin gap) | tried: naive best-neighbour per pixel is worse (30-36 % vs 37-43 % within 3 deg); a spatially regularized method is a new capability, moved to the roadmap |
+| GT and Pitsch definitions | pinned by their parallelisms and the published 2.40 / 5.26 deg distances from KS in `test_transformation.py`; intervariant sets follow |
+| Variant selection and transformation-texture prediction | no such surface exists; the workbench's variant-list parser silently accepted reversed ranges (**bug fixed**, failing-before test) |
 
 ## Summary report: T3, session 3 (2026-12-28)
 
 **Aim.** Review orientation relationships, variants and parent reconstruction, and explain why
 PyTex missed the measured austenite of the Collins et al. field that AZtecCrystal recovers.
 
-**Done.** T3 is 80% done; the program stands at 51%.
+**Done.** T3 is complete (100%); the program stands at 55%.
 
 | Finding | Size | Resolution |
 | --- | --- | --- |
@@ -99,7 +99,7 @@ PyTex missed the measured austenite of the Collins et al. field that AZtecCrysta
 52-62 % within 5 deg, median 3.1-4.1 deg. Orientation-only screen: the largest parent moved from
 12.97 to 0.60 deg (nominal KS) and 0.36 deg (refined OR) from a measured austenite grain.
 
-**Evidence.** Commit `24f49a7` and the twin/scaling commit. Lanes: 649 and 243 passed, 0 failed;
+**Evidence.** Commits `24f49a7`, `769cad0` and the closing commit. Lanes: 649 and 243 passed, 0 failed;
 10 new tests, all failing on the previous code except the brute-force equivalence test. Ruff and
 mypy clean. No full suite or CI run.
 
@@ -221,9 +221,8 @@ target. The exact medoid is quadratic in grain size, which matters for grains of
 
 ## Next steps
 
-1. T3 (80%): pixel-level parent assignment to close the Collins twin gap; GT and Pitsch
-   intervariant angles against a published table; variant selection and transformation-texture
-   prediction.
+1. Roadmap (new capability, outside the review): spatially regularized pixel-level parent
+   assignment (graph cut or MRF over child pixels) to close the Collins twin gap.
 2. T6: the vendor Euler-frame policy in the EBSD import guide (against MTEX's
    `convertEuler2SpatialReferenceFrame`); a multiphase OIM 8 `.ang` to settle the phase-column
    base; whether EBSD/workbench boundary reports should use `grain_exchange=True`.

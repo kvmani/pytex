@@ -133,9 +133,11 @@ of a grain-level method. Assigning an ambiguous grain to its neighbours' group
 (added the same day) raises pixel agreement with AZtecCrystal within 5° by
 1.4 to 9.8 points in four of the six settings (from 47–54 % to 49–62 %) and
 leaves the other two unchanged. Changing the segmentation to 1–2° does not help (31–48 % within
-3°). Closing the gap needs pixel-level assignment of each child point to the
-neighbouring parent that explains it best, as AZtecCrystal and MTEX's
-variant-graph methods do.
+3°). Assigning each child point naively to the best-fitting parent of its grain or
+an adjacent grain makes it worse (30–36 % within 3°, against 37–43 % at grain
+level), because single-point misfits are noisy. Closing the gap needs a
+spatially regularized pixel-level assignment, as AZtecCrystal and MTEX's
+variant-graph methods use; that is planned as a new capability.
 
 **Finding (2026-12-07, superseded in part above).** PyTex's grain-graph reconstruction does not yet recover the
 measured parents of this field, while AZtecCrystal does to within 3°. This is

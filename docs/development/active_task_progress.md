@@ -5,7 +5,7 @@ current enough that work can resume after an interrupted agent session without r
 history. Governed by the cardinal rule in `AGENTS.md`: ledger plus commit-and-push to `main`
 after every substantial increment.
 
-## Code review and EBSD performance program (2026-12-27, Claude; T1, T2 complete; T3 80% on 2026-12-28; T4-T6 open)
+## Code review and EBSD performance program (2026-12-27, Claude; T1-T3 complete on 2026-12-28; T4-T6 open)
 
 Owner request: a thorough multi-session review of the major components for accuracy and
 consistency, bugs fixed, EBSD performance improved, with tranche tracking and a concise summary
@@ -16,7 +16,7 @@ Plan: T1 EBSD (this session), T2 core orientation, T3 OR and reconstruction, T4 
 T5 diffraction and TEM, T6 adapters and app services. Each fix lands with a test that fails on the
 previous code; each optimization lands with a reference-equivalence test.
 
-### T2 session 3 + T3 (2026-12-28, Claude; T2 complete, T3 80%)
+### T2 session 3 + T3 (2026-12-28, Claude; T2 and T3 complete)
 
 Plan: finish T2 (representation conversions near 180 degrees, symmetry-group tables, specimen
 symmetry in fundamental-region projection), then T3 (OR, transformation, parent reconstruction,
@@ -87,9 +87,16 @@ Collins measured-parent gap).
   53.69, 60}; Burgers {10.53, 60, 60.83, 63.26, 90} (Gey & Humbert 2002); variant counts KS 24,
   NW 12, Pitsch 12, Bain 3, GT 24, Burgers 12.
 - Tests: 1 twin + 3 brute-force new; reconstruction/OR/worked-example lane 243 passed.
-- Next (T3 remaining 20%): pixel-level parent assignment (the Collins twin gap); GT and
-  Pitsch intervariant angles against a published table; review variant-selection and
-  transformation-texture prediction code.
+  Committed and pushed as `769cad0`.
+- T3 close: naive pixel-level assignment (each pixel to the best-fitting parent of its grain
+  or an adjacent grain) is worse on Collins (30-36 % vs 37-43 % within 3 deg): a spatially
+  regularized method is needed, recorded as a roadmap capability, not a review item. GT and
+  Pitsch are pinned by parallelism and the published 2.40 / 5.26 deg distances from KS.
+  No variant-selection or transformation-texture code exists; the workbench variant-list
+  parser returned an empty selection for "6-1" or "1--3" -> now refused (2 failing-before
+  tests; test_app_diffraction 24 passed). T3 complete; program 55%.
+- Next: T4 texture (ODF, kernels, harmonics, pole figures), T5 diffraction/TEM, T6 adapters
+  and app services (vendor Euler-frame policy, OIM 8 phase column, grain_exchange in reports).
 
 ### T2 step 4 (2026-12-28, Claude): fundamental-region keys and Mackenzie bounds
 

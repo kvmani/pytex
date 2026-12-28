@@ -118,6 +118,13 @@ def _variant_selection(text: str | None, available: int) -> tuple[int, ...] | No
                     field="variants",
                     hint="Use numbers and ranges, for example '1 2 5' or '1-6'.",
                 ) from error
+            if end < start:
+                # "6-1" or "1--3" would otherwise select nothing, silently.
+                raise InvalidInputError(
+                    f"{token!r} is not a variant range: it ends before it starts.",
+                    field="variants",
+                    hint="Write the smaller number first, for example '1-6'.",
+                )
             chosen.extend(range(start, end + 1))
         else:
             try:

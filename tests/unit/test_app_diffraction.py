@@ -65,6 +65,12 @@ class TestCompositePattern:
         with pytest.raises(InvalidInputError, match="variant number"):
             simulate(zone_axis=[0, 0, 1], variants="third")
 
+    @pytest.mark.parametrize("text", ["6-1", "1--3"])
+    def test_a_range_that_selects_nothing_is_refused(self, text: str) -> None:
+        with pytest.raises(InvalidInputError, match="ends before it starts") as excinfo:
+            simulate(zone_axis=[0, 0, 1], variants=text)
+        assert excinfo.value.details["field"] == "variants"
+
     def test_the_parent_can_be_excluded(self) -> None:
         result = simulate(zone_axis=[0, 0, 1], variants="1", include_parent=False)
         assert all(spot["source"] == "variant" for spot in result["data"]["spots"])
