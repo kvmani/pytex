@@ -641,7 +641,8 @@ def _analysis_parameters() -> tuple[Any, ...]:
             label="ODF kernel halfwidth",
             help_text=(
                 "Width of the bell on each orientation. It is the smoothing and, for an "
-                "inversion, the regularisation: too small and the ODF fits the counting noise."
+                "inversion, the regularisation: too small and the ODF fits the counting noise. "
+                "Ignored by the harmonic route, whose smoothing is its bandlimit."
             ),
             units="°",
             default=10.0,

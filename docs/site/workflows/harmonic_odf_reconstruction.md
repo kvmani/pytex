@@ -88,21 +88,27 @@ PyTex handles this as follows:
    to $\sin\Phi$.
 2. Evaluate the symmetry-projected raw basis on that grid.
 3. Orthonormalize the projected basis numerically with the weighted Gram matrix.
-4. Build the PF forward operator against the current PyTex pole-density semantics:
+4. Build the PF forward operator from the exact fibre mean of every basis function. The pole
+   density at $\mathbf{y}$ is the mean of $f$ over the orientations taking the pole
+   $\mathbf{h}$ to $\mathbf{y}$, and for the generalized spherical harmonics it has a closed form:
 
    $$
-   I_m \approx \sum_{q} w_q\, f(g_q)\, A_{mq},
-   \qquad
-   A_{mq} = \frac{1}{|H|} \sum_{u \in H} K\!\left(\angle(\mathbf{y}_m, g_q u)\right),
+   \bigl\langle T_l^{mn} \bigr\rangle_{g\mathbf{h} = \mathbf{y}}
+   = T_l^{m0}(R_{\mathbf{y}})\; T_l^{0n}(R_{\mathbf{h}}^{\mathsf T}),
    $$
 
-   where $H$ is the crystal pole family and $K$ is the configured pole-density kernel.
+   with $R_{\mathbf{v}}$ any rotation taking $\mathbf{z}$ to $\mathbf{v}$. Symmetry projection
+   averages the first factor over the specimen operators and the second over the crystal
+   operators and the $\{hkl\}$ family; Friedel's law averages $\mathbf{y}$ and $-\mathbf{y}$, which
+   cancels every odd degree exactly. A uniform ODF predicts exactly 1 m.r.d.
 5. Solve the band-limited coefficient system by Tikhonov-regularized least squares.
 
-This is a deliberate implementation choice. PyTex reconstructs a harmonic ODF, but it
-couples that basis to the existing measured-direction `PoleFigure` model through the
-current regularized forward operator rather than introducing a second disconnected PF data
-surface.
+The quadrature grid only orthonormalizes the basis and carries the integrated diagnostics (mean
+density, texture index, entropy, negative fraction); the forward model does not depend on it.
+Before 2026-12-28 the forward model was a kernel-smoothed sum over the quadrature, which was
+accurate only when the quadrature resolved the kernel: at the default 30 degree step and 7.5 degree
+kernel a uniform ODF predicted pole densities between 0.43 and 1.21. `pole_kernel` is now recorded
+on the result for compatibility and no longer enters the forward model.
 
 ## Even-Degree Handling
 
@@ -118,7 +124,6 @@ to be physically and mathematically conservative.
 from pytex import (
     CrystalPlane,
     HarmonicODF,
-    KernelSpec,
     MillerIndex,
     SymmetrySpec,
     plot_odf,
@@ -138,7 +143,6 @@ report = HarmonicODF.invert_pole_figures(
     regularization=1e-6,
     include_symmetry_family=True,
     specimen_symmetry=sample_symmetry,
-    pole_kernel=KernelSpec(name="de_la_vallee_poussin", halfwidth_deg=7.5),
     phi1_step_deg=30.0,
     big_phi_step_deg=20.0,
     phi2_step_deg=30.0,
@@ -170,11 +174,12 @@ sections = plot_odf(
 
 ## Current Limits
 
-- The current implementation is band-limited and quadrature-based, not an infinite-order
-  closed-form harmonic engine.
-- The forward operator is aligned with the present PyTex pole-density kernel semantics.
-  It is not yet a fully instrument-corrected X-ray or neutron texture inversion doctrine.
-- Degree selection, kernel choice, and quadrature density remain user-controlled scientific
+- The expansion is band-limited. Pole figures are exact for the truncated series; integrated
+  diagnostics (mean density, texture index, entropy) are quadrature sums over the Bunge grid.
+- The forward operator models ideal pole densities. It is not an instrument-corrected X-ray or
+  neutron texture inversion (defocusing, absorption and background are the measurement's
+  responsibility).
+- Degree selection, regularization and quadrature density remain user-controlled scientific
   choices and should be documented in any published workflow.
 
 ## Related Material

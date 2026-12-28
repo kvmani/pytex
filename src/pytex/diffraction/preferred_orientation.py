@@ -50,19 +50,15 @@ from pytex.core._arrays import FloatArray, freeze_array, normalize_vector
 from pytex.core.miller import MillerPlane
 from pytex.core.notation import format_plane_family_indices
 from pytex.core.provenance import ProvenanceRecord
-from pytex.texture.models import KernelSpec, random_pole_density
+from pytex.texture.models import ODF, KernelSpec, random_pole_density
 
 if TYPE_CHECKING:  # pragma: no cover - import cycle guard for typing only
     from pytex.texture.harmonics import HarmonicODF
-    from pytex.texture.models import ODF
 
 #: Angles closer than this to a pole are treated as coincident when the March
 #: function is evaluated, which matters only for reporting, not for the value.
 _ANGLE_ATOL = 1e-12
 
-#: Quadrature nodes used to evaluate the spherical mean of a smoothing kernel.
-#: The integrand is smooth in ``cos(omega)``, so Gauss-Legendre converges fast;
-#: 512 nodes is far past convergence for any physically sensible halfwidth.
 def _random_pole_density(kernel: KernelSpec) -> float:
     """The pole density a *random* texture produces under this kernel.
 
@@ -394,7 +390,12 @@ class ODFPreferredOrientationModel:
         """
 
         direction = np.asarray(self.scattering_direction, dtype=np.float64)[None, :]
-        reference = _random_pole_density(self._pole_kernel())
+        # A discrete ODF returns a raw kernel response, which the random level
+        # converts to m.r.d.; a harmonic ODF already returns m.r.d. Dividing
+        # its density as well made every factor ~163 times too large.
+        reference = (
+            _random_pole_density(self.odf.kernel) if isinstance(self.odf, ODF) else 1.0
+        )
         values = np.empty(len(planes), dtype=np.float64)
         for index, plane in enumerate(planes):
             density = self.odf.evaluate_pole_density(
@@ -404,14 +405,6 @@ class ODFPreferredOrientationModel:
             )
             values[index] = float(np.asarray(density).reshape(-1)[0]) / reference
         return freeze_array(np.ascontiguousarray(np.clip(values, 0.0, None)))
-
-    def _pole_kernel(self) -> KernelSpec:
-        """The smoothing kernel the ODF uses for pole-density evaluation."""
-
-        kernel = getattr(self.odf, "pole_kernel", None)
-        if kernel is None:
-            kernel = self.odf.kernel  # type: ignore[union-attr]
-        return kernel
 
     def describe(self) -> str:
         """Convention-explicit prose summary of the correction.

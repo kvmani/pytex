@@ -66,8 +66,32 @@ grids. Each fix lands with a test that fails on the previous code.
   - Evidence: texture lane 625 passed (20 files incl. plotting, app texture / Kearns, ghosts,
     harmonics, preferred orientation); worked examples 183 passed; ruff, mypy (213 files), repo
     integrity clean.
-  - Next: harmonic ODF against the kernel ODF (same density on a grid), inverse pole figures and
-    sectors, volume fractions, Kearns factors; then the T4 summary report.
+  - Landed as `27d051c`.
+- Step 2 (harmonic forward model; landed in this commit):
+  - Probe: flat pole figures inverted to a harmonic ODF of 0.885-1.045, not 1. Cause: the forward
+    model was a kernel-smoothed sum over the Euler quadrature; a uniform ODF predicted
+    0.43-1.21 m.r.d. at the default 30 deg step / 7.5 deg kernel (20 deg / 10 deg in the
+    workbench: 0.994-1.012; 20 deg / 5 deg: 0.81-1.31).
+  - Fix: `_fibre_pole_projection`, the closed-form fibre mean
+    `<U_mn> = U_m0(R_y) U_0n(R_h^T)` (the raw terms are a unitary representation,
+    `U(AB) = U(A)U(B)`, verified and pinned), specimen mean on the y side, crystal and family
+    mean on the h side, Friedel mean over +-y. Matches sampled fibres to 6e-15. Used by
+    `invert_pole_figures`, `evaluate_pole_density` and the ghost fit check; `pole_kernel` kept on
+    the result but unused by the forward model (documented; workbench help says the harmonic
+    route ignores the halfwidth).
+  - Consequences: flat figures invert to 1 to 1e-9; ghost correction changes predicted figures by
+    4e-16 (was 1e-3); the synthetic ghost case's even-only solution is now negative over 2.9 %
+    (min -0.22; was 9 % / -0.47 with both forward errors), correction cuts the distance by 60 %
+    (ratio 0.40). Ghost test premise thresholds recalibrated (min < -0.15, fraction > 0.02) with
+    the reason in its docstring; headline claim tightened from < 0.6 to < 0.5; fit-check test
+    tightened from 1 % to 1e-9. Worked example `ghost-problem` and theory/workflow notes updated.
+  - Found on the way: `ODFPreferredOrientationModel.factors` divided a harmonic ODF's m.r.d.
+    density by a kernel random level (factors 162.7x); residual reports ignored the figure's
+    Friedel flag (0.17 m.r.d. false residual, {111} in 222). Both fixed with failing-before tests.
+  - Tests failing on the previous code: fibre projection = sampled fibre mean (4 cases), flat
+    figures -> flat ODF at the default step, harmonic preferred-orientation factors = 1, residual
+    of an ODF against its own Friedel figures = 0.
+  - Next: inverse pole figures and sectors, volume fractions, Kearns factors; T4 summary report.
 
 ### T2 session 3 + T3 (2026-12-28, Claude; T2 and T3 complete)
 

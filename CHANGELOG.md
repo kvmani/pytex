@@ -33,6 +33,26 @@ downstream analyses depend on them.
 
 ### Fixed
 
+- Harmonic ODF pole figures are exact. `HarmonicODF.invert_pole_figures`,
+  `evaluate_pole_density` and the ghost correction's fit check predicted pole
+  densities as a kernel-smoothed sum over the Euler quadrature, which is
+  accurate only when the quadrature resolves the kernel: at the default 30
+  degree step and 7.5 degree kernel a uniform ODF predicted 0.43-1.21 m.r.d.,
+  and flat pole figures inverted to an ODF between 0.89 and 1.05. The forward
+  model is now the closed-form fibre mean of each generalized spherical
+  harmonic, `<T_l^mn> = T_l^m0(R_y) T_l^0n(R_h^T)`, symmetrized over the
+  specimen and crystal operators and Friedel-averaged over `+-y` (which
+  cancels odd degrees exactly). Flat figures now invert to 1 to 1e-9 at any
+  step, and a ghost correction changes the predicted figures by 4e-16 instead
+  of 1e-3 m.r.d. **Changes results**; `pole_kernel` is kept on the result
+  for compatibility but no longer enters the forward model.
+- `ODFPreferredOrientationModel.factors` with a harmonic ODF divided its pole
+  density, already in m.r.d., by a kernel's random level, so every factor was
+  about 163 times too large (a uniform ODF gave 162.7 instead of 1).
+- `PoleFigureResidualReport` predicts with the measured figure's Friedel
+  convention. Both ODF types used their own default, so for a family without
+  `-h` (point groups lacking inversion) a discrete ODF showed a 0.17 m.r.d.
+  residual against its own exact figure.
 - `ODF.evaluate(normalized=True)` now returns multiples of a random distribution
   for every crystal and specimen symmetry. It evaluated the kernel at the single
   nearest symmetry equivalent, so a random texture read about `|G|` (3.99 for
@@ -61,7 +81,8 @@ downstream analyses depend on them.
   `arccos|cos|`. Folding was exact only for narrow kernels: at a 50 degree
   halfwidth the figures were 5-15 % off the fibre integral of the ODF, so no
   ODF reproduced them and the harmonic inversion of synthetic figures showed
-  inflated ghost lobes (negative over 9 % of orientation space instead of 5 %).
+  inflated ghost lobes (negative over 9 % of orientation space; 3 % once the
+  harmonic forward model above is exact as well).
   `random_pole_density` is unchanged by the averaging, so it now returns the
   same value for both `antipodal` settings.
 - Ghost correction reaches the minimum-norm odd part it documents. L-BFGS-B's

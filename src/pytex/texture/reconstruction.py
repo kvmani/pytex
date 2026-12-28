@@ -511,11 +511,18 @@ class PoleFigureResidualReport:
         provenance : ProvenanceRecord, optional
         """
 
+        # Friedel's law is a property of the measured figure, so the prediction
+        # follows it. Both ODF types defaulted to their own setting (discrete
+        # off, harmonic on), which for a family without -h (any point group
+        # lacking inversion) compared a different quantity with the data: a
+        # discrete ODF's {111} figure in 222 showed a 0.17 m.r.d. residual
+        # against itself.
         predicted = np.asarray(
             odf.evaluate_pole_density(
                 pole_figure.pole,
                 pole_figure.sample_directions,
                 include_symmetry_family=include_symmetry_family,
+                antipodal=pole_figure.antipodal,
             ),
             dtype=np.float64,
         )
@@ -527,7 +534,9 @@ class PoleFigureResidualReport:
             # that against a measured figure in m.r.d. would report a ~100%
             # residual for a perfect fit — a scale error, not a misfit. A
             # HarmonicODF needs no correction; its densities are already m.r.d.
-            predicted = predicted / random_pole_density(odf.kernel)
+            predicted = predicted / random_pole_density(
+                odf.kernel, antipodal=pole_figure.antipodal
+            )
         residuals = np.ascontiguousarray(predicted - pole_figure.intensities, dtype=np.float64)
         residuals.setflags(write=False)
         residual_norm = float(np.linalg.norm(residuals))

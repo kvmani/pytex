@@ -1271,7 +1271,8 @@ def _measured_odf(
             help_text=(
                 "Width of the bell on each dictionary orientation. As for a model texture this "
                 "is a smoothing choice, and here it is also the regularization: too small and "
-                "the inversion fits noise."
+                "the inversion fits noise. Ignored by the harmonic route, whose smoothing is "
+                "its bandlimit."
             ),
             units="°",
             default=10.0,

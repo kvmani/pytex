@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 from numpy.typing import ArrayLike
 
-from pytex.core._arrays import as_float_array
+from pytex.core._arrays import as_float_array, normalize_vectors
 from pytex.core.frames import ReferenceFrame
 from pytex.core.lattice import CrystalPlane, Phase
 from pytex.core.orientation import Orientation, OrientationSet
@@ -17,8 +17,6 @@ from pytex.core.symmetry import SymmetrySpec
 from pytex.texture.models import (
     KernelSpec,
     PoleFigure,
-    _pole_density_response_matrix,
-    random_pole_density,
 )
 
 if TYPE_CHECKING:
@@ -321,6 +319,136 @@ def _symmetry_projected_raw_basis(
     projected = np.ascontiguousarray(projected, dtype=np.float64)
     projected.setflags(write=False)
     return projected
+
+
+def _rotations_taking_z_to(directions: np.ndarray) -> np.ndarray:
+    """``(n, 3, 3)`` rotations ``R`` with ``R @ z = d`` for each unit ``d``.
+
+    The rotation about ``z x d``; any other choice differs by a rotation about
+    ``z`` on the right, which the fibre average below is invariant to.
+    """
+
+    z_axis = np.array([0.0, 0.0, 1.0])
+    axes = np.cross(z_axis, directions)
+    sines = np.linalg.norm(axes, axis=1)
+    cosines = np.clip(directions[:, 2], -1.0, 1.0)
+    # Antiparallel to z: a half turn about x. Parallel: the identity.
+    flat = sines < 1e-12
+    safe = np.where(flat, 1.0, sines)[:, None]
+    axes = np.where(flat[:, None], np.array([1.0, 0.0, 0.0]), axes / safe)
+    angles = np.where(flat, np.where(cosines < 0.0, np.pi, 0.0), np.arctan2(sines, cosines))
+    skew = np.zeros((directions.shape[0], 3, 3), dtype=np.float64)
+    skew[:, 0, 1], skew[:, 0, 2] = -axes[:, 2], axes[:, 1]
+    skew[:, 1, 0], skew[:, 1, 2] = axes[:, 2], -axes[:, 0]
+    skew[:, 2, 0], skew[:, 2, 1] = -axes[:, 1], axes[:, 0]
+    sine = np.sin(angles)[:, None, None]
+    versine = (1.0 - np.cos(angles))[:, None, None]
+    return np.asarray(
+        np.eye(3)[None] + sine * skew + versine * np.einsum("nij,njk->nik", skew, skew),
+        dtype=np.float64,
+    )
+
+
+def _wigner_column(
+    rotations: np.ndarray,
+    pairs: Sequence[tuple[int, int, int]],
+    *,
+    crystal_frame: ReferenceFrame,
+    specimen_frame: ReferenceFrame,
+) -> np.ndarray:
+    """Complex ``U^l_{mn}(R) = e^{i(m phi1 + n phi2)} d^l_{mn}(Phi)`` for each ``(l, m, n)``.
+
+    The same function whose real and imaginary parts are the raw basis terms,
+    so whatever convention :func:`_evaluate_raw_terms` uses is inherited.
+    """
+
+    orientations = OrientationSet.from_matrices(
+        rotations, crystal_frame=crystal_frame, specimen_frame=specimen_frame
+    )
+    angles = orientations.as_euler_set(convention="bunge", degrees=False).angles
+    terms = [
+        HarmonicBasisTerm(degree=degree, sample_order=m, crystal_order=n, component=component)
+        for degree, m, n in pairs
+        for component in ("real", "imag")
+    ]
+    values = _evaluate_raw_terms(angles, terms)
+    return np.asarray(values[:, 0::2] + 1j * values[:, 1::2], dtype=np.complex128)
+
+
+def _fibre_pole_projection(
+    *,
+    terms: Sequence[HarmonicBasisTerm],
+    crystal_symmetry: SymmetrySpec | None,
+    specimen_symmetry: SymmetrySpec | None,
+    crystal_frame: ReferenceFrame,
+    specimen_frame: ReferenceFrame,
+    pole: CrystalPlane,
+    sample_directions: ArrayLike,
+    include_symmetry_family: bool,
+    antipodal: bool,
+) -> np.ndarray:
+    """Exact pole figure of every symmetry-projected raw basis term, ``(n, terms)``.
+
+    The pole density at ``y`` is the mean of the ODF over the fibre of
+    orientations taking ``h`` to ``y``. Writing a fibre member as
+    ``g = R_y Rz(alpha) R_h^T`` (``R_y z = y``, ``R_h z = h``) and using that
+    ``U^l(g)`` is a unitary representation, ``U(g1 g2) = U(g1) U(g2)``
+    (checked to rounding in ``tests/unit/test_harmonic_odf.py``), the mean over
+    ``alpha`` keeps only the ``0`` index of ``U(Rz(alpha))``::
+
+        <U^l_{mn}>_{fibre(h, y)} = U^l_{m0}(R_y) U^l_{0n}(R_h^T).
+
+    The symmetry projection ``mean_{s,t} U(s g t)`` moves the fibre to
+    ``(t^T h, s y)``, so it is the specimen mean of the first factor times the
+    crystal mean of the second. Friedel's law averages ``y`` and ``-y``, which
+    cancels every odd degree exactly. A whole ``{hkl}`` family averages the
+    second factor over its members. Nothing here is sampled: no kernel, no
+    quadrature, and a uniform ODF gives exactly 1.
+    """
+
+    directions = normalize_vectors(sample_directions)
+    specimen_operators = (
+        _identity_operators() if specimen_symmetry is None else specimen_symmetry.operators
+    )
+    crystal_operators = (
+        _identity_operators() if crystal_symmetry is None else crystal_symmetry.operators
+    )
+    normal = np.asarray(pole.normal, dtype=np.float64)
+    family = (
+        pole.phase.symmetry.equivalent_vectors(normal)
+        if include_symmetry_family and pole.phase.symmetry is not None
+        else normal[None, :] / np.linalg.norm(normal)
+    )
+    specimen_pairs = sorted({(t.degree, t.sample_order, 0) for t in terms})
+    crystal_pairs = sorted({(t.degree, 0, t.crystal_order) for t in terms})
+
+    # Specimen side: mean over specimen operators (and +-y under Friedel).
+    signs = (1.0, -1.0) if antipodal else (1.0,)
+    images = np.stack(
+        [sign * np.einsum("sij,nj->sni", specimen_operators, directions) for sign in signs]
+    )  # (signs, s, n, 3)
+    rotations = _rotations_taking_z_to(images.reshape(-1, 3))
+    specimen_values = _wigner_column(
+        rotations, specimen_pairs, crystal_frame=crystal_frame, specimen_frame=specimen_frame
+    ).reshape(len(signs) * specimen_operators.shape[0], directions.shape[0], -1).mean(axis=0)
+
+    # Crystal side: mean over the family and the crystal operators, U(R_h^T).
+    poles = np.einsum("cji,fj->cfi", crystal_operators, family).reshape(-1, 3)
+    pole_rotations = np.transpose(_rotations_taking_z_to(poles), (0, 2, 1))
+    crystal_values = _wigner_column(
+        pole_rotations, crystal_pairs, crystal_frame=crystal_frame, specimen_frame=specimen_frame
+    ).mean(axis=0)
+
+    specimen_index = {pair: index for index, pair in enumerate(specimen_pairs)}
+    crystal_index = {pair: index for index, pair in enumerate(crystal_pairs)}
+    left = np.array([specimen_index[(t.degree, t.sample_order, 0)] for t in terms], dtype=int)
+    right = np.array([crystal_index[(t.degree, 0, t.crystal_order)] for t in terms], dtype=int)
+    products = specimen_values[:, left] * crystal_values[right][None, :]
+    imaginary = np.array([t.component == "imag" for t in terms], dtype=bool)
+    projection = np.where(imaginary[None, :], products.imag, products.real)
+    projection = np.ascontiguousarray(projection, dtype=np.float64)
+    projection.setflags(write=False)
+    return projection
 
 
 def _column_sign_convention(columns: np.ndarray) -> np.ndarray:
@@ -668,28 +796,30 @@ class HarmonicODF:
 
         Notes
         -----
-        The kernel used to smooth the quadrature sum peaks at 1 rather than
-        integrating to 1, so the raw response of a uniform distribution is the
-        kernel's spherical mean — about 0.006 at the default 7.5 degree
-        halfwidth, not 1. Dividing by
-        :func:`~pytex.texture.models.random_pole_density` removes that factor,
-        which is the only reason this returns m.r.d. rather than a response.
+        The density is the exact mean of the ODF over the fibre of orientations
+        taking the pole to each direction, computed in closed form from the
+        harmonic coefficients (see :func:`_fibre_pole_projection`). No kernel
+        or quadrature is involved, so it does not depend on
+        :attr:`pole_kernel` or on the quadrature step. Before 2026-12-28 it was
+        a kernel-smoothed sum over the Euler quadrature, which at the default
+        30 degree step and 7.5 degree kernel predicted 0.43-1.21 m.r.d. for a
+        uniform ODF.
         """
 
         if self.phase is not None and pole.phase != self.phase:
             raise ValueError("HarmonicODF pole evaluation requires the same phase as the ODF.")
-        response = _pole_density_response_matrix(
-            self.quadrature_orientations,
+        projection = _fibre_pole_projection(
+            terms=self.basis_terms,
+            crystal_symmetry=self.crystal_symmetry,
+            specimen_symmetry=self.specimen_symmetry,
+            crystal_frame=self.crystal_frame,
+            specimen_frame=self.specimen_frame,
             pole=pole,
             sample_directions=sample_directions,
-            kernel=self.pole_kernel,
             include_symmetry_family=include_symmetry_family,
             antipodal=antipodal,
         )
-        weighted_density = self.quadrature_weights * self.quadrature_densities
-        density = (response @ weighted_density) / random_pole_density(
-            self.pole_kernel, antipodal=antipodal
-        )
+        density = (projection @ self.basis_transform) @ self.coefficients
         density = np.ascontiguousarray(density, dtype=np.float64)
         density.setflags(write=False)
         return density
@@ -796,9 +926,16 @@ class HarmonicODF:
         specimen_symmetry : SymmetrySpec, optional
             Statistical specimen symmetry to project onto.
         pole_kernel : KernelSpec, optional
-            Smoothing kernel for the response model.
+            Recorded on the result for compatibility; the forward model no
+            longer uses it. Pole densities are exact fibre means of the
+            harmonic series, so they need no smoothing kernel (before
+            2026-12-28 this kernel smoothed a quadrature sum, and too narrow a
+            kernel for the quadrature step made the forward model wrong).
         phi1_step_deg, big_phi_step_deg, phi2_step_deg : float
-            Quadrature grid spacing in Bunge Euler space.
+            Quadrature grid spacing in Bunge Euler space. The quadrature
+            orthonormalizes the basis and carries the integrated diagnostics
+            (mean density, texture index, entropy, negative fraction); the pole
+            figures themselves are exact at any step.
         ghost_correction : GhostCorrectionSpec or bool, optional
             Recover the odd part from positivity after the inversion. ``True``
             applies the default :class:`~pytex.texture.GhostCorrectionSpec`;
@@ -882,34 +1019,29 @@ class HarmonicODF:
             quadrature_weights,
             tolerance=basis_tolerance,
         )
-        # The forward operator must predict the observations on their own scale.
-        # Measured and reconstructed pole figures are in multiples of a random
-        # distribution, while the raw kernel response of a uniform ODF is the
-        # kernel's spherical mean (0.006 at the default halfwidth), so an
-        # unnormalized operator would be fitted by coefficients inflated by its
-        # reciprocal — about 163 — and every density the returned ODF reports,
-        # including mean_density, texture_index and entropy, would carry that
-        # factor. The pole-figure round trip would still close, which is why this
-        # scale error is invisible unless the ODF itself is inspected.
+        # The forward operator predicts the observations on their own scale:
+        # a fibre mean of a density in m.r.d. is a pole density in m.r.d., and
+        # a uniform ODF predicts exactly 1. Before 2026-12-28 this was a
+        # kernel-smoothed sum over the Euler quadrature divided by the kernel's
+        # spherical mean, exact only when the quadrature resolved the kernel
+        # (at the default 30 degree step and 7.5 degree kernel a uniform ODF
+        # predicted 0.43-1.21).
         blocks = []
         for pole_figure in pole_figures:
-            # Friedel's law is a property of the measurement, so it is read off
-            # each figure rather than chosen here, and the normalization is
-            # stated with the same flag.
-            kernel_mean = random_pole_density(
-                inversion_kernel, antipodal=pole_figure.antipodal
-            )
-            response = _pole_density_response_matrix(
-                quadrature_orientations,
+            # The exact fibre mean of every basis function: Friedel's law is a
+            # property of the measurement, so it is read off each figure.
+            projection = _fibre_pole_projection(
+                terms=basis_terms,
+                crystal_symmetry=crystal_symmetry,
+                specimen_symmetry=common_sample_symmetry,
+                crystal_frame=crystal_frame,
+                specimen_frame=specimen_frame,
                 pole=pole_figure.pole,
                 sample_directions=pole_figure.sample_directions,
-                kernel=inversion_kernel,
                 include_symmetry_family=include_symmetry_family,
                 antipodal=pole_figure.antipodal,
             )
-            blocks.append(
-                (response @ (quadrature_weights[:, None] * quadrature_basis_values)) / kernel_mean
-            )
+            blocks.append(projection @ basis_transform)
         system_matrix = np.vstack(blocks)
         observations = np.concatenate([pole_figure.intensities for pole_figure in pole_figures])
         if regularization > 0.0:

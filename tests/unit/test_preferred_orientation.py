@@ -267,6 +267,38 @@ def test_a_uniform_texture_gives_no_correction() -> None:
     assert np.allclose(factors, 1.0, atol=0.06), factors
 
 
+def test_a_uniform_harmonic_odf_gives_no_correction() -> None:
+    """The same identity for a harmonic ODF, whose pole density is already m.r.d.
+
+    The factors divided it by the random level of a smoothing kernel as well,
+    which is right only for a discrete ODF's raw kernel response; for a
+    harmonic ODF every factor came out about 163 times too large.
+    """
+
+    from pytex.core import CrystalPlane, MillerIndex
+    from pytex.texture import HarmonicODF, PoleFigure
+
+    phase = _cubic_phase()
+    grid = S2Grid.equispaced(15.0, reference_frame=SPECIMEN_FRAME, hemisphere="upper")
+    directions = np.asarray(grid.vectors)
+    flat = tuple(
+        PoleFigure(
+            pole=CrystalPlane(miller=MillerIndex(indices, phase=phase), phase=phase),
+            sample_directions=directions,
+            intensities=np.ones(directions.shape[0]),
+            specimen_frame=SPECIMEN_FRAME,
+            antipodal=True,
+            includes_symmetry_family=True,
+            sampling="sampled_density",
+        )
+        for indices in ([1, 1, 1], [2, 0, 0], [2, 2, 0])
+    )
+    odf = HarmonicODF.invert_pole_figures(flat, degree_bandlimit=4).odf
+    planes = [MillerPlane.from_hkl(indices, phase=phase) for indices in ([1, 1, 1], [0, 0, 2])]
+    factors = np.asarray(ODFPreferredOrientationModel(odf=odf).factors(planes))
+    assert np.allclose(factors, 1.0, atol=1e-6), factors
+
+
 def test_a_planted_fibre_texture_enhances_the_pole_it_was_planted_on() -> None:
     """Plant {001} along ND and {001} must be the enhanced reflection.
 

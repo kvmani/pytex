@@ -314,14 +314,14 @@ CORRECTION_RESTORES_POSITIVITY = WorkedExample(
     domain="texture",
     scenario=(
         "The even-degree half of an ODF is all a pole figure determines, and "
-        "on its own it is not a density: here it falls to about -0.31 multiples "
+        "on its own it is not a density: here it falls to about -0.22 multiples "
         "of random over part of orientation space, which is the classical ghost "
         "artefact. Correction holds that even part fixed - it is what the data "
         "say - and adds the smallest odd part that makes the whole "
         "non-negative. Because the added part is the smallest one that works, "
         "the constraint ends up exactly tight: the minimum density of the "
         "corrected distribution sits on zero rather than comfortably above it. "
-        "The maximum rises at the same time, from 3.73 to 4.01 m.r.d., which is "
+        "The maximum rises at the same time, from 3.49 to 3.70 m.r.d., which is "
         "the other half of the ghost signature: the even-only solution pays for "
         "its false lobes by depressing the true peak."
     ),
@@ -362,10 +362,9 @@ CORRECTION_KEEPS_THE_FIT = WorkedExample(
         "every odd-degree harmonic exactly, and adding one therefore leaves "
         "every predicted pole density where it was. The example returns the "
         "largest change over all four figures and every measured direction, "
-        "against intensities that reach 2.4 m.r.d.; it is nonzero only because "
-        "the odd basis is orthonormalized on a discrete quadrature, so its "
-        "orthogonality to the even part is exact only in the continuum. "
-        "Refining the quadrature drives it to zero."
+        "against intensities that reach 2.4 m.r.d. The pole figures are exact "
+        "fibre means of the harmonic series, computed in closed form, so the "
+        "change is zero to rounding rather than to a quadrature error."
     ),
     setup=CORRECTION_SETUP,
     code=(
@@ -373,13 +372,13 @@ CORRECTION_KEEPS_THE_FIT = WorkedExample(
     ),
     expected=0.0,
     unit="m.r.d.",
-    tolerance=5e-3,
+    tolerance=1e-9,
     reference=(
-        "Analytic: a Friedel-symmetric pole figure is the integral of the ODF "
-        "over a kernel even under h -> -h, and an odd-degree generalized "
-        "spherical harmonic integrates to zero against an even kernel. The "
-        "change is therefore exactly zero in the continuum; the tolerance is "
-        "the quadrature discretization error at a 15 degree Bunge step."
+        "Analytic: a Friedel-symmetric pole figure is the mean of the h and "
+        "-h figures, and the fibre mean of a degree-l generalized spherical "
+        "harmonic changes sign with (-1)^l under h -> -h, so every odd degree "
+        "cancels exactly. The forward model evaluates the fibre mean in closed "
+        "form, so the tolerance is rounding."
     ),
     citation=(
         "Matthies, On the reproducibility of the orientation distribution "
@@ -388,7 +387,7 @@ CORRECTION_KEEPS_THE_FIT = WorkedExample(
     ),
     symbols=(_PF, _ELL),
     see_also=(_THEORY, _HARMONIC),
-    result_format="{:.6f}",
+    result_format="{:.1e}",
 )
 
 

@@ -53,8 +53,6 @@ from pytex.texture.harmonics import (
 )
 from pytex.texture.models import (
     PoleFigure,
-    _pole_density_response_matrix,
-    random_pole_density,
 )
 
 GHOST_CORRECTION_METHODS = ("positivity", "zero_range")
@@ -417,19 +415,18 @@ def _predicted_pole_densities(
 ) -> np.ndarray:
     """Pole densities the ODF predicts at every measured direction."""
 
-    weighted = odf.quadrature_weights * odf.quadrature_densities
-    predictions = []
-    for pole_figure in pole_figures:
-        kernel_mean = random_pole_density(odf.pole_kernel, antipodal=pole_figure.antipodal)
-        response = _pole_density_response_matrix(
-            odf.quadrature_orientations,
-            pole=pole_figure.pole,
-            sample_directions=pole_figure.sample_directions,
-            kernel=odf.pole_kernel,
-            include_symmetry_family=include_symmetry_family,
-            antipodal=pole_figure.antipodal,
+    predictions = [
+        np.asarray(
+            odf.evaluate_pole_density(
+                pole_figure.pole,
+                pole_figure.sample_directions,
+                include_symmetry_family=include_symmetry_family,
+                antipodal=pole_figure.antipodal,
+            ),
+            dtype=np.float64,
         )
-        predictions.append((response @ weighted) / kernel_mean)
+        for pole_figure in pole_figures
+    ]
     return np.concatenate(predictions)
 
 

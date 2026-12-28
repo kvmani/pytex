@@ -17,12 +17,12 @@ tranche's review checklist completed, not a claim that the area is free of defec
 | T1 | EBSD: maps, segmentation, grain statistics, boundaries, cleanup, CSL, GND, import, overlays | 20% | 100% | complete (sessions 1-2) |
 | T2 | Core: orientation, symmetry, Euler conventions, misorientation, fundamental regions | 15% | 100% | complete (session 2) |
 | T3 | Orientation relationships, transformation, parent reconstruction (Collins gap) | 20% | 100% | complete (session 3) |
-| T4 | Texture: ODF, kernels, harmonics, pole and inverse pole figures | 15% | 60% | in progress (session 4) |
+| T4 | Texture: ODF, kernels, harmonics, pole and inverse pole figures | 15% | 80% | in progress (session 4) |
 | T5 | Diffraction and TEM: XRD, SAED, CBED, Kikuchi, stage geometry | 15% | 0% | planned |
 | T6 | Adapters, file readers, app services and workbench consistency | 15% | 0% | planned |
-| | **Program total** | 100% | **64%** | |
+| | **Program total** | 100% | **67%** | |
 
-Program total is the weighted sum: 0.20 x 100% + 0.15 x 100% + 0.20 x 100% + 0.15 x 60% = 64%.
+Program total is the weighted sum: 0.20 x 100% + 0.15 x 100% + 0.20 x 100% + 0.15 x 80% = 67%.
 
 ### T1 checklist
 
@@ -94,7 +94,11 @@ Program total is the weighted sum: 0.20 x 100% + 0.15 x 100% + 0.20 x 100% + 0.1
 | Component fitting against a kernel ODF | **bug fixed**: random cubic texture read 16 % spurious components; planted 30 % Copper failed to converge; failing-before test |
 | ODF sections (plotting builder) | **bug fixed**: Euclidean Euler distance without symmetry; failing-before test |
 | Evaluation cost | exact pruning of symmetry copies; 2,000 x 5,000 `m-3m`: dVP 0.96 s (was 4.65 s without the symmetrized sum), Gaussian 3.6 s (crashed) |
-| Harmonic ODF against the kernel ODF; inverse pole figures; volume fractions; Kearns factors | open |
+| Harmonic ODF pole-figure forward model | **bug fixed**: kernel-smoothed quadrature sum, 0.43-1.21 m.r.d. for a uniform ODF at the default step; now the closed-form fibre mean (exact to 6e-15 against sampled fibres); flat figures invert to 1 to 1e-9; failing-before tests |
+| Preferred-orientation factors from a harmonic ODF | **bug fixed**: divided an m.r.d. density by a kernel's random level, factors 163x too large; failing-before test |
+| Pole-figure residual reports | **bug fixed**: ignored the figure's Friedel flag; 0.17 m.r.d. false residual in 222; failing-before test |
+| Harmonic symmetry invariance and unitarity of the raw basis | checked: invariant to 1e-15; `U(AB) = U(A)U(B)` to 1e-12 (pinned) |
+| Inverse pole figures; volume fractions; Kearns factors | open |
 
 ## Summary report: T3, session 3 (2026-12-28)
 

@@ -236,12 +236,13 @@ def test_ghost_correction_moves_the_solution_towards_the_true_texture(
     """The headline claim, against a texture whose answer is known by construction.
 
     The even-only inversion of a texture built from a single broad component
-    reports a density that is negative over ~5% of orientation space and a
-    maximum below the true one. Both are the classical ghost signature. (The 5%
-    floor was 9% until 2026-12-28, when the synthetic figures were built from a
-    folded antipodal response that no ODF produces; that inconsistency inflated
-    the negativity. With the exact Friedel average the figures are consistent
-    and the ghost lobes are what remains of the missing odd part.)
+    reports a density that is negative over ~3% of orientation space, reaching
+    -0.22 m.r.d., and a maximum below the true one. Both are the classical ghost
+    signature. (It read 9% and -0.47 until 2026-12-28, when two forward-model
+    errors inflated the lobes: the synthetic figures folded the antipodal
+    response instead of averaging it, which no ODF reproduces, and the harmonic
+    inversion predicted pole figures from a kernel-smoothed quadrature sum. With
+    both exact, the lobes are what remains of the missing odd part alone.)
     Correcting must reduce the distance to the true distribution substantially,
     not merely make the picture prettier.
     """
@@ -252,14 +253,14 @@ def test_ghost_correction_moves_the_solution_towards_the_true_texture(
     true_density = _truth_on_quadrature(truth, odf)
 
     # The even-only solution shows the ghost problem in the first place.
-    assert report.minimum_density < -0.3
-    assert report.negative_density_fraction > 0.04
+    assert report.minimum_density < -0.15
+    assert report.negative_density_fraction > 0.02
     assert report.maximum_density < float(np.max(true_density))
 
     corrected = correct_ghosts(odf, pole_figures=pole_figures)
     before = _weighted_distance(odf.quadrature_densities, true_density, weights)
     after = _weighted_distance(corrected.odf.quadrature_densities, true_density, weights)
-    assert after < 0.6 * before
+    assert after < 0.5 * before
     # The depressed maximum is restored towards the true one.
     assert corrected.maximum_density_after > report.maximum_density
     assert corrected.maximum_density_after == pytest.approx(float(np.max(true_density)), rel=0.15)
@@ -274,16 +275,16 @@ def test_ghost_correction_does_not_disturb_the_measured_fit(
     """A correction that changed the fit would be spending data agreement.
 
     The odd part is invisible to the measurement, so adding one must leave every
-    predicted pole density where it was. The tolerance is the quadrature error,
-    not zero: the odd basis is orthonormalized on a discrete grid, so its
-    orthogonality to the even part is exact only in the continuum.
+    predicted pole density where it was. The pole figures are exact fibre means
+    of the series (no quadrature), so the change is zero to rounding; it was
+    about 1e-3 m.r.d. while they were kernel-smoothed quadrature sums.
     """
 
     _, pole_figures, report = worked_case
     corrected = correct_ghosts(report.odf, pole_figures=pole_figures)
     observed = np.concatenate([figure.intensities for figure in pole_figures])
     assert corrected.pole_figure_max_change is not None
-    assert corrected.pole_figure_max_change < 0.01 * float(np.max(observed))
+    assert corrected.pole_figure_max_change < 1e-9 * float(np.max(observed))
 
 
 def test_ghost_correction_preserves_the_mean_density(
@@ -499,3 +500,21 @@ def test_spec_rejects_settings_that_cannot_mean_anything(
 ) -> None:
     with pytest.raises(ValueError, match=message):
         GhostCorrectionSpec(**kwargs)  # type: ignore[arg-type]
+
+
+def test_a_discrete_odf_fits_its_own_friedel_figures_exactly(
+    worked_case: tuple[ODF, tuple[PoleFigure, ...], HarmonicODFReconstructionReport],
+) -> None:
+    """The residual report must follow the measured figure's Friedel convention.
+
+    The figures here are the true ODF's own antipodal figures, so every
+    residual is zero. In point group 222 the {111} family lacks -h, and the
+    report used to predict it without Friedel averaging: a 0.17 m.r.d. misfit
+    of an ODF against itself.
+    """
+
+    from pytex.texture import residual_reports_for_pole_figures
+
+    truth, pole_figures, _ = worked_case
+    for residual in residual_reports_for_pole_figures(truth, pole_figures):
+        assert residual.max_absolute_error < 1e-12

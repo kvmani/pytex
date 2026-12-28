@@ -108,13 +108,15 @@ ensures that unconstrained odd-degree harmonic coefficients are not spuriously p
 regularization artifacts in the absence of explicit non-negativity optimization. The attribute
 remains permanently attached to the reconstruction object to preserve scientific provenance.
 
-The forward projection operator explicitly folds antipodal pole directions together whenever the
-input pole figure declares centrosymmetry, embedding Friedel's law directly into the mathematical
-model. This operator structure enforces exact mathematical degeneracy: odd-degree spherical harmonic
-basis functions evaluate to zero under antipodal projection, preventing regularized inversion from
-fitting spurious odd components. Without explicit antipodal folding, numerical discretization
-quadrature errors could spuriously couple odd harmonics to the measured projections, compromising
-the orthogonality of the subsequent ghost-correction phase.
+The forward projection is the exact fibre mean of each basis function, evaluated in closed form.
+Writing a fibre member as $g = R_{\mathbf{y}}\,R_z(\alpha)\,R_{\mathbf{h}}^{\mathsf T}$ and using
+that the generalized spherical harmonics form a unitary representation, the mean over $\alpha$
+leaves $\langle T_l^{mn} \rangle = T_l^{m0}(R_{\mathbf{y}})\,T_l^{0n}(R_{\mathbf{h}}^{\mathsf T})$,
+the product of a spherical harmonic of the specimen direction and one of the pole. When the input
+pole figure declares Friedel's law, the figure is the mean over $\mathbf{y}$ and $-\mathbf{y}$, and
+since the first factor changes sign as $(-1)^l$, every odd degree cancels exactly. Because nothing is
+sampled, the degeneracy is exact rather than exact up to a quadrature error, so the regularized
+inversion cannot fit spurious odd components and the ghost correction cannot move the fit.
 
 (the-correction-pytex-applies)=
 ## The Correction PyTex Applies
@@ -159,12 +161,13 @@ measured directions, which must be at the level of the quadrature error: a corre
 the fit would have bought positivity with data agreement it is not entitled to spend.
 
 **What it recovers.** On an orthorhombic single-component texture whose answer is known by
-construction, the even-only inversion is negative over 5% of orientation space, reaching
--0.32 m.r.d., with its maximum depressed to 3.73 m.r.d. against a true 3.81. Positivity correction
-restores the maximum to 4.01 m.r.d., leaves 0.2% of orientations negative by at most 4e-5 m.r.d.
-(the minimum-norm correction sits on the positivity boundary), and *halves* the quadrature-weighted
-distance to the true distribution, while changing the predicted pole densities by about 1e-3 m.r.d.,
-the quadrature error. Those numbers are computed and pinned by
+construction, the even-only inversion is negative over 3% of orientation space, reaching
+-0.22 m.r.d., with its maximum depressed to 3.49 m.r.d. against a true 3.81. Positivity correction
+restores the maximum to 3.70 m.r.d., leaves 0.06% of orientations negative by at most 4e-5 m.r.d.
+(the minimum-norm correction sits on the positivity boundary), and cuts the quadrature-weighted
+distance to the true distribution by 60%, while leaving the predicted pole densities unchanged to
+rounding:
+the pole figures are exact fibre means of the series, in which every odd degree cancels. Those numbers are computed and pinned by
 `tests/unit/test_ghost_correction.py`.
 
 ## Assumptions And Limits

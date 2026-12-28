@@ -521,3 +521,172 @@ def test_harmonic_inversion_returns_an_odf_on_the_mrd_scale() -> None:
     report = HarmonicODF.invert_pole_figures(pole_figures, degree_bandlimit=6)
     assert report.odf.mean_density == pytest.approx(1.0, abs=0.1)
     assert report.odf.texture_index > 1.0
+
+
+def _complex_raw_terms(matrices: np.ndarray, degree: int) -> np.ndarray:
+    """``U^l_{mn}`` for every ``m, n`` at each rotation, from the raw basis terms."""
+
+    from pytex.texture.harmonics import HarmonicBasisTerm, _evaluate_raw_terms
+
+    crystal, specimen, _, _ = make_harmonic_context()
+    angles = (
+        OrientationSet.from_matrices(matrices, crystal_frame=crystal, specimen_frame=specimen)
+        .as_euler_set(convention="bunge", degrees=False)
+        .angles
+    )
+    orders = range(-degree, degree + 1)
+    terms = [
+        HarmonicBasisTerm(degree, m, n, component)
+        for m in orders
+        for n in orders
+        for component in ("real", "imag")
+    ]
+    values = _evaluate_raw_terms(angles, terms)
+    size = 2 * degree + 1
+    return (values[:, 0::2] + 1j * values[:, 1::2]).reshape(-1, size, size)
+
+
+@pytest.mark.parametrize("degree", [1, 2, 3, 4])
+def test_the_raw_harmonics_form_a_unitary_representation(degree: int) -> None:
+    """``U(AB) = U(A) U(B)``: the identity the exact pole projection rests on."""
+
+    rng = np.random.default_rng(degree)
+    axes = rng.normal(size=(2, 3))
+    first, second = (
+        Rotation.from_axis_angle(axis / np.linalg.norm(axis), float(angle)).as_matrix()
+        for axis, angle in zip(axes, rng.uniform(0.3, 2.9, size=2), strict=True)
+    )
+    u_first, u_second, u_product = _complex_raw_terms(
+        np.stack([first, second, first @ second]), degree
+    )
+    assert_allclose(u_first @ u_second, u_product, atol=1e-12)
+    assert_allclose(u_first @ u_first.conj().T, np.eye(2 * degree + 1), atol=1e-12)
+
+
+def _brute_force_fibre_mean(
+    odf_terms: tuple,
+    *,
+    pole: CrystalPlane,
+    directions: np.ndarray,
+    crystal_symmetry: SymmetrySpec,
+    specimen_symmetry: SymmetrySpec,
+    include_symmetry_family: bool,
+    antipodal: bool,
+    samples: int,
+) -> np.ndarray:
+    """The fibre mean by sampling the fibre and evaluating the projected basis."""
+
+    crystal, specimen, _, _ = make_harmonic_context()
+    normal = np.array(pole.normal, dtype=np.float64)
+    normal = normal / np.linalg.norm(normal)
+    family = (
+        crystal_symmetry.equivalent_vectors(normal) if include_symmetry_family else normal[None]
+    )
+    signs = (1.0, -1.0) if antipodal else (1.0,)
+    spins = np.linspace(0.0, 2.0 * np.pi, samples, endpoint=False)
+    rows = []
+    for direction in directions:
+        total = 0.0
+        for member in family:
+            for sign in signs:
+                target = sign * direction
+                axis = np.cross(member, target)
+                base = Rotation.from_axis_angle(
+                    axis / np.linalg.norm(axis),
+                    float(np.arctan2(np.linalg.norm(axis), member @ target)),
+                ).as_matrix()
+                matrices = np.stack(
+                    [Rotation.from_axis_angle(target, float(a)).as_matrix() @ base for a in spins]
+                )
+                fibre = OrientationSet.from_matrices(
+                    matrices, crystal_frame=crystal, specimen_frame=specimen
+                )
+                total = total + _symmetry_projected_raw_basis(
+                    fibre,
+                    terms=odf_terms,
+                    crystal_symmetry=crystal_symmetry,
+                    specimen_symmetry=specimen_symmetry,
+                ).mean(axis=0)
+        rows.append(total / (len(family) * len(signs)))
+    return np.asarray(rows)
+
+
+@pytest.mark.parametrize("antipodal", [False, True])
+@pytest.mark.parametrize("include_symmetry_family", [False, True])
+def test_pole_projection_is_the_exact_fibre_mean(
+    antipodal: bool, include_symmetry_family: bool
+) -> None:
+    """The closed-form pole figure of every basis term equals its sampled fibre mean.
+
+    The fibre restriction of a degree-``l`` term is a trigonometric polynomial
+    of degree ``l`` in the fibre angle, so ten equally spaced samples integrate
+    it exactly for ``l <= 4``: the comparison is to rounding, not to a
+    sampling tolerance. Odd degrees are included, so the Friedel case also
+    checks that they vanish.
+    """
+
+    from pytex.texture.harmonics import _fibre_pole_projection
+
+    crystal, specimen, phase, specimen_symmetry = make_harmonic_context()
+    terms = _enumerate_terms(degree_bandlimit=4, even_degrees_only=False)
+    pole = CrystalPlane(miller=MillerIndex([1, 0, 0], phase=phase), phase=phase)
+    directions = spherical_angles_to_directions(
+        np.array([10.0, 35.0, 60.0, 85.0]), np.array([5.0, 70.0, 140.0, 300.0])
+    )
+    exact = _fibre_pole_projection(
+        terms=terms,
+        crystal_symmetry=phase.symmetry,
+        specimen_symmetry=specimen_symmetry,
+        crystal_frame=crystal,
+        specimen_frame=specimen,
+        pole=pole,
+        sample_directions=directions,
+        include_symmetry_family=include_symmetry_family,
+        antipodal=antipodal,
+    )
+    sampled = _brute_force_fibre_mean(
+        terms,
+        pole=pole,
+        directions=directions,
+        crystal_symmetry=phase.symmetry,
+        specimen_symmetry=specimen_symmetry,
+        include_symmetry_family=include_symmetry_family,
+        antipodal=antipodal,
+        samples=10,
+    )
+    assert_allclose(exact, sampled, atol=1e-12)
+    if antipodal:
+        odd = np.array([term.degree % 2 == 1 for term in terms])
+        assert np.max(np.abs(exact[:, odd])) < 1e-12
+
+
+def test_uniform_pole_figures_invert_to_a_uniform_odf_at_the_default_quadrature() -> None:
+    """Flat figures must give a flat ODF, whatever the quadrature step.
+
+    The forward model used to be a kernel-smoothed sum over the Euler
+    quadrature; at the default 30 degree step and 7.5 degree kernel a uniform
+    ODF predicted pole densities between 0.43 and 1.21, so flat data were
+    fitted by a rippled ODF. The exact fibre projection predicts 1 for a
+    uniform ODF at any step.
+    """
+
+    _, specimen, phase, _ = make_harmonic_context()
+    grid = spherical_angles_to_directions(
+        *np.meshgrid(np.arange(0.0, 91.0, 15.0), np.arange(0.0, 360.0, 15.0), indexing="ij")
+    ).reshape(-1, 3)
+    pole_figures = tuple(
+        PoleFigure(
+            pole=CrystalPlane(miller=MillerIndex(indices, phase=phase), phase=phase),
+            sample_directions=grid,
+            intensities=np.ones(grid.shape[0]),
+            specimen_frame=specimen,
+            antipodal=True,
+            includes_symmetry_family=True,
+            sampling="sampled_density",
+        )
+        for indices in ([1, 1, 1], [2, 0, 0], [2, 2, 0])
+    )
+    report = HarmonicODF.invert_pole_figures(pole_figures, degree_bandlimit=8)
+    assert_allclose(report.odf.quadrature_densities, 1.0, atol=1e-6)
+    predicted = report.odf.evaluate_pole_density(pole_figures[0].pole, grid)
+    assert_allclose(predicted, 1.0, atol=1e-6)
