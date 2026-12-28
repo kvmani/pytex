@@ -5,7 +5,7 @@ current enough that work can resume after an interrupted agent session without r
 history. Governed by the cardinal rule in `AGENTS.md`: ledger plus commit-and-push to `main`
 after every substantial increment.
 
-## Code review and EBSD performance program (2026-12-27, Claude; T1 complete, T2 70% on 2026-12-28; T3-T6 open)
+## Code review and EBSD performance program (2026-12-27, Claude; T1, T2 complete; T3 80% on 2026-12-28; T4-T6 open)
 
 Owner request: a thorough multi-session review of the major components for accuracy and
 consistency, bugs fixed, EBSD performance improved, with tranche tracking and a concise summary
@@ -16,7 +16,7 @@ Plan: T1 EBSD (this session), T2 core orientation, T3 OR and reconstruction, T4 
 T5 diffraction and TEM, T6 adapters and app services. Each fix lands with a test that fails on the
 previous code; each optimization lands with a reference-equivalence test.
 
-### T2 session 3 + T3 (2026-12-28, Claude, in progress)
+### T2 session 3 + T3 (2026-12-28, Claude; T2 complete, T3 80%)
 
 Plan: finish T2 (representation conversions near 180 degrees, symmetry-group tables, specimen
 symmetry in fundamental-region projection), then T3 (OR, transformation, parent reconstruction,
@@ -64,6 +64,32 @@ Collins measured-parent gap).
   the two largest measured grains (40 %, 39 %, ~60 deg apart, Sigma-3) merge into one parent.
 - Tests: 6 + 3 new (all fail on the previous code); OR/parent/transformation/variant/
   experimental/app-variant/worked-example lane 649 passed. Ruff, mypy clean.
+  Committed and pushed as `24f49a7`.
+- T3 step 2 (twin diagnosis): AZtec pixel parents grouped at 3 deg; PyTex parent 1 (76 % of
+  pixels) holds 42 % of AZtec's main parent (1.2 deg off) and 33 % from its Sigma-3 twin.
+  KS twin parents share exactly 6/24 variants (others 10.53/14.88/20.61 deg). 98 % of the
+  misplaced twin pixels lie in grains both twins explain within 5 deg, mostly two child grains
+  of ~2,000 points each (12 % of the map apiece): a grain-level resolution limit.
+  Segmentation at 1/1.5/2 deg does not help (31-48 % within 3 deg).
+- Added `_resolve_shared_members`: a member explained by several vote groups joins the group
+  most of its neighbours (all adjacency edges in the cluster) belong to; ties keep the vote's
+  choice; Jacobi rounds until stable. Collins within-5-deg agreement +1.4..+9.8 points in 4 of
+  6 settings, others unchanged. Planted Sigma-3 test fails without it.
+- Vote scaling: the branch fix made the dense vote 24x heavier (n=400: 6.9 s, 677 MB; est.
+  4 GB at n=1000). Replaced by `_CandidateNeighbours` (k-d tree over candidate parents
+  `C R_r V_0`, one per variant via `_parent_branch_operators`, both quaternion signs, queries
+  with all parent-symmetric copies, chord radius 2 sin(tau/4)); support counted once and
+  decremented per claimed group (relation is symmetric). n=1000: 2.8 s, 21 MB; n=3000:
+  13.4 s, 62 MB. Partitions identical to the dense vote in 24/24 noisy KS/NW/Pitsch/Bain
+  clusters; brute-force support test added. Refinement blocked over members.
+- Literature checks: KS intervariant angles equal Morito et al. 2003 as a set (PyTex's
+  enumeration order differs; documented deviation, only V1 pinned); NW {13.76, 19.47, 50.05,
+  53.69, 60}; Burgers {10.53, 60, 60.83, 63.26, 90} (Gey & Humbert 2002); variant counts KS 24,
+  NW 12, Pitsch 12, Bain 3, GT 24, Burgers 12.
+- Tests: 1 twin + 3 brute-force new; reconstruction/OR/worked-example lane 243 passed.
+- Next (T3 remaining 20%): pixel-level parent assignment (the Collins twin gap); GT and
+  Pitsch intervariant angles against a published table; review variant-selection and
+  transformation-texture prediction code.
 
 ### T2 step 4 (2026-12-28, Claude): fundamental-region keys and Mackenzie bounds
 

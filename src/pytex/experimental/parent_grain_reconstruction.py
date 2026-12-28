@@ -12,6 +12,7 @@ grain-mean level, explicit adjacency input, staged under
 
 from __future__ import annotations
 
+import itertools
 from dataclasses import dataclass
 
 import numpy as np
@@ -216,12 +217,151 @@ def _variant_descriptions(
     return descriptions
 
 
+def _parent_branch_operators(
+    variant_matrices: np.ndarray,
+    child_operators: np.ndarray,
+    parent_operators: np.ndarray,
+) -> np.ndarray:
+    """Child operators ``R_r`` giving each distinct parent ``C R_r V_0`` of a child once.
+
+    A child stored as ``C`` implies the parents ``C S_c V_0`` for every child
+    operator. Two operators give the same parent exactly when they differ by an
+    element of ``H = {S_c : V_0^T S_c V_0 in G_p}``, since then
+    ``C S_c h V_0 = C S_c V_0 (V_0^T h V_0)``. One representative per coset
+    ``S_c H`` remains — as many as the relationship has variants (24 for
+    Kurdjumov-Sachs, 12 for Nishiyama-Wassermann, 3 for Bain) — taken as the
+    first operator of each coset in operator order.
+    """
+
+    base = variant_matrices[0]
+    conjugated = np.einsum("ji,ajk,kl->ail", base, child_operators, base, optimize=True)
+    traces = np.einsum("aij,pij->ap", conjugated, parent_operators, optimize=True)
+    in_subgroup = np.flatnonzero(np.any(traces > 3.0 - 1e-8, axis=1))
+    subgroup = child_operators[in_subgroup]
+    covered = np.zeros(child_operators.shape[0], dtype=bool)
+    representatives: list[int] = []
+    for index in range(child_operators.shape[0]):
+        if covered[index]:
+            continue
+        representatives.append(index)
+        coset = np.einsum("ij,hjk->hik", child_operators[index], subgroup, optimize=True)
+        matches = np.einsum("hij,aij->ha", coset, child_operators, optimize=True) > 3.0 - 1e-8
+        covered |= np.any(matches, axis=0)
+    return np.ascontiguousarray(child_operators[np.asarray(representatives, dtype=np.int64)])
+
+
+def _candidate_parents(
+    cluster_children: np.ndarray,
+    branch_operators: np.ndarray,
+    base_variant: np.ndarray,
+) -> np.ndarray:
+    """``(n, v, 3, 3)`` parents ``C_i R_r V_0`` each member can descend from."""
+
+    return np.asarray(
+        np.einsum(
+            "nij,rjk,kl->nril", cluster_children, branch_operators, base_variant, optimize=True
+        ),
+        dtype=np.float64,
+    )
+
+
+class _CandidateNeighbours:
+    """Which members could descend from a candidate parent (k-d tree search).
+
+    Member ``j`` supports candidate parent ``P`` when one of its own candidates
+    lies within the tolerance of ``P`` modulo parent symmetry, i.e. of some
+    ``P S_p``. Candidates are indexed with both quaternion signs; a query uses
+    every parent-symmetric copy of ``P`` under the chord radius
+    ``2 sin(tau / 4)``, the same test as ``angle <= tau`` for unit quaternions.
+    Symmetric copies are at least 90 degrees apart in every crystallographic
+    group, so a candidate matches at most one copy below 45 degrees. The
+    relation is symmetric (``angle(P S, Q) = angle(Q S^T, P)``), which lets the
+    vote remove a claimed group's support by searching from its members.
+    """
+
+    def __init__(
+        self,
+        candidates: np.ndarray,
+        parent_operators: np.ndarray,
+        tolerance_deg: float,
+        *,
+        block: int = 2048,
+    ) -> None:
+        from scipy.spatial import cKDTree
+
+        self.member_count, self.branch_count = candidates.shape[:2]
+        self.flat = candidates.reshape(-1, 3, 3)
+        self.point_count = self.flat.shape[0]
+        quaternions = matrices_to_quaternions(self.flat)
+        self.tree = cKDTree(np.concatenate([quaternions, -quaternions], axis=0))
+        self.parent_operators = parent_operators
+        self.radius = 2.0 * np.sin(np.deg2rad(tolerance_deg) / 4.0) + 1e-12
+        self.block = block
+
+    def owner(self, points: np.ndarray) -> np.ndarray:
+        return np.asarray(np.asarray(points, dtype=np.int64) // self.branch_count, dtype=np.int64)
+
+    def _hits(self, queries: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """``(query index, tree index)`` of every point within the radius.
+
+        A ball query per point is cheapest for a few queries; the dual-tree
+        search has a fixed cost of milliseconds but wins on large batches.
+        """
+
+        if queries.shape[0] < 4096:
+            neighbour_lists = self.tree.query_ball_point(
+                queries, self.radius, return_sorted=False
+            )
+            lengths = np.fromiter(map(len, neighbour_lists), dtype=np.int64)
+            total = int(lengths.sum())
+            hit_index = np.fromiter(
+                itertools.chain.from_iterable(neighbour_lists), dtype=np.int64, count=total
+            )
+            return np.repeat(np.arange(lengths.size, dtype=np.int64), lengths), hit_index
+        from scipy.spatial import cKDTree
+
+        hits = cKDTree(queries).sparse_distance_matrix(
+            self.tree, self.radius, output_type="ndarray"
+        )
+        return hits["i"].astype(np.int64), hits["j"].astype(np.int64)
+
+    def unique_pairs(self, points: np.ndarray, *, by_owner: bool) -> tuple[np.ndarray, np.ndarray]:
+        """Unique pairs from searching around each candidate in ``points``.
+
+        ``by_owner=False``: ``(query point, member)`` — the members supporting
+        each queried candidate. ``by_owner=True``: ``(candidate, query owner)``
+        — every candidate each queried point's member supports.
+        """
+
+        operator_count = self.parent_operators.shape[0]
+        found: list[np.ndarray] = []
+        for start in range(0, points.size, self.block):
+            chunk = points[start : start + self.block]
+            copies = np.einsum(
+                "pij,sjk->psik", self.flat[chunk], self.parent_operators, optimize=True
+            ).reshape(-1, 3, 3)
+            query_index, hit_index = self._hits(matrices_to_quaternions(copies))
+            if hit_index.size == 0:
+                continue
+            source = chunk[query_index // operator_count]
+            target = hit_index % self.point_count
+            if by_owner:
+                found.append(np.unique(target * self.member_count + self.owner(source)))
+            else:
+                found.append(np.unique(source * self.member_count + self.owner(target)))
+        if not found:
+            empty = np.empty(0, dtype=np.int64)
+            return empty, empty
+        keys = np.unique(np.concatenate(found))
+        return keys // self.member_count, keys % self.member_count
+
+
 def _vote_partition_cluster(
     cluster_children: np.ndarray,
     *,
-    descriptions: np.ndarray,
     variant_matrices: np.ndarray,
-    child_operators: np.ndarray,
+    branch_operators: np.ndarray,
+    parent_operators: np.ndarray,
     tolerance_deg: float,
 ) -> list[tuple[np.ndarray, np.ndarray]]:
     """Split one connected cluster into groups a single parent can explain.
@@ -234,49 +374,124 @@ def _vote_partition_cluster(
 
     The split is decided by agreement rather than by connectivity: every member
     proposes the parents it implies, each proposal is scored by how many members
-    of the cluster it explains — ``C_j^T P`` near the variant-description set —
-    and the best-supported proposal claims its supporters. Unexplained members
-    repeat the vote, so a cluster spanning two parents separates into two
-    groups while a genuine single-parent cluster is returned untouched.
+    of the cluster could descend from it, and the best-supported proposal claims
+    its supporters. Unexplained members repeat the vote, so a cluster spanning
+    two parents separates into two groups while a genuine single-parent cluster
+    is returned untouched.
 
     A measured child is known only up to its own symmetry: the map stores
-    ``C S_c`` for an arbitrary child operator ``S_c``. A child of parent ``P``
-    through some variant therefore implies ``P = C S_c V_0`` for one of the
-    ``S_c``, so every member proposes ``C_i S_c V_0`` for all child operators
-    (other variants ``V_k = V_0 S_p^T`` add only parent-symmetry equivalents).
-    Proposing ``C_i V_0`` alone was right only when the child happened to be
+    ``C S_c`` for an arbitrary child operator ``S_c``, so a member proposes
+    every distinct parent ``C R_r V_0`` (see :func:`_parent_branch_operators`).
+    Proposing ``C V_0`` alone was right only when the child happened to be
     stored on the branch ``P V_k^T``; on measured data it proposed a wrong
-    parent for most members.
+    parent for most members. Support is counted by a neighbour search over the
+    candidate parents (:func:`_support_pairs`), which keeps the cost near
+    linear in the cluster size where an all-pairs comparison is quadratic.
 
     Returns ``(local_member_indices, seed_parent_matrix)`` per group.
     """
 
     member_count = cluster_children.shape[0]
-    operator_count = child_operators.shape[0]
-    # Every member's candidate parents, C_i S_c V_0, indexed (member, operator).
-    candidates = np.einsum(
-        "nij,ajk,kl->nail", cluster_children, child_operators, variant_matrices[0], optimize=True
-    )
-    remaining = np.arange(member_count, dtype=np.int64)
+    if member_count == 1:
+        seed = cluster_children[0] @ branch_operators[0] @ variant_matrices[0]
+        return [(np.zeros(1, dtype=np.int64), seed)]
+    candidates = _candidate_parents(cluster_children, branch_operators, variant_matrices[0])
+    neighbours = _CandidateNeighbours(candidates, parent_operators, tolerance_deg)
+    every_point = np.arange(neighbours.point_count, dtype=np.int64)
+    point_owner = neighbours.owner(every_point)
+    # support[p]: how many members could descend from candidate p. Counted
+    # once, then reduced by each claimed group's members, so the vote costs
+    # about one neighbour search per candidate however many groups form.
+    pair_points, _ = neighbours.unique_pairs(every_point, by_owner=False)
+    support = np.bincount(pair_points, minlength=neighbours.point_count)
+    alive = np.ones(member_count, dtype=bool)
     groups: list[tuple[np.ndarray, np.ndarray]] = []
-    while remaining.size:
-        children = cluster_children[remaining]
-        proposals = candidates[remaining].reshape(-1, 3, 3)
-        # relative[c, j] = C_j^T P_c, for every proposal against every member.
-        relative = np.einsum("nji,pjk->pnik", children, proposals, optimize=True)
-        distances = boundary_fingerprint_distances_deg(
-            relative.reshape(-1, 3, 3), descriptions
-        ).reshape(remaining.size * operator_count, remaining.size)
-        supported = distances <= tolerance_deg
-        # Each member's own proposals include the parent it descends from, so
+    while np.any(alive):
+        # Each member's own candidates include the parent it descends from, so
         # support is never empty and the loop always makes progress. Ties go
-        # to the lowest proposal index, a fixed order.
-        best = int(np.argmax(supported.sum(axis=1)))
-        claimed = supported[best]
-        claimed[best // operator_count] = True
-        groups.append((remaining[claimed], proposals[best]))
-        remaining = remaining[~claimed]
+        # to the lowest candidate index (member order, then branch order).
+        best = int(np.argmax(np.where(alive[point_owner], support, -1)))
+        _, supporters = neighbours.unique_pairs(np.array([best], dtype=np.int64), by_owner=False)
+        claimed = np.zeros(member_count, dtype=bool)
+        claimed[supporters] = True
+        claimed[point_owner[best]] = True
+        claimed &= alive
+        members = np.flatnonzero(claimed)
+        groups.append((members, neighbours.flat[best]))
+        alive &= ~claimed
+        if np.any(alive):
+            member_points = (
+                members[:, None] * neighbours.branch_count
+                + np.arange(neighbours.branch_count, dtype=np.int64)[None, :]
+            ).ravel()
+            supported, _ = neighbours.unique_pairs(member_points, by_owner=True)
+            support -= np.bincount(supported, minlength=neighbours.point_count)
     return groups
+
+
+def _resolve_shared_members(
+    groups: list[tuple[np.ndarray, np.ndarray]],
+    cluster_children: np.ndarray,
+    local_edges: np.ndarray,
+    *,
+    descriptions: np.ndarray,
+    tolerance_deg: float,
+    max_rounds: int = 20,
+) -> list[tuple[np.ndarray, np.ndarray]]:
+    """Give each member that several groups explain to its neighbours' group.
+
+    Parents related by a symmetry-compatible boundary share child variants
+    exactly — Sigma-3 annealing twins share six of the 24 Kurdjumov-Sachs
+    variants — so a child grain on a shared variant is explained by both
+    parents and its orientation cannot say which it came from. The vote hands
+    every such grain to the best-supported group, which on a twinned austenite
+    moves the twin's shared-variant blocks into the matrix grain (on the
+    measured Collins et al. field, about a quarter of all child pixels).
+
+    Orientation being silent, the tie is broken by spatial coherence, the
+    argument MTEX's variant-graph and AZtecCrystal's grow-from-seed methods
+    also rest on: an ambiguous member joins, among the groups that explain it,
+    the one most of its neighbours currently belong to. Members only one group
+    explains never move, a tie keeps the vote's choice, and rounds repeat until
+    no member moves. A group left without members is dropped.
+    """
+
+    if len(groups) < 2:
+        return groups
+    member_count = cluster_children.shape[0]
+    group_count = len(groups)
+    seeds = np.stack([seed for _, seed in groups], axis=0)
+    relative = np.einsum("nji,gjk->ngik", cluster_children, seeds, optimize=True)
+    explained = (
+        boundary_fingerprint_distances_deg(relative.reshape(-1, 3, 3), descriptions)
+        .reshape(member_count, group_count)
+        <= tolerance_deg
+    )
+    assignment = np.empty(member_count, dtype=np.int64)
+    for group_index, (local_indices, _) in enumerate(groups):
+        assignment[local_indices] = group_index
+        explained[local_indices, group_index] = True
+    ambiguous = np.flatnonzero(explained.sum(axis=1) > 1)
+    if ambiguous.size == 0 or local_edges.shape[0] == 0:
+        return groups
+    both_ways = np.concatenate([local_edges, local_edges[:, ::-1]], axis=0)
+    for _ in range(max_rounds):
+        counts = np.zeros((member_count, group_count), dtype=np.int64)
+        np.add.at(counts, (both_ways[:, 0], assignment[both_ways[:, 1]]), 1)
+        candidate = np.where(explained[ambiguous], counts[ambiguous], -1)
+        best = np.argmax(candidate, axis=1)
+        current = assignment[ambiguous]
+        improves = candidate[np.arange(ambiguous.size), best] > candidate[
+            np.arange(ambiguous.size), current
+        ]
+        if not np.any(improves):
+            break
+        assignment[ambiguous[improves]] = best[improves]
+    return [
+        (np.flatnonzero(assignment == group_index), seeds[group_index])
+        for group_index in range(group_count)
+        if np.any(assignment == group_index)
+    ]
 
 
 def _child_operators(relationship: OrientationRelationship) -> np.ndarray:
@@ -309,34 +524,36 @@ def _refine_cluster_parent(
     seed_parent: np.ndarray,
     *,
     variant_matrices: np.ndarray,
-    child_operators: np.ndarray,
+    branch_operators: np.ndarray,
     parent_operators: np.ndarray,
+    block: int = 2048,
 ) -> np.ndarray:
     """Average every member's parent estimate around the seed (noise reduction).
 
-    Each member contributes the candidate parents ``C_i S_c V_0 S_p`` over all
-    child and parent symmetry operators — every parent its stored orientation
-    can imply, in every parent-symmetric description; the candidate with the
-    largest trace against the seed is that member's aligned parent estimate,
-    and the quaternion eigen-mean of the aligned estimates is the refined
-    parent. On exact data this reproduces the seed; on noisy data it averages
-    the per-member noise instead of inheriting the first member's. The child
-    operators are needed because a measured child is stored on an arbitrary
-    branch ``C S_c`` (see :func:`_vote_partition_cluster`).
+    Each member contributes its candidate parents ``C_i R_r V_0 S_p`` — every
+    parent its stored orientation can imply (see
+    :func:`_parent_branch_operators`), in every parent-symmetric description;
+    the candidate with the largest trace against the seed is that member's
+    aligned parent estimate, and the quaternion eigen-mean of the aligned
+    estimates is the refined parent. On exact data this reproduces the seed; on
+    noisy data it averages the per-member noise instead of inheriting the first
+    member's. Members are processed in blocks so the transient stays bounded.
     """
 
-    estimates = np.einsum(
-        "nij,ajk,kl->nail", cluster_children, child_operators, variant_matrices[0], optimize=True
-    )
-    # Crystal-symmetry equivalents of a crystal->specimen orientation act by
-    # right multiplication: P' = P S_p.
-    described = np.einsum(
-        "naij,bjk->nabik", estimates, parent_operators, optimize=True
-    )
     member_count = cluster_children.shape[0]
-    flat = described.reshape(member_count, -1, 3, 3)
-    scores = np.einsum("ncij,ij->nc", flat, seed_parent, optimize=True)
-    aligned = flat[np.arange(member_count), np.argmax(scores, axis=1)]
+    aligned = np.empty((member_count, 3, 3), dtype=np.float64)
+    for start in range(0, member_count, block):
+        stop = min(start + block, member_count)
+        estimates = _candidate_parents(
+            cluster_children[start:stop], branch_operators, variant_matrices[0]
+        )
+        # Crystal-symmetry equivalents of a crystal->specimen orientation act by
+        # right multiplication: P' = P S_p.
+        described = np.einsum(
+            "nrij,bjk->nrbik", estimates, parent_operators, optimize=True
+        ).reshape(stop - start, -1, 3, 3)
+        scores = np.einsum("ncij,ij->nc", described, seed_parent, optimize=True)
+        aligned[start:stop] = described[np.arange(stop - start), np.argmax(scores, axis=1)]
     quaternions = matrices_to_quaternions(aligned)
     scatter = quaternions.T @ quaternions
     eigenvalues, eigenvectors = np.linalg.eigh(scatter)
@@ -460,6 +677,7 @@ def reconstruct_parent_grains(
         [variant.parent_to_child_rotation.as_matrix() for variant in variants], axis=0
     )
     descriptions = _variant_descriptions(variant_matrices, operators)
+    branch_operators = _parent_branch_operators(variant_matrices, operators, parent_operators)
     final_labels = np.empty(grain_count, dtype=np.int64)
     deviations = np.empty(grain_count, dtype=np.float64)
     parent_list: list[np.ndarray] = []
@@ -471,13 +689,24 @@ def reconstruct_parent_grains(
         # A cluster joined through a coincidental boundary is separated here.
         groups = _vote_partition_cluster(
             child_matrices[members],
-            descriptions=descriptions,
             variant_matrices=variant_matrices,
-            child_operators=operators,
+            branch_operators=branch_operators,
+            parent_operators=parent_operators,
             tolerance_deg=tolerance_deg,
         )
         if len(groups) > 1:
             split_clusters += 1
+            in_cluster = np.full(grain_count, -1, dtype=np.int64)
+            in_cluster[members] = np.arange(members.size)
+            local = in_cluster[edges] if edges.shape[0] else np.empty((0, 2), dtype=np.int64)
+            local = local[np.all(local >= 0, axis=1)] if local.size else local
+            groups = _resolve_shared_members(
+                groups,
+                child_matrices[members],
+                local,
+                descriptions=descriptions,
+                tolerance_deg=tolerance_deg,
+            )
         for local_indices, seed_parent in groups:
             group_members = members[local_indices]
             group_children = child_matrices[group_members]
@@ -485,7 +714,7 @@ def reconstruct_parent_grains(
                 group_children,
                 seed_parent,
                 variant_matrices=variant_matrices,
-                child_operators=operators,
+                branch_operators=branch_operators,
                 parent_operators=parent_operators,
             )
             final_labels[group_members] = len(parent_list)

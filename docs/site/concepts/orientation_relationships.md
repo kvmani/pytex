@@ -250,6 +250,18 @@ about 70 of 100 to about 100 of 100 at the default tolerance. The residual
 limit is the case where the ambiguity extends to the parent hypotheses
 themselves.
 
+Two details matter on measured maps. A child orientation is only known up to
+its own symmetry, so a child stored as $\mathbf{C}$ implies one candidate
+parent per variant, $\mathbf{C}\mathbf{S}_{c}\mathbf{V}_{0}$, and every one
+of them is proposed: a measured map stores an arbitrary symmetric equivalent,
+and proposing only $\mathbf{C}\mathbf{V}_{0}$ would be wrong for most grains.
+And parents related by a $\Sigma 3$ annealing twin share six of the 24
+Kurdjumov-Sachs variants exactly, so a child grain on a shared variant is
+explained by both twins; orientation cannot decide, and such a grain joins the
+group most of its neighbours belong to. The support count behind the vote is a
+neighbour search among candidate parents, so memory grows linearly with the
+cluster size.
+
 `ParentGrainReconstructionResult` reports this directly as
 `chance_link_probability`, and its `describe()` warns when the expected number
 of chance links across the tested edges reaches one. The quantity depends only

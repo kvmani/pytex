@@ -43,6 +43,9 @@ downstream analyses depend on them.
   13.0 to 0.60 degrees from a measured austenite grain, and pixel agreement with
   AZtecCrystal from 0-2 % to about 40 % within 3 degrees; twin-related parents
   still merge.
+- Parent reconstruction gives a child grain that two parents explain equally
+  (a variant shared by Sigma-3 twins) to the group most of its neighbours
+  belong to, instead of always to the larger group.
 - Boundary-based OR refinement canonicalizes each boundary misorientation under
   child symmetry, so re-storing children on other branches no longer moves the
   refined relationship (0.8 degrees on the measured field before).
@@ -139,6 +142,10 @@ downstream analyses depend on them.
 
 Performance only; results are unchanged except where noted.
 
+- Parent reconstruction's vote counts support with a k-d tree search among
+  candidate parents instead of an all-pairs comparison: memory grows linearly
+  with the cluster size (21 MB against an estimated 4 GB at 1,000 grains in one
+  cluster, 62 MB at 3,000) and partitions are identical to the all-pairs vote.
 - EBSD import builds orientations from Euler angles in one vectorized pass
   (105 times faster on a 10,000-point CTF; agreement with the scalar
   construction to 2.2e-16).

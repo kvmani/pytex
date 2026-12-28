@@ -16,13 +16,13 @@ tranche's review checklist completed, not a claim that the area is free of defec
 | --- | --- | ---: | ---: | --- |
 | T1 | EBSD: maps, segmentation, grain statistics, boundaries, cleanup, CSL, GND, import, overlays | 20% | 100% | complete (sessions 1-2) |
 | T2 | Core: orientation, symmetry, Euler conventions, misorientation, fundamental regions | 15% | 100% | complete (session 2) |
-| T3 | Orientation relationships, transformation, parent reconstruction (Collins gap) | 20% | 0% | planned |
+| T3 | Orientation relationships, transformation, parent reconstruction (Collins gap) | 20% | 80% | in progress (session 3) |
 | T4 | Texture: ODF, kernels, harmonics, pole and inverse pole figures | 15% | 0% | planned |
 | T5 | Diffraction and TEM: XRD, SAED, CBED, Kikuchi, stage geometry | 15% | 0% | planned |
 | T6 | Adapters, file readers, app services and workbench consistency | 15% | 0% | planned |
-| | **Program total** | 100% | **35%** | |
+| | **Program total** | 100% | **51%** | |
 
-Program total is the weighted sum: 0.20 x 100% + 0.15 x 100% = 35%.
+Program total is the weighted sum: 0.20 x 100% + 0.15 x 100% + 0.20 x 80% = 51%.
 
 ### T1 checklist
 
@@ -64,6 +64,44 @@ Program total is the weighted sum: 0.20 x 100% + 0.15 x 100% = 35%.
 | Representation conversions over 0-180 degrees | **bugs fixed** (Rodrigues-Frank near 180, homochoric near 0, axis); failing-before tests |
 | `isclose`/`allclose` relative-tolerance audit (90 sites) | done; two result-changing sites fixed, mean convergence restored to 1e-12 |
 | Specimen symmetry in fundamental-region projection | checked: keys invariant under specimen x crystal operators |
+
+### T3 checklist
+
+| Item | State |
+| --- | --- |
+| Variant model `g_child = g_parent V^T` against measured data | verified on Collins: median misfit 3.3 deg (KS) against AZtecCrystal's parents; transposed form 49 deg |
+| Parent reconstruction vote and refinement under child symmetry | **bug fixed**: only `C V_0` was proposed; failing-before tests |
+| Boundary-based OR refinement under re-stored children | **bug fixed**: 0.8 deg drift; boundaries canonicalized; failing-before tests |
+| Branch invariance of `or_deviation`, `fit_orientation_relationship`, `identify_orientation_relationship` | checked: invariant to 1e-13 |
+| Sigma-3 twins sharing variants | diagnosed; neighbour tie-break added (failing-before test); residual is a grain-level resolution limit |
+| Vote cost and memory | k-d tree support count: linear memory, identical partitions |
+| Intervariant angle sets (KS, NW, Burgers) and variant counts | match Morito 2003, Gey & Humbert 2002; KS numbering deviation already documented |
+| Pixel-level parent assignment (Collins twin gap) | open |
+| GT and Pitsch intervariant angles against a published table | open |
+| Variant selection and transformation-texture prediction | open |
+
+## Summary report: T3, session 3 (2026-12-28)
+
+**Aim.** Review orientation relationships, variants and parent reconstruction, and explain why
+PyTex missed the measured austenite of the Collins et al. field that AZtecCrystal recovers.
+
+**Done.** T3 is 80% done; the program stands at 51%.
+
+| Finding | Size | Resolution |
+| --- | --- | --- |
+| Reconstruction used only the stored child branch (`C V_0`) | planted parents with scrambled branches: 25 fragments up to 48 deg off; Collins largest parent 13.0 deg off | every distinct parent `C R_r V_0` proposed and aligned; now exact on planted data, 0.60 deg on Collins |
+| OR refinement depended on the stored branches | 0.8 deg on Collins boundaries | boundaries canonicalized under child symmetry; identical across re-branchings |
+| Sigma-3 twins merge (6 of 24 KS variants shared) | 25 % of the Collins map assigned to the wrong twin | neighbour tie-break (+1.4 to +9.8 points in 4 of 6 settings); rest needs pixel-level assignment |
+| Vote memory after the fix | est. 4 GB at 1,000 grains in one cluster | k-d tree count: 21 MB, 2.8 s; same partitions |
+
+**Measured effect on Collins (pixel agreement with AZtecCrystal on the same grid).** Before:
+0-2 % of child pixels within 3 deg of AZtecCrystal's parent. After: about 40 % within 3 deg and
+52-62 % within 5 deg, median 3.1-4.1 deg. Orientation-only screen: the largest parent moved from
+12.97 to 0.60 deg (nominal KS) and 0.36 deg (refined OR) from a measured austenite grain.
+
+**Evidence.** Commit `24f49a7` and the twin/scaling commit. Lanes: 649 and 243 passed, 0 failed;
+10 new tests, all failing on the previous code except the brute-force equivalence test. Ruff and
+mypy clean. No full suite or CI run.
 
 ## Summary report: T2, session 2 (2026-12-28)
 
@@ -183,8 +221,9 @@ target. The exact medoid is quadratic in grain size, which matters for grains of
 
 ## Next steps
 
-1. T3 (in progress): orientation relationships, transformation, variant enumeration, parent
-   reconstruction, and the Collins measured-parent gap.
+1. T3 (80%): pixel-level parent assignment to close the Collins twin gap; GT and Pitsch
+   intervariant angles against a published table; variant selection and transformation-texture
+   prediction.
 2. T6: the vendor Euler-frame policy in the EBSD import guide (against MTEX's
    `convertEuler2SpatialReferenceFrame`); a multiphase OIM 8 `.ang` to settle the phase-column
    base; whether EBSD/workbench boundary reports should use `grain_exchange=True`.

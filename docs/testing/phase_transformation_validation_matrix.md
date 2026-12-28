@@ -122,6 +122,21 @@ measured grains (40 % and 39 % of the measured map), which are about 60° apart:
 the twin-related parents share child variants and merge. This is the remaining
 gap; the comparison with the measured map itself is still by orientation only.
 
+**Why the twins still merge (diagnosed 2026-12-28).** Under Kurdjumov-Sachs a
+Σ3 twin pair shares six of its 24 variants exactly (the others are 10.5°,
+14.9° and 20.6° apart). Of the twin's pixels that PyTex places in the matrix
+parent, 98 % lie in child grains that both twins explain within 5°. Most lie in
+just two child grains of about 2,000 points each (12 % of the map apiece),
+which the 3° segmentation grew across many blocks. A grain mean that large
+represents neither parent well, so the field is close to the resolution limit
+of a grain-level method. Assigning an ambiguous grain to its neighbours' group
+(added the same day) raises pixel agreement with AZtecCrystal within 5° by
+1.4 to 9.8 points in four of the six settings (from 47–54 % to 49–62 %) and
+leaves the other two unchanged. Changing the segmentation to 1–2° does not help (31–48 % within
+3°). Closing the gap needs pixel-level assignment of each child point to the
+neighbouring parent that explains it best, as AZtecCrystal and MTEX's
+variant-graph methods do.
+
 **Finding (2026-12-07, superseded in part above).** PyTex's grain-graph reconstruction does not yet recover the
 measured parents of this field, while AZtecCrystal does to within 3°. This is
 the first test of the method against an independently measured parent, and it

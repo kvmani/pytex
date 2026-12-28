@@ -1150,3 +1150,141 @@ def test_reconstruction_does_not_depend_on_the_stored_child_branch(
     truth = OrientationSet.from_orientations(parents)
     errors = np.degrees(result.parent_orientations.misorientation_angles_to(truth).min(axis=1))
     assert np.all(errors < (1e-6 if noise_deg == 0.0 else 1.0))
+
+
+def test_shared_variant_grains_follow_their_neighbours_across_a_twin() -> None:
+    """Twin-related parents share variants; the shared grains go where they sit.
+
+    A Sigma-3 twin pair shares six Kurdjumov-Sachs variants exactly, so a child
+    grain on a shared variant is explained by both parents. The vote gave all
+    of them to the better-supported parent even when every neighbour of the
+    grain belonged to the twin; ambiguous members now join their neighbours.
+    """
+
+    parent_phase, child_phase, specimen = _phases()
+    ks = OrientationRelationship.from_kurdjumov_sachs_correspondence(
+        parent_phase=parent_phase, child_phase=child_phase
+    )
+    variants = np.stack(
+        [variant.parent_to_child_rotation.as_matrix() for variant in ks.generate_variants()]
+    )
+    child_operators = child_phase.symmetry.operators
+    matrix_parent = Orientation.from_euler(
+        20.0,
+        30.0,
+        40.0,
+        specimen_frame=specimen,
+        symmetry=parent_phase.symmetry,
+        phase=parent_phase,
+    ).rotation.as_matrix()
+    twin = Rotation.from_axis_angle(np.ones(3) / np.sqrt(3.0), np.deg2rad(60.0)).as_matrix()
+    twin_parent = matrix_parent @ twin
+    matrix_children = matrix_parent @ variants.transpose(0, 2, 1)
+    twin_children = twin_parent @ variants.transpose(0, 2, 1)
+    # A twin variant is shared when it equals a matrix variant up to child symmetry.
+    traces = np.einsum(
+        "tji,mjk,skl->tmsil", twin_children, matrix_children, child_operators
+    ).trace(axis1=3, axis2=4)
+    shared = np.flatnonzero(np.isclose(traces.max(axis=(1, 2)), 3.0, rtol=0.0, atol=1e-9))
+    unshared_twin = np.setdiff1d(np.arange(24), shared)
+    shared_in_matrix = np.flatnonzero(
+        np.isclose(traces.max(axis=(0, 2)), 3.0, rtol=0.0, atol=1e-9)
+    )
+    unshared_matrix = np.setdiff1d(np.arange(24), shared_in_matrix)
+    assert shared.size == 6  # the Sigma-3 / KS fact the test rests on
+
+    matrix_rows = matrix_children[unshared_matrix[:8]]
+    # Twin chain: unshared, shared, unshared, shared, unshared, shared, unshared, unshared.
+    order = [
+        unshared_twin[0], shared[0], unshared_twin[1], shared[1],
+        unshared_twin[2], shared[2], unshared_twin[3], unshared_twin[4],
+    ]
+    twin_rows = twin_children[order]
+    children = OrientationSet.from_matrices(
+        np.concatenate([matrix_rows, twin_rows]),
+        crystal_frame=child_phase.crystal_frame,
+        specimen_frame=specimen,
+        symmetry=child_phase.symmetry,
+        phase=child_phase,
+    )
+    edges = [(i, i + 1) for i in range(7)] + [(8 + i, 9 + i) for i in range(7)]
+    edges.append((7, 9))  # the matrix touches the first shared grain
+    truth = np.array([0] * 8 + [1] * 8)
+
+    result = reconstruct_parent_grains(
+        children, np.asarray(edges, dtype=np.int64), ks, tolerance_deg=2.0
+    )
+    assert result.parent_count == 2
+    assert _partitions_equal(np.asarray(result.parent_labels), truth)
+
+
+@pytest.mark.parametrize("builder_name", ["kurdjumov_sachs", "nishiyama_wassermann", "bain"])
+def test_neighbour_search_support_matches_a_brute_force_count(builder_name: str) -> None:
+    """The k-d tree vote counts exactly the supporters an all-pairs test finds.
+
+    Support of a candidate parent ``P`` is the number of members ``j`` with
+    ``C_j^T P`` within the tolerance of some ``S_c V_k``; the vote evaluates it
+    by a neighbour search so a large cluster costs memory linear in its size.
+    """
+
+    from pytex.core.transformation import boundary_fingerprint_distances_deg
+    from pytex.experimental.parent_grain_reconstruction import (
+        _candidate_parents,
+        _CandidateNeighbours,
+        _parent_branch_operators,
+        _variant_descriptions,
+    )
+
+    parent_phase, child_phase, _ = _phases()
+    builder = getattr(OrientationRelationship, f"from_{builder_name}_correspondence")
+    relationship = builder(parent_phase=parent_phase, child_phase=child_phase)
+    variants = np.stack(
+        [v.parent_to_child_rotation.as_matrix() for v in relationship.generate_variants()]
+    )
+    child_ops = child_phase.symmetry.operators
+    parent_ops = parent_phase.symmetry.operators
+    branches = _parent_branch_operators(variants, child_ops, parent_ops)
+    assert branches.shape[0] == variants.shape[0]
+
+    rng = np.random.default_rng(7)
+    parents = np.stack(
+        [Rotation.from_axis_angle(a / np.linalg.norm(a), angle).as_matrix()
+         for a, angle in zip(rng.normal(size=(3, 3)), rng.uniform(0.3, 2.5, 3), strict=True)]
+    )
+    count = 40
+    children = np.einsum(
+        "nij,nkj,nkl->nil",
+        parents[rng.integers(0, 3, count)],
+        variants[rng.integers(0, variants.shape[0], count)],
+        child_ops[rng.integers(0, child_ops.shape[0], count)],
+    )
+    noise = np.stack(
+        [Rotation.from_axis_angle(a / np.linalg.norm(a), np.deg2rad(rng.normal(0.0, 1.5)))
+         .as_matrix() for a in rng.normal(size=(count, 3))]
+    )
+    children = np.einsum("nij,njk->nik", noise, children)
+
+    tolerance = 3.0
+    candidates = _candidate_parents(children, branches, variants[0])
+    neighbours = _CandidateNeighbours(candidates, parent_ops, tolerance)
+    points, members = neighbours.unique_pairs(
+        np.arange(neighbours.point_count), by_owner=False
+    )
+    fast = np.zeros((neighbours.point_count, count), dtype=bool)
+    fast[points, members] = True
+
+    descriptions = _variant_descriptions(variants, child_ops)
+    flat = candidates.reshape(-1, 3, 3)
+    relative = np.einsum("nji,pjk->pnik", children, flat)
+    brute = (
+        boundary_fingerprint_distances_deg(relative.reshape(-1, 3, 3), descriptions)
+        .reshape(flat.shape[0], count)
+        <= tolerance
+    )
+    # Agreement up to pairs within 1e-9 degrees of the tolerance boundary.
+    distances = boundary_fingerprint_distances_deg(
+        relative.reshape(-1, 3, 3), descriptions
+    ).reshape(flat.shape[0], count)
+    disagreements = fast != brute
+    assert np.all(np.abs(distances[disagreements] - tolerance) < 1e-9)
+    assert brute.sum() > count * variants.shape[0]  # the comparison is not vacuous
