@@ -210,6 +210,13 @@ downstream analyses depend on them.
 
 Performance only; results are unchanged except where noted.
 
+- The harmonic basis's symmetry projection accumulates its mean a block of
+  symmetry copies at a time instead of evaluating every copy at once, which
+  held `|G_s| |G_c|` times the needed memory (about 8 GB at bandlimit 16 for
+  `m-3m` with `mmm`). Identical to 4e-16; bandlimit 16 now runs in 2.4 GB.
+  With the exact pole projection, a bandlimit-8 inversion takes 10.7 s instead
+  of 15.4 s.
+
 - Kernel ODF evaluation caches the support's symmetry copies on the ODF and
   prunes them exactly: the half-angle `arccos|p.q|` is a metric, so a copy
   farther than the kernel's negligible radius (1e-16 of the peak; 1e-10 for the

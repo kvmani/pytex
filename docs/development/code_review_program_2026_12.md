@@ -17,12 +17,12 @@ tranche's review checklist completed, not a claim that the area is free of defec
 | T1 | EBSD: maps, segmentation, grain statistics, boundaries, cleanup, CSL, GND, import, overlays | 20% | 100% | complete (sessions 1-2) |
 | T2 | Core: orientation, symmetry, Euler conventions, misorientation, fundamental regions | 15% | 100% | complete (session 2) |
 | T3 | Orientation relationships, transformation, parent reconstruction (Collins gap) | 20% | 100% | complete (session 3) |
-| T4 | Texture: ODF, kernels, harmonics, pole and inverse pole figures | 15% | 80% | in progress (session 4) |
+| T4 | Texture: ODF, kernels, harmonics, pole and inverse pole figures | 15% | 100% | complete (session 4) |
 | T5 | Diffraction and TEM: XRD, SAED, CBED, Kikuchi, stage geometry | 15% | 0% | planned |
 | T6 | Adapters, file readers, app services and workbench consistency | 15% | 0% | planned |
-| | **Program total** | 100% | **67%** | |
+| | **Program total** | 100% | **70%** | |
 
-Program total is the weighted sum: 0.20 x 100% + 0.15 x 100% + 0.20 x 100% + 0.15 x 80% = 67%.
+Program total is the weighted sum: 0.20 x 100% + 0.15 x 100% + 0.20 x 100% + 0.15 x 100% = 70%.
 
 ### T1 checklist
 
@@ -98,7 +98,50 @@ Program total is the weighted sum: 0.20 x 100% + 0.15 x 100% + 0.20 x 100% + 0.1
 | Preferred-orientation factors from a harmonic ODF | **bug fixed**: divided an m.r.d. density by a kernel's random level, factors 163x too large; failing-before test |
 | Pole-figure residual reports | **bug fixed**: ignored the figure's Friedel flag; 0.17 m.r.d. false residual in 222; failing-before test |
 | Harmonic symmetry invariance and unitarity of the raw basis | checked: invariant to 1e-15; `U(AB) = U(A)U(B)` to 1e-12 (pinned) |
-| Inverse pole figures; volume fractions; Kearns factors | open |
+| Harmonic basis memory | **fixed**: all symmetry copies evaluated at once (about 8 GB at bandlimit 16, `m-3m` x `mmm`; killed in this container); accumulated per block, identical to 4e-16, bandlimit 16 now runs in 2.4 GB |
+| Inverse pole figures | checked for all 11 Laue groups: reduced direction equivalent to `g^T y`; sector area `4 pi / 2|G|`; Haar-random orientations fill the sector as folded uniform directions do |
+| Component volume fractions | checked: random ODF `times_random` 0.93-1.10 (support noise); planted 30 % Cube reads 0.312 against 0.314. Convention noted: only crystal-symmetry balls are counted, so a component with distinct specimen-symmetry variants (Brass) reports one variant |
+| Kearns factors | checked: analytic anchors already pinned (random 1/3, triad sum 1, girdle 1/2, Kearns 1965 table); the kernel shrinkage is a ratio of the SO(3) kernel, unaffected by the vMF normalization fix |
+
+## Summary report: T4, session 4 (2026-12-28)
+
+**Aim.** Review `pytex.texture` (kernel and harmonic ODFs, pole and inverse pole figures, ghosts,
+components, Kearns factors) for accuracy and consistency, and time the hot paths.
+
+**Done.** T4 is complete (100%); the program stands at 70%.
+
+| Finding | Size | Resolution |
+| --- | --- | --- |
+| Kernel ODF read a random texture as about the group order | 24 m.r.d. for `m-3m` (Abel-Poisson 14.6, tails lost); callers divided by it | full symmetrized sum over crystal and specimen copies; random reads 1.00 for every group and kernel |
+| Specimen symmetry ignored by `ODF.evaluate` | an `mmm` or axial ODF evaluated as triclinic | imposed |
+| Gaussian / Abel-Poisson evaluation crashed; vMF unnormalized | every set query; integral 2e-5 to 0.17 | recurrence evaluation; all four kernels integrate to 1 |
+| Kernel pole figures used the SO(3) kernel on the sphere | Abel-Poisson peak 56.8 vs true 31.3 | exact Radon transform |
+| Friedel's law by angle folding | 5-15 % off at a 50 deg halfwidth | exact h / -h average |
+| Harmonic pole figures from a kernel-smoothed quadrature sum | uniform ODF predicted 0.43-1.21 m.r.d. at the defaults | closed-form fibre mean, exact to 6e-15 |
+| Ghost correction stopped early | minimum +0.001 m.r.d., larger odd part than needed | `ftol` below the objective scale; on the boundary |
+| Component fit, section builder, PO factors, residual reports | 16 % spurious components; Euler-distance sections; PO factors x163 (harmonic); 0.17 m.r.d. false residual | symmetrized design; orientation sections; m.r.d. respected; Friedel flag followed |
+
+**Proof of improvement.** Flat pole figures now invert to a harmonic ODF of 1 to 1e-9 (was
+0.885-1.045). A planted 30 % Copper + 70 % random texture fits as 0.300 / 0.697 (did not converge);
+a random cubic texture fits as 99.8 % random (84 %). On the synthetic ghost case the correction cuts
+the distance to the true ODF by 60 % (48 % before) and leaves the measured figures unchanged to
+4e-16 (1e-3 m.r.d. before).
+
+**Performance.** Kernel ODF, 2,000 queries x 5,000 support orientations under `m-3m`: de la Vallee
+Poussin 0.96 s (4.65 s for the old nearest-copy code, which was wrong), Gaussian 3.6 s (crashed);
+exact pruning of symmetry copies, within 2e-15 of the full sum. Harmonic inversion at bandlimit 8:
+10.7 s against 15.4 s; bandlimit 16 runs in 2.4 GB (out of memory before). Ghost-correction tests
+6 s against 17 s. The axial workbench analysis costs 11 s against 3.9 s, because it now imposes all
+144 specimen operators that the old code ignored.
+
+**Evidence.** Commits `27d051c`, `1fa43a1` and the closing commit. Texture lane 1,145 passed
+(texture, harmonics, ghosts, Kearns, app texture, plotting, contracts, XRD, worked examples,
+documentation policy); 12 new test functions (49 cases), each failing on the previous code except
+the structural unitarity and pruning checks. Ruff, mypy and repository integrity clean. No full suite or CI run.
+
+**Open, outside the review.** Volume fractions count crystal-symmetry balls only (documented); a
+convention option for specimen-symmetry variants would be new capability. Harmonic inversion at
+bandlimit 16 takes 99 s, dominated by evaluating about 7,000 raw terms on the quadrature.
 
 ## Summary report: T3, session 3 (2026-12-28)
 
@@ -246,4 +289,4 @@ target. The exact medoid is quadratic in grain size, which matters for grains of
 2. T6: the vendor Euler-frame policy in the EBSD import guide (against MTEX's
    `convertEuler2SpatialReferenceFrame`); a multiphase OIM 8 `.ang` to settle the phase-column
    base; whether EBSD/workbench boundary reports should use `grain_exchange=True`.
-3. T4 texture, T5 diffraction/TEM.
+3. T5 diffraction/TEM, then T6.

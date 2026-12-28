@@ -293,29 +293,37 @@ def _symmetry_projected_raw_basis(
     crystal_operators = (
         _identity_operators() if crystal_symmetry is None else crystal_symmetry.operators
     )
-    transformed = np.einsum(
-        "sij,njk,ckl->sncil",
-        specimen_operators,
-        matrices,
-        crystal_operators,
-        optimize=True,
-    )
-    transformed_orientations = OrientationSet.from_matrices(
-        transformed.reshape(-1, 3, 3),
-        crystal_frame=orientations.crystal_frame,
-        specimen_frame=orientations.specimen_frame,
-        symmetry=crystal_symmetry,
-        phase=orientations.phase,
-        provenance=orientations.provenance,
-    )
-    angles_rad = transformed_orientations.as_euler_set(convention="bunge", degrees=False).angles
-    raw_basis = _evaluate_raw_terms(angles_rad, terms)
-    projected = raw_basis.reshape(
-        specimen_operators.shape[0],
-        len(orientations),
-        crystal_operators.shape[0],
-        raw_basis.shape[1],
-    ).mean(axis=(0, 2))
+    # The mean over the |G_s| |G_c| copies is accumulated a block of copies at
+    # a time: evaluating every copy at once held |G_s| |G_c| N x terms floats,
+    # about 8 GB for m-3m with mmm at bandlimit 16, where the mean needs N x
+    # terms. Blocks are sized to keep the raw evaluation near 32 MB.
+    pairs = [(left, right) for left in specimen_operators for right in crystal_operators]
+    count = len(orientations)
+    columns = max(len(terms), 1)
+    per_block = max(1, 4_000_000 // max(count * columns, 1))
+    projected = np.zeros((count, len(terms)), dtype=np.float64)
+    for start in range(0, len(pairs), per_block):
+        block = pairs[start : start + per_block]
+        transformed = np.concatenate(
+            [
+                np.einsum("ij,njk,kl->nil", left, matrices, right, optimize=True)
+                for left, right in block
+            ]
+        )
+        transformed_orientations = OrientationSet.from_matrices(
+            transformed,
+            crystal_frame=orientations.crystal_frame,
+            specimen_frame=orientations.specimen_frame,
+            symmetry=crystal_symmetry,
+            phase=orientations.phase,
+            provenance=orientations.provenance,
+        )
+        angles_rad = transformed_orientations.as_euler_set(
+            convention="bunge", degrees=False
+        ).angles
+        raw_basis = _evaluate_raw_terms(angles_rad, terms)
+        projected += raw_basis.reshape(len(block), count, -1).sum(axis=0)
+    projected /= len(pairs)
     projected = np.ascontiguousarray(projected, dtype=np.float64)
     projected.setflags(write=False)
     return projected

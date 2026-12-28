@@ -5,7 +5,7 @@ current enough that work can resume after an interrupted agent session without r
 history. Governed by the cardinal rule in `AGENTS.md`: ledger plus commit-and-push to `main`
 after every substantial increment.
 
-## Code review and EBSD performance program (2026-12-27, Claude; T1-T3 complete on 2026-12-28; T4-T6 open)
+## Code review and EBSD performance program (2026-12-27, Claude; T1-T4 complete on 2026-12-28; T5-T6 open)
 
 Owner request: a thorough multi-session review of the major components for accuracy and
 consistency, bugs fixed, EBSD performance improved, with tranche tracking and a concise summary
@@ -16,7 +16,7 @@ Plan: T1 EBSD (this session), T2 core orientation, T3 OR and reconstruction, T4 
 T5 diffraction and TEM, T6 adapters and app services. Each fix lands with a test that fails on the
 previous code; each optimization lands with a reference-equivalence test.
 
-### T4 texture (2026-12-28, Claude, in progress)
+### T4 texture (2026-12-28, Claude; complete)
 
 Goal: review `pytex.texture` (ODF models, kernels, harmonic expansion and reconstruction, pole and
 inverse pole figures, sections, components and fibres, sample symmetry, ghosts, Kearns factors)
@@ -91,7 +91,19 @@ grids. Each fix lands with a test that fails on the previous code.
   - Tests failing on the previous code: fibre projection = sampled fibre mean (4 cases), flat
     figures -> flat ODF at the default step, harmonic preferred-orientation factors = 1, residual
     of an ODF against its own Friedel figures = 0.
-  - Next: inverse pole figures and sectors, volume fractions, Kearns factors; T4 summary report.
+  - Landed as `1fa43a1`.
+- Step 3 (remaining checks, memory; T4 complete, landed in this commit):
+  - Harmonic basis memory: `_symmetry_projected_raw_basis` evaluated all `|G_s||G_c|` copies at
+    once; bandlimit 16 (`m-3m` x `mmm`) was killed for lack of memory. Now accumulated per block
+    (identical to 4e-16 against the previous code); bandlimit 16 runs in 99 s, 2.4 GB peak.
+  - Inverse pole figures, all 11 Laue groups: reduced direction equivalent to `g^T y`; sector
+    area `4 pi / 2|G|`; Haar-random orientations fill the sector like folded uniform directions.
+    No defect.
+  - Volume fractions: random ODF `times_random` 0.93-1.10 (support noise, 3,000 orientations);
+    planted 30 % Cube 0.312 vs 0.314 expected. Convention (crystal-symmetry balls only) noted.
+  - Kearns: analytic anchors already pinned; shrinkage is a ratio of the SO(3) kernel. No defect.
+  - T4 summary report in `docs/development/code_review_program_2026_12.md`; program at 70 %.
+  - Next: T5 diffraction / TEM.
 
 ### T2 session 3 + T3 (2026-12-28, Claude; T2 and T3 complete)
 
