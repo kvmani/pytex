@@ -3949,9 +3949,60 @@ class OrientationSet:
         The mean is only meaningful for a unimodal set. A set spanning several
         distinct orientations returns a number with no physical meaning; check
         the dispersion with :meth:`spread_angles_deg` before trusting it.
+
+        The result does not depend on the order of the members. The fixed-point
+        iteration can settle on different branch assignments from different
+        starting members when the set holds strays (mis-indexed points), so it
+        starts at a robust member chosen without reference to storage order:
+        the disorientation medoid of up to 256 members picked by a hash of a
+        per-member symmetry key.
         """
 
-        return self._mean_orientation_from(0, weights=weights, max_iterations=max_iterations)
+        return self._mean_orientation_from(
+            self._order_independent_start_index(),
+            weights=weights,
+            max_iterations=max_iterations,
+        )
+
+    def _order_independent_start_index(
+        self, *, sample_size: int = 256, block_rows: int = 65_536
+    ) -> int:
+        """A robust member to start the mean iteration at, independent of order.
+
+        Each member is keyed by its symmetry-equivalent quaternion of largest
+        scalar part, sign fixed positive, which is a property of that member
+        alone (the same for any stored symmetry branch, except at exact ties
+        between branches). Hashing the keys orders the set the same way however
+        it is stored; the first ``sample_size`` members in that order are a
+        pseudo-random sample, not biased towards any region, and their
+        disorientation medoid lies in the bulk of the set, not among strays, as
+        long as strays are a minority.
+        """
+
+        count = len(self)
+        if count <= 2:
+            return 0
+        operators = self._crystal_symmetry_quaternions()
+        keys = np.empty((count, 4), dtype=np.float64)
+        for start in range(0, count, block_rows):
+            stop = min(start + block_rows, count)
+            candidates = quaternions_multiply(
+                self.quaternions[start:stop, None, :], operators[None, :, :]
+            )
+            best = np.argmax(np.abs(candidates[:, :, 0]), axis=1)
+            chosen = candidates[np.arange(stop - start), best]
+            chosen *= np.where(chosen[:, :1] < 0.0, -1.0, 1.0)
+            keys[start:stop] = chosen
+        digits = np.round(keys * 1e9).astype(np.int64).view(np.uint64)
+        # FNV-1a over the four key components; uint64 arrays wrap on overflow.
+        hashes = np.full(count, np.uint64(0xCBF29CE484222325), dtype=np.uint64)
+        for column in range(4):
+            hashes ^= digits[:, column]
+            hashes *= np.uint64(0x100000001B3)
+        order = np.lexsort((digits[:, 3], digits[:, 2], digits[:, 1], digits[:, 0], hashes))
+        sample = order[: min(count, sample_size)]
+        local = _disorientation_medoid_index(self.subset(sample))
+        return int(sample[local])
 
     def _mean_orientation_from(
         self,

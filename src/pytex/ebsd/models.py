@@ -3066,7 +3066,7 @@ class CrystalMap:
         Each spike's neighbour list is in neighbour-pair order, as a per-point
         adjacency list built from ``neighbor_pairs`` would hold it, so the mean
         starts at the same first neighbour and uses that neighbour's phase, as
-        ``_same_phase_members(neighbours).mean_orientation()`` does. Means are
+        ``_same_phase_members(neighbours)._mean_orientation_from(0)`` does. Means are
         taken over the original orientations, never over replaced spikes.
         """
 

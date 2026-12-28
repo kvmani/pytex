@@ -297,9 +297,11 @@ def test_batched_spike_replacement_matches_the_per_spike_mean(
     changed = np.flatnonzero(overlap < 1.0 - 1e-9)
     assert changed.size > 0
     for index in changed.tolist():
+        # Spike replacement starts the mean at the first neighbour, as it always
+        # has; the public mean_orientation now picks an order-independent start.
         expected = crystal_map._same_phase_members(
             np.asarray(neighbours[index]), symmetry_aware=symmetry_aware
-        ).mean_orientation()
+        )._mean_orientation_from(0)
         np.testing.assert_allclose(
             np.abs(cleaned.orientations.quaternions[index] @ expected.rotation.quaternion),
             1.0,

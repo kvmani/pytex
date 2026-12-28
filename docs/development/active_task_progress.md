@@ -16,6 +16,22 @@ Plan: T1 EBSD (this session), T2 core orientation, T3 OR and reconstruction, T4 
 T5 diffraction and TEM, T6 adapters and app services. Each fix lands with a test that fails on the
 previous code; each optimization lands with a reference-equivalence test.
 
+### T2 step 1 (2026-12-28, Claude): order-independent `mean_orientation`
+
+- Probe: 60-member clusters with 10% random strays on scrambled branches; six reorderings each.
+  Old public `mean_orientation` (start at member 0) moved by up to 2.69 deg (m-3m) and
+  3.95 deg (6/mmm); clean clusters and triclinic sets 0.0.
+- Fix: `OrientationSet._order_independent_start_index` (medoid of <=256 members chosen by an
+  FNV-1a hash of each member's largest-|w| symmetry-equivalent quaternion). All probe cases now
+  0.0. Accuracy against the true centre unchanged (eigen mean is stray-biased either way:
+  max 3.15 deg vs 3.22 deg for the worst old start). Cost 0.021 -> 0.028 s at 10^4 members,
+  0.23 -> 0.37 s at 10^5. The returned quaternion may be another symmetry-equivalent one.
+- Spike replacement keeps its first-neighbour start; its equivalence test now references
+  `_mean_orientation_from(0)` (the old `mean_orientation()`), and still passes.
+- Tests: 12 order-independence cases (5 failed on the previous code), a clean-cluster
+  regression; orientation/misorientation/EBSD/parent/texture/OR/app-EBSD/worked-examples lane
+  934 passed + the 58 equivalence tests after the reference update. Ruff, mypy clean.
+
 ### T1 session 2 (2026-12-28, Claude, complete)
 
 Plan: batch per-grain means/GOS and spike replacement (the remaining per-grain Python loops at

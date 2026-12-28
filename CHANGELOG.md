@@ -26,6 +26,14 @@ downstream analyses depend on them.
 
 ### Fixed
 
+- `OrientationSet.mean_orientation` no longer depends on the order of the
+  members. The branch iteration started at member 0, and with stray members
+  present different starts settle on different branch assignments: reordering
+  the same set moved the mean by up to 2.7 degrees (cubic) and 4.0 degrees
+  (hexagonal). It now starts at the disorientation medoid of up to 256 members
+  chosen by a hash of a per-member symmetry key. Means of clean clusters are the
+  same orientation as before, though the returned quaternion can be another
+  symmetry-equivalent one; the extra cost is about 30-60%.
 - Grain boundary segment lengths are now the lengths of the cell faces the two
   points share. Under 8-connectivity a diagonal neighbour touches only at a
   corner and now contributes zero length; it had added its centre distance,

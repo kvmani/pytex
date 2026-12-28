@@ -114,3 +114,71 @@ def test_spread_reports_expected_disorientation_scale() -> None:
     assert spread.shape == (3,)
     assert spread.max() < 6.0
     assert spread.max() > 2.0
+
+
+def _cluster_with_strays(point_group: str, seed: int) -> OrientationSet:
+    """A 5-degree cluster of 54 members plus 6 random strays, on scrambled branches."""
+
+    from pytex.core.misorientation_distribution import _haar_uniform_quaternions
+    from pytex.core.orientation import (
+        matrices_to_quaternions,
+        quaternions_from_axes_angles,
+        quaternions_multiply,
+    )
+
+    crystal, specimen = make_frames()
+    symmetry = SymmetrySpec.from_point_group(point_group, reference_frame=crystal)
+    rng = np.random.default_rng(seed)
+    count = 60
+    axes = rng.normal(size=(count, 3))
+    axes /= np.linalg.norm(axes, axis=1, keepdims=True)
+    scatter = quaternions_from_axes_angles(axes, np.deg2rad(rng.uniform(0.0, 5.0, count)))
+    quaternions = quaternions_multiply(_haar_uniform_quaternions(1, rng), scatter)
+    quaternions[:6] = _haar_uniform_quaternions(6, rng)
+    operators = matrices_to_quaternions(symmetry.operators)
+    branches = operators[rng.integers(0, len(operators), count)]
+    quaternions = quaternions_multiply(quaternions, branches)
+    return OrientationSet.from_quaternions(
+        quaternions, crystal_frame=crystal, specimen_frame=specimen, symmetry=symmetry
+    )
+
+
+@pytest.mark.parametrize("point_group", ["m-3m", "6/mmm"])
+@pytest.mark.parametrize("seed", range(6))
+def test_mean_does_not_depend_on_member_order(point_group: str, seed: int) -> None:
+    """Reordering a set must not move its mean, even with stray members present.
+
+    Starting the branch iteration at member 0 let the storage order decide
+    which self-consistent branch assignment it settled on: up to 2.7 degrees
+    (cubic) and 4.0 degrees (hexagonal) between orderings of the same set.
+    """
+
+    members = _cluster_with_strays(point_group, seed)
+    reference = members.mean_orientation()
+    rng = np.random.default_rng(1000 + seed)
+    for _ in range(5):
+        shuffled = members.subset(rng.permutation(len(members))).mean_orientation()
+        pair = OrientationSet.from_quaternions(
+            shuffled.rotation.quaternion[None, :],
+            crystal_frame=members.crystal_frame,
+            specimen_frame=members.specimen_frame,
+            symmetry=members.symmetry,
+        )
+        assert float(pair.spread_angles_deg(reference=reference)[0]) < 1e-9
+
+
+def test_mean_of_a_clean_cluster_is_unchanged_by_the_robust_start() -> None:
+    """Without strays every start converges to the same mean; the new start changes nothing."""
+
+    members = _cluster_with_strays("m-3m", 11).subset(np.arange(6, 60))
+    from_first = members._mean_orientation_from(0)
+    robust = members.mean_orientation()
+    # The mean is written on its start member's symmetry branch, so compare
+    # symmetry-aware: the same orientation, possibly another equivalent quaternion.
+    pair = OrientationSet.from_quaternions(
+        robust.rotation.quaternion[None, :],
+        crystal_frame=members.crystal_frame,
+        specimen_frame=members.specimen_frame,
+        symmetry=members.symmetry,
+    )
+    assert float(pair.spread_angles_deg(reference=from_first)[0]) < 1e-9
