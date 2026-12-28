@@ -27,6 +27,12 @@ Starting point. `5960106f7582b89396128822ae22a8af015ef308`, independently matche
    and foundation exchange lane passed all 150 tests with the fix. The full Python lane was
    started at the review baseline and is still running. Next, verify workbench handling of the
    three monoclinic unique axes and the XRDML per-point exposure defect.
+2. XRDML exposure. With counts of 120, 360, 240 and 60 over 2, 6, 4 and 1 seconds, both
+   readers now recover the planted flat 60 counts/s for either intensity element. The powder
+   reader keeps raw counts when exposures are uniform. Both preserve exposure metadata and
+   reject a malformed time vector. A file omitting both exposure fields retains the 1 s default.
+   Seven regression cases failed before the fix. The XRDML, measured powder, and workbench
+   texture-import lane passed all 54 tests. Next, verify the monoclinic and texture checkpoints.
 
 ## Code review and EBSD performance program (2026-12-27, Claude; T1-T6 complete on 2026-12-28)
 

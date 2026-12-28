@@ -52,14 +52,16 @@ _COUNTS_PER_SECOND_UNITS = {"cps", "counts/s", "counts per second", "counts_per_
 
 def _scan_intensities(
     points: ElementTree.Element, namespace: str
-) -> tuple[np.ndarray, str, float] | None:
+) -> tuple[np.ndarray, str, float | np.ndarray] | None:
     """A scan's intensities as recorded, with their unit and counting time.
 
     XRDML 1.x writes ``<intensities>`` and 2.x writes ``<counts>``; both hold
     detector counts unless their ``unit`` attribute says counts per second.
     The unit is returned as ``"counts"`` or ``"counts_per_second"`` and the
     values are left as written, so the caller converts every scan the same way
-    whichever element a file uses. ``None`` when the scan has neither element.
+    whichever element a file uses. Counting time in seconds is a scalar for
+    uniform exposure or an array aligned with the intensities. ``None`` when
+    the scan has neither intensity element.
     """
 
     node = points.find(namespace + "intensities")
@@ -70,12 +72,33 @@ def _scan_intensities(
     values = np.asarray(node.text.split(), dtype=np.float64)
     unit_text = node.attrib.get("unit", "counts").strip().lower()
     unit = "counts_per_second" if unit_text in _COUNTS_PER_SECOND_UNITS else "counts"
-    count_time = float(_find_text(points, namespace + "commonCountingTime") or "1.0")
-    return values, unit, count_time
+    common_time = points.find(namespace + "commonCountingTime")
+    point_times = points.find(namespace + "countingTimes")
+    if point_times is not None:
+        if common_time is not None:
+            raise ValueError("XRDML scan declares both commonCountingTime and countingTimes.")
+        exposures = np.asarray((point_times.text or "").split(), dtype=np.float64)
+        if exposures.size == 0 or exposures.shape != values.shape:
+            raise ValueError("XRDML countingTimes must supply one exposure per intensity.")
+        if np.any(~np.isfinite(exposures)) or np.any(exposures <= 0.0):
+            raise ValueError("XRDML countingTimes must be finite and strictly positive.")
+        time = float(exposures[0]) if np.all(exposures == exposures[0]) else exposures
+    else:
+        # Retain the historical 1 s convention when neither time field is present.
+        time = 1.0 if common_time is None else float(common_time.text or "nan")
+        if not np.isfinite(time) or time <= 0.0:
+            raise ValueError("XRDML commonCountingTime must be finite and strictly positive.")
+    return values, unit, time
 
 
-def _counts_per_second(values: np.ndarray, unit: str, count_time: float) -> np.ndarray:
+def _counts_per_second(values: np.ndarray, unit: str, count_time: float | np.ndarray) -> np.ndarray:
     return values if unit == "counts_per_second" else values / count_time
+
+
+def _format_counting_time(count_time: float | np.ndarray) -> str:
+    if isinstance(count_time, np.ndarray):
+        return " ".join(map(str, count_time))
+    return f"{count_time:g}"
 
 
 def _find_text(element: ElementTree.Element, query: str) -> str | None:
@@ -350,8 +373,8 @@ class XRDMLPoleFigureMeasurement:
 def read_xrdml_pole_figure(path: str | Path) -> XRDMLPoleFigureMeasurement:
     """Parse a Panalytical XRDML pole-figure file into a measurement object.
 
-    Reads the scan positions and intensities without interpreting them
-    crystallographically; use
+    Reads the scan positions and converts detector counts to counts per second
+    using the common or pointwise exposures. For crystallographic interpretation, use
     :meth:`XRDMLPoleFigureMeasurement.to_pole_figure` to attach phase and
     pole meaning.
     """
@@ -371,6 +394,7 @@ def read_xrdml_pole_figure(path: str | Path) -> XRDMLPoleFigureMeasurement:
     intensity_rows: list[np.ndarray] = []
     two_theta_rows: list[np.ndarray] = []
     omega_rows: list[np.ndarray] = []
+    count_times: list[str] = []
     comments = tuple(
         entry.text.strip()
         for entry in root.findall(f".//{namespace}comment/{namespace}entry")
@@ -386,8 +410,6 @@ def read_xrdml_pole_figure(path: str | Path) -> XRDMLPoleFigureMeasurement:
         if recorded is None:
             raise ValueError("XRDML scan is missing intensities or counts data.")
         raw, unit, count_time = recorded
-        if count_time <= 0.0:
-            raise ValueError("XRDML commonCountingTime must be strictly positive.")
         # Counts per second whichever element the file uses, so rings measured
         # with different counting times are comparable.
         intensities = _counts_per_second(raw, unit, count_time)
@@ -416,6 +438,7 @@ def read_xrdml_pole_figure(path: str | Path) -> XRDMLPoleFigureMeasurement:
         phi_rows.append(positions["phi"])
         psi_rows.append(positions["psi"])
         intensity_rows.append(np.ascontiguousarray(intensities, dtype=np.float64))
+        count_times.append(_format_counting_time(count_time))
         two_theta_rows.append(
             positions.get("two_theta", np.full(point_count, np.nan, dtype=np.float64))
         )
@@ -441,6 +464,7 @@ def read_xrdml_pole_figure(path: str | Path) -> XRDMLPoleFigureMeasurement:
         scan_axis=scans[0].attrib.get("scanAxis"),
         metadata={
             "namespace": namespace.strip("{}"),
+            "counting_time_s": ";".join(count_times),
             "axis_phi": alias_metadata.get("phi", ""),
             "axis_psi": alias_metadata.get("psi", ""),
             "axis_two_theta": alias_metadata.get("two_theta", ""),
@@ -537,6 +561,10 @@ def read_powder_xrdml(
 ) -> MeasuredPowderPattern:
     """Read a 1D powder X-ray diffractogram from a PANalytical XRDML file.
 
+    Equal exposures preserve raw counts. If exposure varies between scans or
+    points, detector counts are converted to counts per second before combining
+    the scans. Values explicitly stored as counts per second are kept as rates.
+
     Parameters
     ----------
     path : str or Path
@@ -601,7 +629,7 @@ def read_powder_xrdml(
     angles_list: list[np.ndarray] = []
     intensities_list: list[np.ndarray] = []
     units: list[str] = []
-    count_times: list[float] = []
+    count_times: list[float | np.ndarray] = []
 
     for scan in scans:
         points = scan.find(namespace + "dataPoints")
@@ -611,9 +639,6 @@ def read_powder_xrdml(
         if recorded is None:
             continue
         intensities, unit, count_time = recorded
-        if count_time <= 0.0:
-            count_time = 1.0
-
         if intensities.size == 0:
             continue
 
@@ -651,7 +676,12 @@ def read_powder_xrdml(
     # same time. Scans with different times, or a file already in counts per
     # second, are put on counts per second and labelled so.
     intensity_unit: Literal["counts", "counts_per_second"]
-    if all(unit == "counts" for unit in units) and np.allclose(count_times, count_times[0]):
+    first_time = count_times[0]
+    if (
+        isinstance(first_time, float)
+        and all(unit == "counts" for unit in units)
+        and all(isinstance(time, float) and time == first_time for time in count_times)
+    ):
         intensity_unit = "counts"
     else:
         intensity_unit = "counts_per_second"
@@ -693,7 +723,7 @@ def read_powder_xrdml(
         synthetic=False,
         metadata={
             "source_system": "xrdml",
-            "counting_time_s": ";".join(f"{time:g}" for time in count_times),
+            "counting_time_s": ";".join(map(_format_counting_time, count_times)),
             "sample_name": sample_name or "",
             "sample_id": sample_id or "",
             "measurement_type": measurement.attrib.get("measurementType", ""),
