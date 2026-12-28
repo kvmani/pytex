@@ -137,6 +137,27 @@ that every source-system nuance has been preserved or validated. If a workflow d
 vendor-specific metadata, detector calibration state, or package-version-specific behavior, record
 that dependency explicitly and add validation before treating it as stable.
 
+## Euler Frame And Symmetry Policy
+
+The scan readers (`read_ang`, `read_ctf`, `read_oh5`) take the Bunge angles exactly as the vendor
+wrote them, in the vendor's own specimen frame, and record that in the manifest metadata
+(`frame_policy: vendor specimen frame, no axis remapping applied`). They do not apply MTEX's
+`convertEuler2SpatialReferenceFrame` or any other rotation between the Euler frame and the map
+axes, because that rotation depends on how the instrument and the software were set up, which the
+file does not state. Where it matters - an IPF map read against the map axes, a boundary trace, a
+Schmid factor - declare the relationship with a `FrameTransform` (below); orix reads these files the
+same way, without remapping.
+
+Each phase's symmetry is the point group the file states, in its setting: EDAX code `2` is
+monoclinic with `c` unique and code `20` with `b` unique (`12/m1`); an Oxford `.ctf` Laue code 2
+takes its unique axis from the phase record's cell angles. A phase you supply in place of the file's
+must have the same Laue class, and its own point group then governs orientation reduction. For a
+non-centrosymmetric phase (`6mm`, `-43m`) that is the rotation group of the point group, as in
+orix and MTEX, although a Kikuchi pattern, being nearly centrosymmetric, determines the orientation
+only up to the rotations of the Laue class: two grains related by one of the extra rotations
+(a two-fold normal to `c` in wurtzite) read as distinct orientations. Supply the Laue-class phase
+when the scan should be treated at the resolution the patterns have.
+
 ## Declaring A Vendor Axis Convention
 
 Vendors disagree about which specimen axis is called what, and hand-writing the permutation matrix

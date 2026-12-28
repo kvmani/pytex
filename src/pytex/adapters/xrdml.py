@@ -5,7 +5,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import MappingProxyType
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 from xml.etree import ElementTree
 
 if TYPE_CHECKING:
@@ -45,6 +45,37 @@ def _namespace(root: ElementTree.Element) -> str:
     if root.tag.startswith("{") and "}" in root.tag:
         return root.tag[: root.tag.index("}") + 1]
     return ""
+
+
+_COUNTS_PER_SECOND_UNITS = {"cps", "counts/s", "counts per second", "counts_per_second"}
+
+
+def _scan_intensities(
+    points: ElementTree.Element, namespace: str
+) -> tuple[np.ndarray, str, float] | None:
+    """A scan's intensities as recorded, with their unit and counting time.
+
+    XRDML 1.x writes ``<intensities>`` and 2.x writes ``<counts>``; both hold
+    detector counts unless their ``unit`` attribute says counts per second.
+    The unit is returned as ``"counts"`` or ``"counts_per_second"`` and the
+    values are left as written, so the caller converts every scan the same way
+    whichever element a file uses. ``None`` when the scan has neither element.
+    """
+
+    node = points.find(namespace + "intensities")
+    if node is None or not node.text or not node.text.strip():
+        node = points.find(namespace + "counts")
+    if node is None or node.text is None:
+        return None
+    values = np.asarray(node.text.split(), dtype=np.float64)
+    unit_text = node.attrib.get("unit", "counts").strip().lower()
+    unit = "counts_per_second" if unit_text in _COUNTS_PER_SECOND_UNITS else "counts"
+    count_time = float(_find_text(points, namespace + "commonCountingTime") or "1.0")
+    return values, unit, count_time
+
+
+def _counts_per_second(values: np.ndarray, unit: str, count_time: float) -> np.ndarray:
+    return values if unit == "counts_per_second" else values / count_time
 
 
 def _find_text(element: ElementTree.Element, query: str) -> str | None:
@@ -351,18 +382,15 @@ def read_xrdml_pole_figure(path: str | Path) -> XRDMLPoleFigureMeasurement:
         points = scan.find(namespace + "dataPoints")
         if points is None:
             raise ValueError("XRDML scan is missing a dataPoints block.")
-        intensities_node = points.find(namespace + "intensities")
-        count_time_text = _find_text(points, namespace + "commonCountingTime") or "1.0"
-        count_time = float(count_time_text)
+        recorded = _scan_intensities(points, namespace)
+        if recorded is None:
+            raise ValueError("XRDML scan is missing intensities or counts data.")
+        raw, unit, count_time = recorded
         if count_time <= 0.0:
             raise ValueError("XRDML commonCountingTime must be strictly positive.")
-        if intensities_node is not None and intensities_node.text:
-            intensities = np.fromstring(intensities_node.text, sep=" ", dtype=np.float64)
-        else:
-            counts_node = points.find(namespace + "counts")
-            if counts_node is None or counts_node.text is None:
-                raise ValueError("XRDML scan is missing intensities or counts data.")
-            intensities = np.fromstring(counts_node.text, sep=" ", dtype=np.float64) / count_time
+        # Counts per second whichever element the file uses, so rings measured
+        # with different counting times are comparable.
+        intensities = _counts_per_second(raw, unit, count_time)
         if intensities.size == 0:
             raise ValueError("XRDML scan intensities must not be empty.")
         if np.any(~np.isfinite(intensities)) or np.any(intensities < 0.0):
@@ -572,24 +600,19 @@ def read_powder_xrdml(
 
     angles_list: list[np.ndarray] = []
     intensities_list: list[np.ndarray] = []
+    units: list[str] = []
+    count_times: list[float] = []
 
     for scan in scans:
         points = scan.find(namespace + "dataPoints")
         if points is None:
             continue
-        intensities_node = points.find(namespace + "intensities")
-        count_time_text = _find_text(points, namespace + "commonCountingTime") or "1.0"
-        count_time = float(count_time_text)
+        recorded = _scan_intensities(points, namespace)
+        if recorded is None:
+            continue
+        intensities, unit, count_time = recorded
         if count_time <= 0.0:
             count_time = 1.0
-
-        if intensities_node is not None and intensities_node.text:
-            intensities = np.fromstring(intensities_node.text, sep=" ", dtype=np.float64)
-        else:
-            counts_node = points.find(namespace + "counts")
-            if counts_node is None or counts_node.text is None:
-                continue
-            intensities = np.fromstring(counts_node.text, sep=" ", dtype=np.float64) / count_time
 
         if intensities.size == 0:
             continue
@@ -617,10 +640,25 @@ def read_powder_xrdml(
         )
         angles_list.append(two_theta)
         intensities_list.append(intensities)
+        units.append(unit)
+        count_times.append(count_time)
 
     if not angles_list:
         raise ValueError("Could not decode any valid powder diffractogram points from XRDML file.")
 
+    # Detector counts keep their Poisson statistics, which peak finding and
+    # Rietveld weighting rely on, as long as every scan was counted for the
+    # same time. Scans with different times, or a file already in counts per
+    # second, are put on counts per second and labelled so.
+    intensity_unit: Literal["counts", "counts_per_second"]
+    if all(unit == "counts" for unit in units) and np.allclose(count_times, count_times[0]):
+        intensity_unit = "counts"
+    else:
+        intensity_unit = "counts_per_second"
+        intensities_list = [
+            _counts_per_second(values, unit, time)
+            for values, unit, time in zip(intensities_list, units, count_times, strict=True)
+        ]
     all_angles = np.concatenate(angles_list)
     all_intensities = np.concatenate(intensities_list)
 
@@ -650,11 +688,12 @@ def read_powder_xrdml(
         name=name or sample_name or source.stem,
         two_theta_deg=all_angles,
         intensity=all_intensities,
-        intensity_unit="counts",
+        intensity_unit=intensity_unit,
         radiation=radiation,
         synthetic=False,
         metadata={
             "source_system": "xrdml",
+            "counting_time_s": ";".join(f"{time:g}" for time in count_times),
             "sample_name": sample_name or "",
             "sample_id": sample_id or "",
             "measurement_type": measurement.attrib.get("measurementType", ""),

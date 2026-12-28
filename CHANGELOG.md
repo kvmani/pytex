@@ -77,6 +77,16 @@ downstream analyses depend on them.
   group in every setting round-trips. `to_orix_phase` withholds a space-group
   number whose canonical orix setting would move the symmetry elements (orix
   derives c-unique `2/m` from number 14).
+- XRDML intensities have one unit whichever element holds them. The readers
+  divided XRDML 2.x `<counts>` by the counting time and left XRDML 1.x
+  `<intensities>` as written, so one measurement saved by two program versions
+  differed by the counting time, and the powder reader labelled the divided
+  values `counts`, giving counts per second the Poisson treatment of peak
+  finding and Rietveld weighting. Powder scans counted for one common time now
+  stay detector counts (`counting_time_s` is recorded); scans with different
+  times, or a file in counts per second (`unit` attribute), are read as
+  `counts_per_second`. Pole-figure scans are counts per second from either
+  element.
 - A pole figure's sample directions survive a JSON contract round trip
   bit-for-bit again. The point-group families of the previous change are unit
   only to rounding, and renormalizing them on every construction moved the last

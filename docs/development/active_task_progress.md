@@ -5,7 +5,7 @@ current enough that work can resume after an interrupted agent session without r
 history. Governed by the cardinal rule in `AGENTS.md`: ledger plus commit-and-push to `main`
 after every substantial increment.
 
-## Code review and EBSD performance program (2026-12-27, Claude; T1-T5 complete on 2026-12-28; T6 in progress)
+## Code review and EBSD performance program (2026-12-27, Claude; T1-T6 complete on 2026-12-28)
 
 Owner request: a thorough multi-session review of the major components for accuracy and
 consistency, bugs fixed, EBSD performance improved, with tranche tracking and a concise summary
@@ -16,7 +16,7 @@ Plan: T1 EBSD (this session), T2 core orientation, T3 OR and reconstruction, T4 
 T5 diffraction and TEM, T6 adapters and app services. Each fix lands with a test that fails on the
 previous code; each optimization lands with a reference-equivalence test.
 
-### T6 adapters, readers and app consistency (2026-12-28, Claude, in progress)
+### T6 adapters, readers and app consistency (2026-12-28, Claude; complete)
 
 Goal: review `pytex.adapters` (orix, kikuchipy, abTEM, LaboTex, XRDML, scan files, manifests) and
 the workbench services for convention and unit consistency with the core. Plan: (1) orientation
@@ -26,7 +26,7 @@ conventions across the orix and kikuchipy adapters by round trip against hand-de
 non-centrosymmetric phases; (3) LaboTex and XRDML units and angle conventions; (4) app services
 against the library functions they wrap, including `grain_exchange` in boundary reports.
 Each fix lands with a test that fails on the previous code.
-- Step 1 (this commit): point-group settings, orix symmetry bridge, monoclinic scan codes.
+- Step 1 (`c5c62a6`): point-group settings, orix symmetry bridge, monoclinic scan codes.
   - orix orientation and Miller conversions checked exact (default lab2crystal equals orix
     `from_euler`; plane and direction Cartesian errors <= 3.5e-14 for Al, Mg, triclinic).
   - Defect fixed (core, found through the orix probe): one fixed setting per point group, so
@@ -58,6 +58,23 @@ Each fix lands with a test that fails on the previous code.
     lane (57 unit files + integration + parity: 1774 passed). ruff, mypy, integrity clean.
   - Next: scan-reader Euler frame policy and `.ang` phase base, LaboTex/XRDML units, app
     services vs library, kikuchipy and abTEM conventions, T6 summary.
+- Step 2 (this commit; T6 complete, program 100%):
+  - Defect fixed: XRDML 2.x `<counts>` divided by the counting time, 1.x `<intensities>` not; the
+    powder reader labelled divided values `counts`. One unit per file now (`unit` attribute read;
+    Poisson counts kept for a common counting time). `tests/unit/test_xrdml_units.py`, 6 cases,
+    all failing on the previous code (one only on the new `counting_time_s` metadata key).
+  - Checked, no defect: LaboTex alpha/beta semantics; kikuchipy symmetry names (all orix names
+    now resolve); abTEM C10 sign and focal-spread factor (analytic; abTEM not installed, 3 tests
+    skip); `.ang` phase column; app boundary reports carry angles only, so `grain_exchange` is not
+    needed there.
+  - Policy documented in `docs/site/workflows/ebsd_import_normalization.md`: vendor Euler frame
+    without remapping (as orix); the declared point group's rotations govern reduction of a
+    non-centrosymmetric phase (orix, MTEX), with the Laue-class phase as the explicit
+    pattern-resolution choice.
+  - Lanes: XRDML, LaboTex, Kearns, texture analysis, XRD, app XRD, documentation policy: 545
+    passed. ruff, mypy, integrity clean. Program doc: T6 checklist and summary report.
+  - Next: none in the review; see the program doc's next steps (full base lane and CI before
+    release).
 
 ### T5 diffraction and TEM (2026-12-28, Claude; complete)
 

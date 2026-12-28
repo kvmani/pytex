@@ -19,10 +19,10 @@ tranche's review checklist completed, not a claim that the area is free of defec
 | T3 | Orientation relationships, transformation, parent reconstruction (Collins gap) | 20% | 100% | complete (session 3) |
 | T4 | Texture: ODF, kernels, harmonics, pole and inverse pole figures | 15% | 100% | complete (session 4) |
 | T5 | Diffraction and TEM: XRD, SAED, CBED, Kikuchi, stage geometry | 15% | 100% | complete (session 4) |
-| T6 | Adapters, file readers, app services and workbench consistency | 15% | 0% | in progress (session 4) |
-| | **Program total** | 100% | **85%** | |
+| T6 | Adapters, file readers, app services and workbench consistency | 15% | 100% | complete (session 4) |
+| | **Program total** | 100% | **100%** | |
 
-Program total is the weighted sum: 0.20 x 100% + 0.15 x 100% + 0.20 x 100% + 0.15 x 100% + 0.15 x 100% = 85%.
+Program total is the weighted sum: 0.20 x 100% + 0.15 x 100% + 0.20 x 100% + 0.15 x 100% + 0.15 x 100% + 0.15 x 100% = 100%.
 
 ### T1 checklist
 
@@ -120,6 +120,54 @@ Program total is the weighted sum: 0.20 x 100% + 0.15 x 100% + 0.20 x 100% + 0.1
 | Dynamical theory, multislice, HOLZ, stage kinematics, TEM navigation and calibration | checked by reading against the existing invariant tests (two-beam closed form, conservation, Hermiticity, Bloch-multislice convergence, abTEM parity, exact Bragg on HOLZ lines, random-direction round trips); no defect found |
 | Powder family enumeration cost | **fixed**: one reflection at a time; vectorized, identical lists for 16 phases x 3 models x 2 windows, 14-18x faster |
 | Le Bail refinement cost | **fixed**: every reflection tested every scan point per model evaluation; bisected windows, bit-identical cells, 2.2-2.8x faster |
+
+### T6 checklist
+
+| Item | State |
+| --- | --- |
+| orix orientation and Miller conversions | checked: default `lab2crystal` export equals orix `from_euler`; Cartesian plane and direction errors <= 3.5e-14 for cubic, hexagonal and triclinic cells |
+| orix symmetry export | **bug fixed**: the rotation subgroup was exported (`m-3m` -> `432`, `6mm` -> `6`); 21 of 32 groups changed on a round trip. Full group, matched by operations; every symbol in every setting round-trips |
+| Point-group settings (found through the orix probe; core) | **bug fixed**: one fixed setting per group; for every monoclinic CIF, `P-4m2`, `P312`, `P31m`, `P-31m`, `Pm2m`/`P2mm` and every `P-6m2` the stored operators were not symmetries of the structure. Settings from spglib's operations; `-6m2` is the International Tables group |
+| EBSD scan readers: symmetry codes | **bug fixed**: EDAX code 20 (b unique) read as c-unique `2/m`; `.ctf` Laue 2 now reads its unique axis from the cell. Laue-agreement check caught the wrong exception |
+| EBSD scan readers: Euler frame, phase column | checked and documented: vendor frame, no remapping, as orix; the `.ang` phase column is used only for multiphase files and matched against the declared phase IDs |
+| Laue binding of non-centrosymmetric phases | decided and documented: the declared point group's rotations govern reduction (orix, MTEX); a Laue-class phase is the explicit choice for pattern-resolution analysis |
+| XRDML units | **bug fixed**: `<counts>` divided by counting time, `<intensities>` not; powder values labelled `counts` after division |
+| LaboTex `.ppf`/`.epf` | checked: alpha as tilt from the normal and beta as azimuth, as documented and validated on open data |
+| kikuchipy bridge | checked: orientations through the verified orix path; orix point-group names now all resolve to the same PyTex group |
+| abTEM bridge | checked analytically (abTEM not installed, 3 runtime tests skip): C10 = PyTex defocus, both phase shifts `pi C10 lambda q^2`; focal-spread factor `sqrt(2)` |
+| Workbench services against the library | checked: boundary reports carry angles only, which grain exchange leaves unchanged, so no `grain_exchange` change is needed; the ODF derivation now reproduces the ODF exactly; monoclinic phases take their unique axis from the cell and an inconsistent symmetry is refused |
+
+## Summary report: T6, session 4 (2026-12-28)
+
+**Aim.** Review the adapters (orix, kikuchipy, abTEM, LaboTex, XRDML, scan files) and the
+workbench services for convention and unit consistency with the core.
+
+**Done.** T6 is complete (100%); the review program stands at 100%.
+
+| Finding | Size | Resolution |
+| --- | --- | --- |
+| One fixed point-group setting | every monoclinic CIF, `P-4m2`, `P312`, `P31m`, `P-31m`, `Pm2m`, `P2mm`, `P-6m2`: operators not symmetries of the structure, so reduction, families, sectors and misorientations wrong | `setting_rotation`, setting symbols, `from_point_group_operations`; CIF phases equal spglib's operations for 21 structures, and rhombohedral axes |
+| orix bridge exported rotation subgroups | 21 of 32 groups changed on a round trip | full group by operations; 51 symbols x 2 settings round-trip |
+| EDAX code 20, `.ctf` Laue 2 | b-unique monoclinic scans got a c-unique two-fold | `12/m1` from code 20; cell angles fix the `.ctf` axis |
+| XRDML intensity units | same measurement differed by the counting time between XRDML versions; cps labelled counts | one unit per file, Poisson counts kept where valid |
+| Three regressions (T4, T5, maintainer caption) | contract round trip, ODF derivation peak, caption | bisected and fixed; tests unchanged |
+
+**Proof of correctness.** For 21 structures (all monoclinic unique-axis cases, orthorhombic
+`m2m`/`2mm`, `-4m2`, `312`, `31m`, `-31m`, `-6m2`, `-62m`, `6mm`, `-43m`) the symmetry operators
+equal the operations spglib finds, element by element; 14 of those cases fail on the previous code.
+Every point-group symbol in every setting, and in a general orientation, round-trips through orix
+with the same operation set. Two XRDML files with the same counts in the 1.x and 2.x elements
+read identically (6 cases, all failing before).
+
+**Evidence.** Commits `c5c62a6` and the commit closing T6. Lanes: point groups, symmetry, lattice,
+adapters, scan files, EBSD and app (46 app files, 2,104 passed before the two pre-existing failures
+were fixed); a 57-file symmetry-consumer lane with integration and parity (1,774 passed); XRDML,
+LaboTex, Kearns, texture-analysis, XRD and documentation policy (545 passed). Ruff, mypy and
+repository integrity clean. No full suite or CI run.
+
+**Open, outside the review.** A setting no symbol names (rhombohedral axes) survives in a
+`SymmetrySpec` but not through a workbench `PhaseSpec`, which stores a symbol. The vendor
+Euler-to-map rotation is left to an explicit `FrameTransform`, because the files do not state it.
 
 ## Summary report: T5, session 4 (2026-12-28)
 
@@ -336,9 +384,11 @@ target. The exact medoid is quadratic in grain size, which matters for grains of
 
 ## Next steps
 
-1. Roadmap (new capability, outside the review): spatially regularized pixel-level parent
-   assignment (graph cut or MRF over child pixels) to close the Collins twin gap.
-2. T6: the vendor Euler-frame policy in the EBSD import guide (against MTEX's
-   `convertEuler2SpatialReferenceFrame`); a multiphase OIM 8 `.ang` to settle the phase-column
-   base; whether EBSD/workbench boundary reports should use `grain_exchange=True`.
-3. T6 adapters, readers and app consistency.
+The review program is complete. Outside it:
+
+1. Roadmap (new capability): spatially regularized pixel-level parent assignment (graph cut or MRF
+   over child pixels) to close the Collins twin gap.
+2. A full base-lane run (`python -m pytest`) and the hosted CI gate before the next release; this
+   program ran targeted lanes only.
+3. Carry a general `setting_rotation` through the workbench `PhaseSpec` (rhombohedral axes), and
+   a tabulated electron scattering factor for kinematic SAED intensities.
