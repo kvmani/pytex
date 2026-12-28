@@ -22,7 +22,9 @@ from pytex.core.lattice import CrystalPlane, MillerIndex, Phase
 from pytex.core.orientation import (
     Orientation,
     OrientationSet,
+    Rotation,
     _disorientation_medoid_index,
+    _operator_quaternions,
     _reduced_pair_disorientation_angles,
     _reduced_pair_disorientation_angles_from_quaternions,
     quaternions_multiply,
@@ -209,6 +211,89 @@ def _disorientation_angles_from_relative_matrices(
     # block, instead of expanding an (n, |S_l|, |S_r|, 3, 3) candidate array
     # that grows without limit in the number of pairs.
     return _reduced_pair_disorientation_angles(relative_matrices, left_ops, right_ops)
+
+
+def _batched_branch_means(
+    quaternions: np.ndarray,
+    members: np.ndarray,
+    groups: np.ndarray,
+    group_count: int,
+    starts: np.ndarray,
+    operator_quaternions: np.ndarray,
+    *,
+    max_iterations: int = 10,
+    max_block_elements: int = 4_000_000,
+) -> np.ndarray:
+    """:meth:`OrientationSet.mean_orientation` for many member sets at once.
+
+    ``members[i]`` belongs to set ``groups[i]``; a point may belong to several
+    sets. Each set runs the scalar method's iteration: start at ``starts[g]``,
+    put every member on its symmetry branch nearest the current estimate, take
+    the dominant eigenvector of the weighted outer-product accumulator, and stop
+    on the same convergence test or after ``max_iterations``. Converged sets are
+    frozen while the others continue, so each set follows exactly its own
+    sequence of estimates. Members are processed in blocks, which bounds the
+    ``(members, |G|, 4)`` branch array.
+
+    Returns the final estimates, not yet canonicalized.
+    """
+
+    counts = np.bincount(groups, minlength=group_count).astype(np.float64)
+    weights = 1.0 / counts[groups]
+    reference = np.array(starts, dtype=np.float64, copy=True)
+    active = counts > 0
+    block = max(1, max_block_elements // (4 * operator_quaternions.shape[0]))
+    upper = [(i, j) for i in range(4) for j in range(i, 4)]
+    for _ in range(max_iterations):
+        if not np.any(active):
+            break
+        live = active[groups]
+        live_members, live_groups, live_weights = members[live], groups[live], weights[live]
+        accumulator = np.zeros((group_count, 4, 4), dtype=np.float64)
+        for start in range(0, live_members.size, block):
+            stop = start + block
+            candidates = quaternions_multiply(
+                quaternions[live_members[start:stop]][:, None, :],
+                operator_quaternions[None, :, :],
+            )
+            dots = np.einsum("bki,bi->bk", candidates, reference[live_groups[start:stop]])
+            best = np.argmax(np.abs(dots), axis=1)
+            rows = np.arange(best.size)
+            signs = np.sign(dots[rows, best])
+            signs[signs == 0.0] = 1.0
+            selected = candidates[rows, best] * signs[:, None]
+            block_groups = live_groups[start:stop]
+            block_weights = live_weights[start:stop]
+            for i, j in upper:
+                total = np.bincount(
+                    block_groups,
+                    weights=block_weights * selected[:, i] * selected[:, j],
+                    minlength=group_count,
+                )
+                accumulator[:, i, j] += total
+                if i != j:
+                    accumulator[:, j, i] += total
+        indices = np.flatnonzero(active)
+        eigenvalues, eigenvectors = np.linalg.eigh(accumulator[indices])
+        dominant = np.argmax(eigenvalues, axis=1)
+        updated = eigenvectors[np.arange(indices.size), :, dominant]
+        previous = reference[indices]
+        updated[np.einsum("gi,gi->g", updated, previous) < 0.0] *= -1.0
+        converged = np.isclose(
+            np.abs(np.einsum("gi,gi->g", updated, previous)), 1.0, atol=1e-12
+        )
+        reference[indices] = updated
+        active[indices[converged]] = False
+    return reference
+
+
+def _canonical_quaternions(quaternions: np.ndarray) -> np.ndarray:
+    """Unit quaternions with a non-negative scalar part (the scalar method's form)."""
+
+    rows = np.asarray(quaternions, dtype=np.float64).reshape(-1, 4)
+    rows = rows / np.linalg.norm(rows, axis=1, keepdims=True)
+    rows = np.where(rows[:, :1] < 0.0, -rows, rows)
+    return np.asarray(rows / np.linalg.norm(rows, axis=1, keepdims=True), dtype=np.float64)
 
 
 def _symmetry_operators_or_identity(symmetry: SymmetrySpec | None) -> np.ndarray:
@@ -1411,25 +1496,126 @@ class GrainSegmentation:
         return int(positions[0]) if positions.size else 0
 
     def grain_mean_orientations(self) -> dict[int, Orientation]:
-        """Mean orientation of every grain, keyed by grain id."""
+        """Mean orientation of every grain, keyed by grain id.
 
-        return {grain.grain_id: self.grain_mean_orientation(grain) for grain in self.grains}
+        Equal to :meth:`grain_mean_orientation` for each grain, evaluated for
+        all grains of a phase in one batched iteration rather than one Python
+        call per grain.
+        """
+
+        means, contexts, _ = self._batched_grain_means()
+        orientations = self.crystal_map.orientations
+        canonical = _canonical_quaternions(means)
+        return {
+            grain.grain_id: Orientation(
+                rotation=Rotation(quaternion=canonical[grain.grain_id]),
+                crystal_frame=orientations.crystal_frame,
+                specimen_frame=orientations.specimen_frame,
+                symmetry=contexts[grain.grain_id][0],
+                phase=contexts[grain.grain_id][1],
+                provenance=orientations.provenance,
+            )
+            for grain in self.grains
+        }
+
+    def _grain_symmetry_contexts(
+        self,
+    ) -> tuple[list[tuple[SymmetrySpec | None, Phase | None]], np.ndarray]:
+        """Per grain, the (symmetry, phase) its statistics use, and a group key.
+
+        Mirrors :meth:`CrystalMap._same_phase_members`: no symmetry when the
+        segmentation is not symmetry-aware, else the phase entry of the grain's
+        first member, else the map's own symmetry and phase.
+        """
+
+        crystal_map = self.crystal_map
+        orientations = crystal_map.orientations
+        first = np.array([grain.member_indices[0] for grain in self.grains], dtype=np.int64)
+        keys = np.zeros(first.size, dtype=np.int64)
+        if not self.symmetry_aware:
+            return [(None, None)] * first.size, keys
+        default = (orientations.symmetry, orientations.phase)
+        phase_ids = crystal_map.phase_id_array
+        if not crystal_map.phase_entries or phase_ids is None:
+            return [default] * first.size, keys
+        lookup = crystal_map._phase_entry_by_id()
+        keys = np.asarray(phase_ids[first], dtype=np.int64)
+        by_key: dict[int, tuple[SymmetrySpec | None, Phase | None]] = {}
+        for key in np.unique(keys).tolist():
+            entry = lookup.get(int(key))
+            by_key[int(key)] = default if entry is None else (entry.symmetry, entry.phase)
+        return [by_key[int(key)] for key in keys.tolist()], keys
+
+    def _batched_grain_means(
+        self,
+    ) -> tuple[np.ndarray, list[tuple[SymmetrySpec | None, Phase | None]], np.ndarray]:
+        """Raw mean quaternion per grain, each grain's context, and the group keys."""
+
+        contexts, keys = self._grain_symmetry_contexts()
+        quaternions = np.asarray(self.crystal_map.orientations.quaternions, dtype=np.float64)
+        grain_count = len(self.grains)
+        means = np.zeros((grain_count, 4), dtype=np.float64)
+        if grain_count == 0:
+            return means, contexts, keys
+        sizes = np.array([grain.size for grain in self.grains], dtype=np.int64)
+        members = np.concatenate([grain.member_indices for grain in self.grains])
+        owners = np.repeat(np.arange(grain_count, dtype=np.int64), sizes)
+        # Start each grain at its medoid reference, as grain_mean_orientation
+        # does; a reference outside the grain falls back to its first member.
+        references = np.array(
+            [grain.reference_orientation_index for grain in self.grains], dtype=np.int64
+        )
+        inside = self.labels[references] == np.arange(grain_count)
+        first = np.array([grain.member_indices[0] for grain in self.grains], dtype=np.int64)
+        starts = quaternions[np.where(inside, references, first)]
+        for key in np.unique(keys).tolist():
+            chosen = np.flatnonzero(keys == key)
+            local = np.full(grain_count, -1, dtype=np.int64)
+            local[chosen] = np.arange(chosen.size)
+            in_group = local[owners] >= 0
+            symmetry = contexts[int(chosen[0])][0]
+            means[chosen] = _batched_branch_means(
+                quaternions,
+                members[in_group],
+                local[owners[in_group]],
+                chosen.size,
+                starts[chosen],
+                _operator_quaternions(_symmetry_operators_or_identity(symmetry)),
+            )
+        return means, contexts, keys
 
     def grain_orientation_spread_deg(self) -> dict[int, float]:
-        """Grain Orientation Spread (GOS): mean deviation of members from the grain mean."""
+        """Grain Orientation Spread (GOS): mean deviation of members from the grain mean.
 
-        spreads: dict[int, float] = {}
-        for grain in self.grains:
-            member_set = self.crystal_map._same_phase_members(
-                grain.member_indices, symmetry_aware=self.symmetry_aware
+        A member's deviation is its disorientation from the grain mean under the
+        grain's phase symmetry, or the plain rotation angle when the
+        segmentation is not symmetry-aware. All grains are evaluated in one
+        batched pass.
+        """
+
+        if not self.grains:
+            return {}
+        means, contexts, keys = self._batched_grain_means()
+        quaternions = np.asarray(self.crystal_map.orientations.quaternions, dtype=np.float64)
+        sizes = np.array([grain.size for grain in self.grains], dtype=np.int64)
+        members = np.concatenate([grain.member_indices for grain in self.grains])
+        owners = np.repeat(np.arange(len(self.grains), dtype=np.int64), sizes)
+        relative = quaternions_multiply(
+            quaternions[members] * np.array([1.0, -1.0, -1.0, -1.0]),
+            _canonical_quaternions(means)[owners],
+        )
+        deviations = np.empty(members.size, dtype=np.float64)
+        for key in np.unique(keys).tolist():
+            in_group = keys[owners] == key
+            symmetry = contexts[int(np.flatnonzero(keys == key)[0])][0]
+            operators = _symmetry_operators_or_identity(symmetry)
+            deviations[in_group] = _reduced_pair_disorientation_angles_from_quaternions(
+                relative[in_group], operators, operators
             )
-            mean = member_set._mean_orientation_from(self._reference_position(grain))
-            angles = member_set.spread_angles_deg(
-                reference=mean,
-                symmetry_aware=self.symmetry_aware,
-            )
-            spreads[grain.grain_id] = float(np.mean(angles))
-        return spreads
+        totals = np.bincount(owners, weights=np.rad2deg(deviations), minlength=len(self.grains))
+        return {
+            grain.grain_id: float(totals[grain.grain_id] / grain.size) for grain in self.grains
+        }
 
     def _broadcast_grain_values_to_points(self, values: dict[int, float]) -> np.ndarray:
         per_point = np.zeros(len(self.crystal_map.orientations), dtype=np.float64)
@@ -2823,10 +3009,6 @@ class CrystalMap:
         neighbor_pairs = self.neighbor_graph(connectivity=resolved_connectivity, order=1).pairs
         neighbor_pairs = neighbor_pairs[self._same_phase_pair_mask(neighbor_pairs)]
         point_count = len(self.orientations)
-        adjacency: dict[int, list[int]] = {index: [] for index in range(point_count)}
-        for left_index, right_index in neighbor_pairs:
-            adjacency[int(left_index)].append(int(right_index))
-            adjacency[int(right_index)].append(int(left_index))
         # Detect spikes in one batched reduction over all boundary edges rather
         # than a separate misorientation call per point. The misorientation
         # angle is symmetric in the pair, so each undirected edge contributes to
@@ -2848,12 +3030,9 @@ class CrystalMap:
         spike_mask = has_neighbor & (min_incident > threshold_deg)
         if not np.any(spike_mask):
             return self
-        for index in np.flatnonzero(spike_mask):
-            neighbor_indices = np.asarray(adjacency[int(index)], dtype=np.int64)
-            neighbor_mean = self._same_phase_members(
-                neighbor_indices, symmetry_aware=symmetry_aware
-            ).mean_orientation()
-            quaternions[int(index)] = neighbor_mean.rotation.quaternion
+        quaternions[spike_mask] = self._spike_replacements(
+            neighbor_pairs, spike_mask, symmetry_aware=symmetry_aware
+        )
         orientations = OrientationSet.from_quaternions(
             quaternions,
             crystal_frame=self.orientations.crystal_frame,
@@ -2878,6 +3057,63 @@ class CrystalMap:
             properties=cast("Mapping[str, np.ndarray]", self.properties) or None,
             provenance=self.provenance,
         )
+
+    def _spike_replacements(
+        self, neighbor_pairs: np.ndarray, spike_mask: np.ndarray, *, symmetry_aware: bool
+    ) -> np.ndarray:
+        """Mean of each spike's neighbours, all spikes in one batched iteration.
+
+        Each spike's neighbour list is in neighbour-pair order, as a per-point
+        adjacency list built from ``neighbor_pairs`` would hold it, so the mean
+        starts at the same first neighbour and uses that neighbour's phase, as
+        ``_same_phase_members(neighbours).mean_orientation()`` does. Means are
+        taken over the original orientations, never over replaced spikes.
+        """
+
+        pair_order = np.arange(neighbor_pairs.shape[0], dtype=np.int64)
+        sources = np.concatenate([neighbor_pairs[:, 0], neighbor_pairs[:, 1]])
+        targets = np.concatenate([neighbor_pairs[:, 1], neighbor_pairs[:, 0]])
+        ranks = np.concatenate([pair_order, pair_order])
+        keep = spike_mask[sources]
+        sources, targets, ranks = sources[keep], targets[keep], ranks[keep]
+        order = np.lexsort((ranks, sources))
+        sources, targets = sources[order], targets[order]
+        spikes = np.flatnonzero(spike_mask)
+        local = np.full(spike_mask.size, -1, dtype=np.int64)
+        local[spikes] = np.arange(spikes.size)
+        groups = local[sources]
+        first_rows = np.flatnonzero(np.r_[True, groups[1:] != groups[:-1]])
+        first_neighbours = targets[first_rows]
+        quaternions = np.asarray(self.orientations.quaternions, dtype=np.float64)
+
+        keys = np.zeros(spikes.size, dtype=np.int64)
+        symmetries: dict[int, SymmetrySpec | None] = {0: None}
+        phase_ids = self.phase_id_array
+        if symmetry_aware:
+            symmetries[0] = self.orientations.symmetry
+            if self.phase_entries and phase_ids is not None:
+                keys = np.asarray(phase_ids[first_neighbours], dtype=np.int64)
+                lookup = self._phase_entry_by_id()
+                for key in np.unique(keys).tolist():
+                    entry = lookup.get(int(key))
+                    symmetries[int(key)] = (
+                        self.orientations.symmetry if entry is None else entry.symmetry
+                    )
+        means = np.zeros((spikes.size, 4), dtype=np.float64)
+        for key in np.unique(keys).tolist():
+            chosen = np.flatnonzero(keys == key)
+            remap = np.full(spikes.size, -1, dtype=np.int64)
+            remap[chosen] = np.arange(chosen.size)
+            in_group = remap[groups] >= 0
+            means[chosen] = _batched_branch_means(
+                quaternions,
+                targets[in_group],
+                remap[groups[in_group]],
+                chosen.size,
+                quaternions[first_neighbours[chosen]],
+                _operator_quaternions(_symmetry_operators_or_identity(symmetries[int(key)])),
+            )
+        return _canonical_quaternions(means)
 
     def _same_phase_members(
         self, indices: np.ndarray, *, symmetry_aware: bool

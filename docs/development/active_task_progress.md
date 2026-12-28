@@ -16,6 +16,22 @@ Plan: T1 EBSD (this session), T2 core orientation, T3 OR and reconstruction, T4 
 T5 diffraction and TEM, T6 adapters and app services. Each fix lands with a test that fails on the
 previous code; each optimization lands with a reference-equivalence test.
 
+### T1 session 2 (2026-12-28, Claude, in progress)
+
+Plan: batch per-grain means/GOS and spike replacement (the remaining per-grain Python loops at
+10^6 points), review the OH5 reader, then start T2 (core orientation conventions).
+
+- Done: `_batched_branch_means` (module helper in `ebsd/models.py`) runs
+  `OrientationSet.mean_orientation`'s iteration for many member sets at once (blocked branch
+  selection, 4x4 accumulators by `bincount`, per-set convergence freeze). Used by
+  `grain_mean_orientations`, `grain_orientation_spread_deg` and `remove_wild_spikes`
+  (`_spike_replacements`, neighbour order and first-neighbour phase as before).
+- Evidence (1,000,000 points, synthetic benchmark): means 6.2 -> 2.1 s, GOS 11.6 -> 2.2 s,
+  spikes 17.0 -> 3.2 s. New equivalence tests (16 cases) compare against the scalar methods and
+  also pass on the previous code; EBSD/app/GND/parent/scan/hex/worked-example lane 554 passed.
+- Test note: a rebuilt map renormalizes quaternions, so "changed point" detection compares by
+  angle, not bit for bit.
+
 ### T1 step 1: EBSD hot spots and three accuracy bugs (base `18121a1`)
 
 - New `scripts/benchmark_ebsd_performance.py` (seeded Voronoi CTF or a measured CTF; JSON

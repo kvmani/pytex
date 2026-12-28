@@ -101,6 +101,12 @@ Performance only; results are unchanged except where noted.
   10,000-point map with identical labels and references.
 - `majority_smoothed` counts every vote in one sorted pass, reproducing the
   point-by-point rule exactly.
+- `grain_mean_orientations`, `grain_orientation_spread_deg` and
+  `remove_wild_spikes` run the mean iteration for every grain (or every spike's
+  neighbourhood) of a phase at once, with each set following its own iteration
+  and stopping rule. On a 1,000,000-point map: grain means 6.2 to 2.1 s, GOS
+  11.6 to 2.2 s, spike removal 17.0 to 3.2 s; agreement with the per-grain and
+  per-spike methods to 1e-7 degrees.
 - Grain medoids of grains with stray members use the single-branch product for
   core pairs and the symmetry search only for rows touching an outlier; the
   totals agree with the full search to 1e-6 radians. Symmetry-operator

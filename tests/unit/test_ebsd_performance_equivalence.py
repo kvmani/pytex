@@ -237,3 +237,71 @@ def test_majority_smoothed_matches_point_by_point_vote(
     np.testing.assert_array_equal(
         smoothed.labels, np.unique(expected, return_inverse=True)[1]
     )
+
+
+def _angle_between_deg(first, second) -> float:
+    pair = OrientationSet.from_quaternions(
+        np.stack([first.rotation.quaternion, second.rotation.quaternion]),
+        crystal_frame=first.crystal_frame,
+        specimen_frame=first.specimen_frame,
+        symmetry=first.symmetry,
+    )
+    return float(pair.spread_angles_deg(reference=second)[0])
+
+
+@pytest.mark.parametrize("seed", range(4))
+@pytest.mark.parametrize("symmetry_aware", [True, False])
+def test_batched_grain_means_and_gos_match_the_per_grain_methods(
+    seed: int, symmetry_aware: bool
+) -> None:
+    crystal_map = noisy_grain_map(seed + 60, noise=0.1, two_phase=seed % 2 == 0)
+    segmentation = crystal_map.segment_grains(
+        max_misorientation_deg=5.0, symmetry_aware=symmetry_aware
+    ).merge_small_grains(min_size=5)
+    means = segmentation.grain_mean_orientations()
+    spreads = segmentation.grain_orientation_spread_deg()
+    for grain in segmentation.grains:
+        expected = segmentation.grain_mean_orientation(grain)
+        mean = means[grain.grain_id]
+        assert mean.symmetry is expected.symmetry
+        assert mean.phase is expected.phase
+        assert _angle_between_deg(mean, expected) < 1e-7
+        members = crystal_map._same_phase_members(
+            grain.member_indices, symmetry_aware=symmetry_aware
+        )
+        scalar_gos = float(
+            np.mean(members.spread_angles_deg(reference=expected, symmetry_aware=symmetry_aware))
+        )
+        assert spreads[grain.grain_id] == pytest.approx(scalar_gos, abs=1e-8)
+
+
+@pytest.mark.parametrize("seed", range(4))
+@pytest.mark.parametrize("symmetry_aware", [True, False])
+def test_batched_spike_replacement_matches_the_per_spike_mean(
+    seed: int, symmetry_aware: bool
+) -> None:
+    crystal_map = noisy_grain_map(seed + 80, noise=0.08, two_phase=seed % 2 == 1)
+    cleaned = crystal_map.remove_wild_spikes(threshold_deg=5.0, symmetry_aware=symmetry_aware)
+    # Spike removal's natural neighbourhood on a square grid is 8-connected.
+    pairs = crystal_map.neighbor_pairs(connectivity=8)
+    pairs = pairs[crystal_map._same_phase_pair_mask(pairs)]
+    neighbours: list[list[int]] = [[] for _ in range(len(crystal_map.orientations))]
+    for left, right in pairs.tolist():
+        neighbours[left].append(right)
+        neighbours[right].append(left)
+    # Rebuilding the map renormalizes every quaternion, so compare by angle,
+    # not bit for bit; a replaced spike moved by more than the threshold.
+    overlap = np.abs(
+        np.sum(cleaned.orientations.quaternions * crystal_map.orientations.quaternions, axis=1)
+    )
+    changed = np.flatnonzero(overlap < 1.0 - 1e-9)
+    assert changed.size > 0
+    for index in changed.tolist():
+        expected = crystal_map._same_phase_members(
+            np.asarray(neighbours[index]), symmetry_aware=symmetry_aware
+        ).mean_orientation()
+        np.testing.assert_allclose(
+            np.abs(cleaned.orientations.quaternions[index] @ expected.rotation.quaternion),
+            1.0,
+            atol=1e-12,
+        )
