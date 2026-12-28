@@ -6,6 +6,7 @@ import pytest
 from pytex import (
     FrameDomain,
     Handedness,
+    Misorientation,
     Orientation,
     OrientationSet,
     ReferenceFrame,
@@ -494,3 +495,62 @@ def test_trimed_medoid_keeps_the_lowest_index_among_exact_ties(
     assert expected < mirror
     monkeypatch.setattr(orientation_module, "_TRIMED_MIN_COUNT", 2)
     assert _disorientation_medoid_index(members) == expected
+
+
+def _exchange_reduced(quaternion: np.ndarray, symmetry: SymmetrySpec) -> Misorientation:
+    return Misorientation(
+        rotation=Rotation(quaternion), left_symmetry=symmetry, right_symmetry=symmetry
+    ).disorientation(grain_exchange=True)
+
+
+@pytest.mark.parametrize(
+    ("point_group", "azimuth_limit_deg"),
+    [("m-3m", None), ("6/mmm", 30.0), ("4/mmm", 45.0), ("mmm", 90.0)],
+)
+def test_grain_exchange_puts_the_axis_in_the_conventional_sector(
+    point_group: str, azimuth_limit_deg: float | None
+) -> None:
+    """With grain exchange the axis lies in the textbook sector and m, m^-1 agree."""
+
+    crystal, _ = _frames()
+    symmetry = SymmetrySpec.from_point_group(point_group, reference_frame=crystal)
+    rng = np.random.default_rng(17)
+    for quaternion in _haar_uniform_quaternions(150, rng):
+        reduced = _exchange_reduced(quaternion, symmetry)
+        inverse = _exchange_reduced(quaternion * np.array([1.0, -1.0, -1.0, -1.0]), symmetry)
+        np.testing.assert_allclose(
+            reduced.rotation.quaternion, inverse.rotation.quaternion, atol=1e-9
+        )
+        plain = Misorientation(
+            rotation=Rotation(quaternion), left_symmetry=symmetry, right_symmetry=symmetry
+        ).disorientation()
+        assert reduced.angle_deg == pytest.approx(plain.angle_deg, abs=1e-9)
+        _, x, y, z = reduced.rotation.quaternion
+        if azimuth_limit_deg is None:
+            assert x >= y - 1e-9 and y >= z - 1e-9 and z >= -1e-9
+        else:
+            assert z >= -1e-9
+            assert -1e-9 <= np.degrees(np.arctan2(y, x)) <= azimuth_limit_deg + 1e-9
+
+
+def test_grain_exchange_reports_sigma3_about_111() -> None:
+    """60 degrees about [1 1 -1] is the Sigma-3 twin; the reported axis is [111]."""
+
+    crystal, _ = _frames()
+    symmetry = SymmetrySpec.from_point_group("m-3m", reference_frame=crystal)
+    axis = np.array([1.0, 1.0, -1.0]) / np.sqrt(3.0)
+    twin = quaternions_from_axes_angles(axis[None, :], np.deg2rad([60.0]))[0]
+    reduced = _exchange_reduced(twin, symmetry)
+    assert reduced.angle_deg == pytest.approx(60.0, abs=1e-9)
+    np.testing.assert_allclose(reduced.rotation.axis, np.full(3, 1.0 / np.sqrt(3.0)), atol=1e-9)
+
+
+def test_grain_exchange_is_refused_for_an_interphase_misorientation() -> None:
+    crystal, _ = _frames()
+    misorientation = Misorientation(
+        rotation=Rotation(np.array([1.0, 0.0, 0.0, 0.0])),
+        left_symmetry=SymmetrySpec.from_point_group("m-3m", reference_frame=crystal),
+        right_symmetry=SymmetrySpec.from_point_group("6/mmm", reference_frame=crystal),
+    )
+    with pytest.raises(ValueError, match="grain_exchange"):
+        misorientation.disorientation(grain_exchange=True)

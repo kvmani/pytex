@@ -2712,7 +2712,7 @@ class Misorientation:
 
         return self.rotation.angle_deg
 
-    def disorientation(self) -> Misorientation:
+    def disorientation(self, *, grain_exchange: bool = False) -> Misorientation:
         """The symmetry-reduced representative of this misorientation.
 
         Purpose
@@ -2731,11 +2731,37 @@ class Misorientation:
         equal-angle ties picks a deterministic representative rather than one
         decided by floating-point noise.
 
+        Parameters
+        ----------
+        grain_exchange : bool
+            Also reduce by exchanging the two crystals, ``m -> m^-1``, which
+            is a symmetry of a boundary between two grains of the same phase
+            (the "grain exchange" or "switching" symmetry of Grimmer and of
+            Morawiec; MTEX's ``antipodal`` misorientations). Only allowed when
+            both sides carry the same symmetry. The angle is unchanged, and
+            ``m`` and ``m^-1`` give the same representative. The axis lands in
+            the conventional sector, half the size of the default one: for
+            cubic-cubic the standard triangle, ``u >= v >= w >= 0``
+            (Mackenzie's zone); for hexagonal, tetragonal and orthorhombic
+            groups ``z >= 0`` with the azimuth in ``[0, 30]``, ``[0, 45]`` and
+            ``[0, 90]`` degrees. Trigonal and lower groups keep the canonical
+            key order (largest ``x``, then ``y``, then ``z``), which does not
+            force ``z >= 0``. The returned rotation may then map the second
+            crystal to the first, so use it to *report* a boundary, not to
+            transform one orientation into the other.
+
         Returns
         -------
         Misorientation
             The reduced representative, carrying the same symmetry groups. For
             cubic-cubic symmetry its angle never exceeds 62.8 degrees.
+
+        Notes
+        -----
+        Without ``grain_exchange`` the representative is reduced by the two
+        crystal symmetries only, so its axis ranges over twice the
+        conventional sector (for cubic-cubic, the standard triangle and its
+        ``w < 0`` mirror), and ``m`` and ``m^-1`` may report different axes.
         """
 
         left_operators = (
@@ -2748,23 +2774,28 @@ class Misorientation:
             if self.right_symmetry is not None
             else np.eye(3, dtype=np.float64)[None, :, :]
         )
-        base = self.as_matrix()
-        candidates = np.stack(
-            [
-                left_operator @ base @ right_operator.T
-                for left_operator in left_operators
-                for right_operator in right_operators
-            ],
-            axis=0,
-        )
-        quaternions = np.stack(
-            [matrix_to_quaternion(candidate) for candidate in candidates],
-            axis=0,
-        )
-        keys = [
-            _exact_fundamental_region_key_from_quaternion(quaternion) for quaternion in quaternions
-        ]
-        index = int(min(range(len(keys)), key=keys.__getitem__))
+        if grain_exchange and self.left_symmetry != self.right_symmetry:
+            raise ValueError(
+                "grain_exchange requires the same symmetry on both sides; an interphase "
+                "misorientation has no exchange symmetry."
+            )
+        bases = [self.as_matrix()]
+        if grain_exchange:
+            bases.append(bases[0].T)
+        # Every S_l . m . S_r^T at once, ordered (base, left, right) as the
+        # nested enumeration was, so equal keys still resolve to the same member.
+        candidates = np.einsum(
+            "lij,bjk,rmk->blrim", left_operators, np.stack(bases), right_operators
+        ).reshape(-1, 3, 3)
+        quaternions = matrices_to_quaternions(candidates)
+        # The canonical fundamental-region key of every candidate, the batched
+        # form of _exact_fundamental_region_key_from_quaternion; a stable sort
+        # keeps the first of equal keys, as min() over the tuples did.
+        canonical = quaternions / np.linalg.norm(quaternions, axis=1, keepdims=True)
+        canonical = np.where(canonical[:, :1] < 0.0, -canonical, canonical)
+        canonical = canonical / np.linalg.norm(canonical, axis=1, keepdims=True)
+        keys = -np.round(canonical, decimals=12)
+        index = int(np.lexsort((keys[:, 3], keys[:, 2], keys[:, 1], keys[:, 0]))[0])
         return Misorientation(
             rotation=Rotation(quaternions[index]),
             left_symmetry=self.left_symmetry,

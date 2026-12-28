@@ -13,6 +13,13 @@ downstream analyses depend on them.
 
 ### Added
 
+- `Misorientation.disorientation(grain_exchange=True)` also reduces by exchanging
+  the two crystals (`m -> m^-1`), the symmetry of a boundary between grains of
+  one phase. The axis then lies in the conventional sector (the standard
+  triangle `u >= v >= w >= 0` for cubic; `z >= 0` with azimuth in [0, 30],
+  [0, 45], [0, 90] degrees for hexagonal, tetragonal, orthorhombic), and `m` and
+  `m^-1` report the same axis. The default reduction, by crystal symmetry only,
+  is unchanged and its doubled axis sector is now documented.
 - `scripts/benchmark_ebsd_performance.py` times every EBSD workflow step on a
   seeded synthetic Voronoi map or a measured CTF, writes JSON and compares two
   runs, so a performance change is judged by measurement.
@@ -120,6 +127,9 @@ Performance only; results are unchanged except where noted.
   4,096 members: 20,000 members 0.70 to 0.13 s, 1,000,000 members (a
   single-crystal map) about 30 minutes to 52 s, with the same index and the
   same lowest-index tie rule.
+- `Misorientation.disorientation` builds and keys all symmetry candidates in one
+  batched pass, 29 times faster, with the same representative (agreement to
+  2.2e-16 on 520 misorientations across five point groups).
 - Grain medoids of grains with stray members use the single-branch product for
   core pairs and the symmetry search only for rows touching an outlier; the
   totals agree with the full search to 1e-6 radians. Symmetry-operator

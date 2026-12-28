@@ -16,6 +16,26 @@ Plan: T1 EBSD (this session), T2 core orientation, T3 OR and reconstruction, T4 
 T5 diffraction and TEM, T6 adapters and app services. Each fix lands with a test that fails on the
 previous code; each optimization lands with a reference-equivalence test.
 
+### T2 step 2 (2026-12-28, Claude): disorientation axis convention and speed
+
+- Probe: 300 random misorientations per group. `disorientation()` reduces by both crystal
+  symmetries only (no grain exchange), so ~50% of axes fall outside the conventional sector:
+  cubic axes with w < 0 (outside the standard triangle), and z < 0 for hexagonal, tetragonal,
+  orthorhombic; `m` and `m^-1` reported different axes. Literature (Mackenzie; Grimmer;
+  Morawiec) and MTEX antipodal boundary misorientations include the exchange symmetry.
+- Decision: not a silent default change (the returned rotation's direction A->B matters to
+  OR/transformation code). Added opt-in `grain_exchange=True` (same symmetry required) and
+  documented the default's doubled sector. With exchange: 0 axes outside the sector for
+  m-3m, 432, 6/mmm, 622, 4/mmm, mmm; inverse agreement for every group; angle unchanged to 1e-13.
+  Trigonal and triclinic keep the key order (largest x first), documented, not forced to z >= 0.
+- Speed: candidates and keys batched (einsum + `matrices_to_quaternions` + lexsort): 9.9 s ->
+  0.34 s on 520 misorientations; representative identical (max difference 2.2e-16).
+- Tests: 6 new (sectors, inverse, Sigma-3 about [1 1 -1] reports [111], interphase refusal);
+  orientation/misorientation/CSL/OR/transformation/variant/parent/texture/worked-example lane
+  822 passed. Ruff, mypy clean.
+- Open for T6/T3: the workbench and EBSD boundary reports could use `grain_exchange=True` when
+  both grains share a phase; not changed here.
+
 ### T2 step 1 (2026-12-28, Claude): order-independent `mean_orientation`
 
 - Probe: 60-member clusters with 10% random strays on scrambled branches; six reorderings each.
