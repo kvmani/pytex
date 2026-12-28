@@ -5,6 +5,29 @@ current enough that work can resume after an interrupted agent session without r
 history. Governed by the cardinal rule in `AGENTS.md`: ledger plus commit-and-push to `main`
 after every substantial increment.
 
+## Independent PyTex codebase review (2026-12-28, Codex; active)
+
+Goal. Independently audit the latest `main` after the six-tranche review for research and
+teaching correctness, repair demonstrated defects, and rank remaining improvements.
+
+Plan. Establish the full Python baseline, then challenge crystallographic settings and public
+exchange, diffraction inputs and family construction, EBSD and OR/parent reconstruction,
+texture normalization and harmonic projection, and the workbench and installed distribution.
+Use analytic or independent reference expectations for numerical checks. Record test failures,
+limits, and any outstanding measured validation before advancing the corresponding claims.
+
+Starting point. `5960106f7582b89396128822ae22a8af015ef308`, independently matched to
+`kvmani/pytex` `main` with a clean checkout and one worktree. No concurrent writer was found.
+
+1. Canonical JSON symmetry exchange. A reflection with mirror normal parallel to `b` lost
+   that normal after saving a phase because the proper subgroup is the identity in either
+   setting. Preserve the Cartesian setting rotation explicitly and recover compatible named
+   settings in older payloads. Older exports of unnamed settings need the source structure.
+   Three new analytic mirror cases failed on the previous code. The JSON, point-group settings
+   and foundation exchange lane passed all 150 tests with the fix. The full Python lane was
+   started at the review baseline and is still running. Next, verify workbench handling of the
+   three monoclinic unique axes and the XRDML per-point exposure defect.
+
 ## Code review and EBSD performance program (2026-12-27, Claude; T1-T6 complete on 2026-12-28)
 
 Owner request: a thorough multi-session review of the major components for accuracy and

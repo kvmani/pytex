@@ -4,6 +4,7 @@ import warnings
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 from pytex import (
     JSON_CONTRACT_SCHEMA_VERSION,
@@ -274,6 +275,38 @@ def test_diffraction_json_contract_round_trip(tmp_path: Path) -> None:
     write_json_contract(saed, output)
     restored = read_json_contract(output)
     assert to_json_contract(restored) == to_json_contract(saed)
+
+
+@pytest.mark.parametrize("named_setting", [False, True])
+def test_json_phase_preserves_the_mirror_normal(tmp_path: Path, named_setting: bool) -> None:
+    crystal, _, _, _, _ = _core_context()
+    # A quarter turn about x takes the canonical mirror normal z onto -y.
+    # The proper subgroup is trivial in either setting, so it cannot encode this.
+    quarter_turn = [[1, 0, 0], [0, 0, -1], [0, 1, 0]]
+    symmetry = SymmetrySpec.from_point_group(
+        "1m1" if named_setting else "m",
+        reference_frame=crystal,
+        setting_rotation=None if named_setting else quarter_turn,
+    )
+    lattice = Lattice(4, 5, 6, 90, 105, 90, crystal_frame=crystal)
+    phase = Phase(name="b-unique mirror", lattice=lattice, symmetry=symmetry, crystal_frame=crystal)
+    recovered = read_json_contract(write_json_contract(phase, tmp_path / "phase.json"))
+
+    direction = np.array([0, 1, 0])
+    np.testing.assert_allclose(
+        recovered.symmetry.family_vectors(direction), [direction, -direction], atol=1e-12
+    )
+    np.testing.assert_allclose(recovered.symmetry.setting, symmetry.setting)
+
+
+def test_legacy_json_recovers_named_mirror_but_keeps_bare_mirror_canonical() -> None:
+    for symbol, normal in [("1m1", [0, 1, 0]), ("m", [0, 0, 1])]:
+        payload = to_json_contract(SymmetrySpec.from_point_group(symbol))
+        payload.pop("setting_rotation", None)
+        recovered = from_json_contract(payload)
+        np.testing.assert_allclose(
+            recovered.family_vectors(normal), [normal, -np.asarray(normal)], atol=1e-12
+        )
 
 
 def test_fixture_loaded_phase_round_trips_via_json_contract() -> None:

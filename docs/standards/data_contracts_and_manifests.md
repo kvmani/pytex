@@ -58,6 +58,13 @@ Stable manifests must describe scientific semantics explicitly enough that downs
 
 The same rule applies to major stable JSON output contracts: they must preserve enough scientific semantics for reconstruction and downstream interpretation without hidden side channels.
 
+The `pytex.core.symmetry_spec` object stores `setting_rotation` as a proper Cartesian rotation
+from the base setting, or `null` for the base setting. This applies to standalone symmetries
+and symmetries nested in phases and derived outputs. For an older payload missing this field,
+the reader can recover a named setting when its proper operators agree with those of the
+symbol. Regenerate older exports of unnamed settings from the source structure to recover all
+symmetry operations. A proper subgroup alone cannot fix the direction of a mirror plane.
+
 ## Manifest Family Roadmap
 
 The repo now treats the following manifest families as first-class roadmap items:

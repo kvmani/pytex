@@ -386,21 +386,42 @@ def _serialize_symmetry(symmetry: SymmetrySpec) -> dict[str, Any]:
         if symmetry.reference_frame is None
         else _serialize_reference_frame(symmetry.reference_frame),
         "operators": _as_float_list(symmetry.operators),
+        "setting_rotation": None
+        if symmetry.setting_rotation is None
+        else _as_float_list(symmetry.setting_rotation),
         "provenance": _serialize_provenance(symmetry.provenance),
     }
 
 
 def _deserialize_symmetry(payload: dict[str, Any]) -> SymmetrySpec:
     _require_schema(payload, "pytex.core.symmetry_spec")
+    point_group = payload["point_group"]
+    operators = np.asarray(payload["operators"], dtype=np.float64)
+    setting = payload.get("setting_rotation")
+    if "setting_rotation" not in payload:
+        # A legacy named setting is recoverable if its stored rotations agree.
+        # A general setting cannot be inferred from the proper subgroup alone.
+        try:
+            named = SymmetrySpec.from_point_group(point_group)
+        except ValueError:
+            pass  # Discretized specimen symmetries need no crystallographic setting.
+        else:
+            if (
+                named.setting_rotation is not None
+                and operators.shape == named.operators.shape
+                and np.allclose(operators, named.operators, rtol=0.0, atol=1e-8)
+            ):
+                setting = named.setting_rotation
     return SymmetrySpec(
         name=payload["name"],
-        point_group=payload["point_group"],
-        operators=np.asarray(payload["operators"], dtype=np.float64),
+        point_group=point_group,
+        operators=operators,
         specimen_symmetry=payload.get("specimen_symmetry"),
         reference_frame=None
         if payload.get("reference_frame") is None
         else _deserialize_reference_frame(payload["reference_frame"]),
         provenance=_deserialize_provenance(payload.get("provenance")),
+        setting_rotation=None if setting is None else np.asarray(setting, dtype=np.float64),
     )
 
 
