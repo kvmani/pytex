@@ -148,8 +148,8 @@ from pytex.diffraction.xrd_instrument import InstrumentBroadening
 from pytex.diffraction.xrd_measurement import MeasuredPowderPattern
 from pytex.diffraction.xrd_peaks import (
     PeakTable,
+    _pseudo_voigt_values,
     detect_and_fit_peaks,
-    pseudo_voigt_profile,
 )
 
 LATTICE_PARAMETER_SCHEMA = "pytex.diffraction.lattice_parameter_result"
@@ -1567,29 +1567,53 @@ def determine_lattice_parameters_le_bail(
             float(spec.kalpha2_relative_intensity),
         )
 
+    # The axis is strictly increasing (MeasuredPowderPattern enforces it), so
+    # the points within eight widths of a centre form one contiguous run. Every
+    # run is located at once by bisection with a margin, and the exact test
+    # ``|x - centre| <= 8 width`` is then applied to the runs alone: the same
+    # points as testing the whole scan per reflection, which dominated the cost
+    # of every model evaluation. All runs are evaluated in one array operation
+    # through the arithmetic of ``pseudo_voigt_profile``, and the K-alpha1 lines
+    # are added before the K-alpha2 partners, the order of the per-reflection
+    # loop this replaces.
     def _accumulate(
-        stack: np.ndarray, index: int, centre: float, width: float, eta: float, scale: float
+        stack: np.ndarray, centres: np.ndarray, widths: np.ndarray, eta: float, scale: float
     ) -> None:
-        near = np.abs(axis - centre) <= 8.0 * width
-        if not np.any(near):
+        if not np.isfinite(eta) or not 0.0 <= eta <= 1.0:
+            raise ValueError("pseudo_voigt_profile requires eta in [0, 1].")
+        valid = np.isfinite(centres)
+        safe_centres = np.where(valid, centres, 0.0)
+        reach = 8.0 * widths
+        margin = 1.0e-9 * (np.abs(safe_centres) + reach + 1.0)
+        starts = np.searchsorted(axis, safe_centres - reach - margin, side="left")
+        stops = np.searchsorted(axis, safe_centres + reach + margin, side="right")
+        counts = np.where(valid, np.maximum(stops - starts, 0), 0)
+        total = int(counts.sum())
+        if total == 0:
             return
-        stack[index, near] += scale * pseudo_voigt_profile(
-            axis[near], centre_deg=centre, fwhm_deg=width, eta=eta
+        rows = np.repeat(np.arange(centres.size), counts)
+        run_offsets = np.arange(total) - np.repeat(np.cumsum(counts) - counts, counts)
+        columns = np.repeat(starts, counts) + run_offsets
+        row_centres = safe_centres[rows]
+        row_reach = reach[rows]
+        near = np.abs(axis[columns] - row_centres) <= row_reach
+        rows, columns = rows[near], columns[near]
+        stack[rows, columns] += scale * _pseudo_voigt_values(
+            axis[columns], row_centres[near], widths[rows], eta
         )
 
     def profiles(parameters: np.ndarray) -> np.ndarray:
         angles, widths, eta = positions_and_shapes(parameters)
         stack = np.zeros((angles.size, axis.size), dtype=np.float64)
-        for index, (centre, width) in enumerate(zip(angles, widths, strict=True)):
-            if not np.isfinite(centre):
-                continue
-            _accumulate(stack, index, float(centre), float(width), eta, 1.0)
-            if doublet is not None:
-                ratio, relative = doublet
-                argument = ratio * np.sin(np.deg2rad(0.5 * float(centre)))
-                if abs(argument) <= 1.0:
-                    partner = float(np.rad2deg(2.0 * np.arcsin(argument)))
-                    _accumulate(stack, index, partner, float(width), eta, relative)
+        _accumulate(stack, angles, widths, eta, 1.0)
+        if doublet is not None:
+            ratio, relative = doublet
+            with np.errstate(invalid="ignore"):
+                argument = ratio * np.sin(np.deg2rad(0.5 * angles))
+            reachable = np.isfinite(angles) & (np.abs(argument) <= 1.0)
+            partners = np.full(angles.shape, np.nan)
+            partners[reachable] = np.rad2deg(2.0 * np.arcsin(argument[reachable]))
+            _accumulate(stack, partners, widths, eta, relative)
         # Normalize each reflection's profile to unit sum over the measured
         # points. This makes the extracted quantity the *integrated* intensity,
         # which is what the Le Bail partition actually computes: the partition

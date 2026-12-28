@@ -13,6 +13,10 @@ downstream analyses depend on them.
 
 ### Added
 
+- `SymmetrySpec.point_group_operators`, every operation of the point group
+  (rotations and improper operations), and `SymmetrySpec.family_vectors`, the
+  point-group orbit of a direction. `operators` and `equivalent_vectors` keep
+  their meaning, the rotation group and its orbit.
 - `Misorientation.disorientation(grain_exchange=True)` also reduces by exchanging
   the two crystals (`m -> m^-1`), the symmetry of a boundary between grains of
   one phase. The axis then lies in the conventional sector (the standard
@@ -33,6 +37,18 @@ downstream analyses depend on them.
 
 ### Fixed
 
+- Families of planes, directions, poles and reflections were orbits under the
+  crystal's rotations only, which is half the family for the ten point groups
+  with mirrors and no centre of symmetry (`m`, `mm2`, `4mm`, `-4`, `-42m`,
+  `3m`, `-6`, `6mm`, `-6m2`, `-43m`: sphalerite, wurtzite, tetragonal
+  BaTiO3). A `{120}` pole figure of a `-43m` crystal plotted half the poles a
+  diffractometer measures; powder lines listed `{024}` of GaAs as two families
+  of twelve at one angle, which indexing then reported as an unobserved line;
+  Kikuchi map band counts and Kearns and fibre families were short the same
+  way. Families are now point-group orbits (International Tables; MTEX's
+  `symmetrise`), equal for a reflection to the Laue-class family. With sense
+  (`antipodal=False`), a direction family of a centrosymmetric group now
+  includes its inverse (`<123>` of `m-3m` has 48 members, not 24).
 - Harmonic ODF pole figures are exact. `HarmonicODF.invert_pole_figures`,
   `evaluate_pole_density` and the ghost correction's fit check predicted pole
   densities as a kernel-smoothed sum over the Euler quadrature, which is
@@ -209,6 +225,15 @@ downstream analyses depend on them.
 ### Changed
 
 Performance only; results are unchanged except where noted.
+
+- Powder reflection families are formed by applying every operator to every
+  candidate reflection in one array operation instead of one reflection at a
+  time; the same lists, 14-17x faster (Si: 0.98 s to about 0.06 s).
+- The Le Bail lattice-parameter refinement locates each reflection's profile
+  window by bisection on the (strictly increasing) scan and evaluates all
+  windows at once, instead of testing every scan point per reflection per
+  model evaluation. Bit-identical cells and chi-squared; quartz 170 s to
+  62 s, Ti 10.7 s to 3.5 s.
 
 - The harmonic basis's symmetry projection accumulates its mean a block of
   symmetry copies at a time instead of evaluating every copy at once, which

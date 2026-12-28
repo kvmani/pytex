@@ -73,9 +73,13 @@ class KinematicSimulationConfig:
     ``max_excitation_error_inv_angstrom`` is the reflection-selection
     half-width: a reflection is retained when ``|s_g|`` does not exceed it.
     The default (0.05 1/angstrom) keeps every zero-order-Laue-zone reflection
-    within the default ``g`` range at common TEM voltages while excluding
-    higher-order Laue zones. ``foil_thickness_angstrom`` applies the exact
-    plane-parallel ``sinc^2(t s_g)`` finite-thickness intensity factor.
+    within the default ``g`` range at common TEM voltages, and excludes the
+    higher-order Laue zones of zones whose lattice repeat is short. A zone with
+    a long repeat (a high-index zone, or a large or oblique cell) has a first
+    Laue zone within ``1/|t|`` of the origin, and reflections in it that lie
+    this close to the Ewald sphere are retained, as they are excited.
+    ``foil_thickness_angstrom`` applies the exact plane-parallel
+    ``sinc^2(t s_g)`` finite-thickness intensity factor.
     ``relrod_sigma_inv_angstrom`` retains the legacy Lorentzian proxy; the two
     are mutually exclusive and ``None`` disables either damping model.
     ``min_relative_intensity`` removes
@@ -263,7 +267,8 @@ def electron_structure_factors(
 
     Purpose: batch form of the atomic-number electron scattering proxy used
     across the kinematic SAED surface — per site
-    ``occupancy * Z * exp(-B_iso g^2 / 16 pi^2) * exp(2 pi i (hkl . x))``,
+    ``occupancy * Z * exp(-B_iso g^2 / 4) * exp(2 pi i (hkl . x))``, with
+    ``|g| = 1/d`` so that ``exp(-B g^2 / 4) = exp(-B sin^2(theta) / lambda^2)``,
     summed over the unit cell.
 
     Inputs: ``hkl`` shape ``(N, 3)``; ``g_magnitude_inv_angstrom`` shape

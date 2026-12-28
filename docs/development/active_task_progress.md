@@ -5,7 +5,7 @@ current enough that work can resume after an interrupted agent session without r
 history. Governed by the cardinal rule in `AGENTS.md`: ledger plus commit-and-push to `main`
 after every substantial increment.
 
-## Code review and EBSD performance program (2026-12-27, Claude; T1-T4 complete on 2026-12-28; T5-T6 open)
+## Code review and EBSD performance program (2026-12-27, Claude; T1-T5 complete on 2026-12-28; T6 open)
 
 Owner request: a thorough multi-session review of the major components for accuracy and
 consistency, bugs fixed, EBSD performance improved, with tranche tracking and a concise summary
@@ -15,6 +15,34 @@ report. The tranches, weights, checklist and coverage live in
 Plan: T1 EBSD (this session), T2 core orientation, T3 OR and reconstruction, T4 texture,
 T5 diffraction and TEM, T6 adapters and app services. Each fix lands with a test that fails on the
 previous code; each optimization lands with a reference-equivalence test.
+
+### T5 diffraction and TEM (2026-12-28, Claude; complete)
+
+Goal: review `pytex.diffraction` and `pytex.tem` (XRD geometry, structure factors and intensities,
+scattering factors, electron wavelength, SAED / CBED / HOLZ, Kikuchi, dynamical theory and
+multislice, stage geometry and TEM indexing) for accuracy and consistency, and time the hot paths.
+Plan: (1) independent physics checks against reference values (Bragg geometry for every lattice
+system, extinction rules, structure factors, scattering factors, relativistic wavelength, powder
+intensities, extinction distances); (2) conventions (reciprocal basis, zone-axis geometry, camera
+constant, Kikuchi pattern centre, stage tilt order); (3) timings of pattern generation, Kikuchi
+simulation, multislice. Each fix lands with a test that fails on the previous code.
+- Step 1 (this commit; T5 complete):
+  - Physics checked against references, no defect: powder intensities equal pymatgen for 8
+    structures; Bearden wavelengths; Debye-Waller convention in 5 places; aberration, Scherrer,
+    Williamson-Hall and extrapolation formulas; Reuss and Kroner DECs (closed forms, Fe);
+    wavelength and interaction constant (Kirkland); extinction distances (Williams and Carter,
+    1-5 %); SAED and Kikuchi geometry exact. Dynamical, multislice, HOLZ and TEM navigation are
+    pinned by existing invariant tests.
+  - Defect fixed: families were rotation orbits; half the family for the 10 point groups with
+    mirrors and no centre. `SymmetrySpec.point_group_operators` / `family_vectors`; routed through
+    Miller families, powder families, pole figures (kernel, harmonic, app), Kikuchi band counts,
+    Kearns, fibres. Tests `test_point_group_families.py`, `test_xrd_powder_families.py`.
+  - Speed: powder families vectorized (identical, 14-18x); Le Bail windows bisected
+    (bit-identical, quartz 170 s to 61 s).
+  - Docstrings corrected: SAED Debye-Waller, HOLZ selection claim.
+  - Evidence: families lane 2,114 passed (72 files); diffraction/TEM lane 1,209 passed, 2 skipped
+    (45 files, 264 s; the 41-file baseline took 580 s before the changes).
+  - Next: T6 adapters, readers and app consistency.
 
 ### T4 texture (2026-12-28, Claude; complete)
 

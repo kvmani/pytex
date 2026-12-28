@@ -405,9 +405,11 @@ def _symmetry_equivalent_indices(
         if reciprocal
         else _cartesian_from_direct_indices(indices, phase)
     )
+    # A family {hkl} or <uvw> is the orbit under the whole point group,
+    # mirrors and inversion included, not under its rotations alone.
     transformed = np.einsum(
         "oij,nj->noi",
-        phase.symmetry.operators,
+        phase.symmetry.point_group_operators,
         np.asarray(cartesian, dtype=np.float64),
         optimize=True,
     )

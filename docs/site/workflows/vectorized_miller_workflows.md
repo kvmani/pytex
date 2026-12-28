@@ -84,6 +84,13 @@ equivalent_indices, mask = planes.symmetry_equivalent_indices()
 `families` is a tuple of `MillerPlaneSet` objects. `equivalent_indices` is the vectorized padded
 surface with shape `(n, m, 3)` and a matching boolean mask.
 
+A family is the orbit under the whole point group, mirrors and (for a centrosymmetric group)
+inversion included, as International Tables defines `{hkl}` and `<uvw>`; the phase's stored
+operators are its rotations only, which is what orientation algebra needs but half a family for
+the ten point groups with mirrors and no centre (`-43m`, `6mm`, `4mm` and seven others). The
+full group is `SymmetrySpec.point_group_operators`, and `SymmetrySpec.family_vectors` gives a
+Cartesian family; `SymmetrySpec.equivalent_vectors` remains the rotation orbit.
+
 This split is deliberate:
 
 - tuple-returning helpers are ergonomic in interactive work

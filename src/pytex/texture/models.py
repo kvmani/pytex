@@ -247,7 +247,7 @@ def _pole_density_response_matrix(
             "PoleFigure inversion dictionary symmetry must match PoleFigure.pole.phase.symmetry."
         )
     pole_family = (
-        pole.phase.symmetry.equivalent_vectors(pole.normal)
+        pole.phase.symmetry.family_vectors(pole.normal)
         if include_symmetry_family
         else pole.normal[None, :]
     )
@@ -738,7 +738,7 @@ class PoleFigure:
             else as_float_array(weights, shape=(len(orientations),))
         )
         plane_normals = (
-            pole.phase.symmetry.equivalent_vectors(pole.normal)
+            pole.phase.symmetry.family_vectors(pole.normal)
             if include_symmetry_family
             else pole.normal[None, :]
         )

@@ -155,7 +155,7 @@ class Fibre:
         specimen_axis = self.specimen_unit_vector()
         crystal_axis = self.crystal_unit_vector()
         if orientations.symmetry is not None:
-            family = orientations.symmetry.equivalent_vectors(crystal_axis, antipodal=True)
+            family = orientations.symmetry.family_vectors(crystal_axis, antipodal=True)
         else:
             family = np.stack([crystal_axis, -crystal_axis], axis=0)
         best = np.full(len(orientations), np.inf, dtype=np.float64)

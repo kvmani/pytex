@@ -423,7 +423,7 @@ def _fibre_pole_projection(
     )
     normal = np.asarray(pole.normal, dtype=np.float64)
     family = (
-        pole.phase.symmetry.equivalent_vectors(normal)
+        pole.phase.symmetry.family_vectors(normal)
         if include_symmetry_family and pole.phase.symmetry is not None
         else normal[None, :] / np.linalg.norm(normal)
     )

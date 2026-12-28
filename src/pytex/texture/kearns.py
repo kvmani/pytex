@@ -550,7 +550,7 @@ def _pole_directions_from_orientations(
     if np.any(~np.isfinite(base_weights)) or np.any(base_weights < 0.0):
         raise ValueError("Orientation weights must be finite and non-negative.")
     normals = (
-        pole.phase.symmetry.equivalent_vectors(pole.normal)
+        pole.phase.symmetry.family_vectors(pole.normal)
         if include_symmetry_family
         else pole.normal[None, :]
     )

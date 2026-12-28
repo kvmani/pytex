@@ -243,6 +243,48 @@ def _operators_for_proper_point_group(proper_group: str) -> np.ndarray:
     return operators
 
 
+def _full_point_group_operators(point_group: str, proper: np.ndarray) -> np.ndarray:
+    """Every operation of ``point_group``, proper and improper, as 3x3 matrices.
+
+    ``proper`` is the stored rotation group. A centrosymmetric group adds the
+    inversion of each rotation. A non-centrosymmetric group with improper
+    operations (the ten groups ``m``, ``mm2``, ``4mm``, ``-4``, ``-42m``, ``3m``,
+    ``-6``, ``6mm``, ``-6m2``, ``-43m``) has as improper operations exactly
+    ``-R`` for the rotations ``R`` of its Laue class that it does not contain
+    itself: its Laue class is the group with inversion added, whose rotation
+    group is ``proper`` together with those ``R``. Those rotations are taken
+    from the standard setting of the Laue class, and the stored operators must
+    then lie in it, which is checked rather than assumed.
+    """
+
+    try:
+        symbol = normalize_point_group_symbol(point_group)
+        laue = laue_class_symbol_for(symbol)
+    except (KeyError, ValueError):
+        return proper
+    if symbol == laue:
+        full = np.concatenate([proper, -proper], axis=0)
+        full.setflags(write=False)
+        return full
+    laue_rotations = _operators_for_proper_point_group(_normalized_proper_point_group(laue))
+    if laue_rotations.shape[0] == proper.shape[0]:
+        return proper
+    matches = np.all(
+        np.isclose(laue_rotations[:, None, :, :], proper[None, :, :, :], atol=1e-8),
+        axis=(2, 3),
+    )
+    if not np.all(np.any(matches, axis=0)):
+        raise ValueError(
+            f"The stored operators of point group {point_group} are not in the standard "
+            "setting of its Laue class, so its mirror operations cannot be placed. Build "
+            "the symmetry with SymmetrySpec.from_point_group."
+        )
+    extra = laue_rotations[~np.any(matches, axis=1)]
+    full = np.concatenate([proper, -extra], axis=0)
+    full.setflags(write=False)
+    return full
+
+
 def _canonical_vector_index(vectors: np.ndarray) -> int:
     rounded = np.round(vectors, decimals=12)
     return int(np.lexsort((rounded[:, 1], rounded[:, 0], rounded[:, 2]))[-1])
@@ -717,6 +759,66 @@ class SymmetrySpec:
             unique_vectors[key] = candidate
         array = np.stack(list(unique_vectors.values()), axis=0)
         array = np.ascontiguousarray(array)
+        array.setflags(write=False)
+        return array
+
+    @property
+    def point_group_operators(self) -> np.ndarray:
+        """Every operation of the point group, proper and improper.
+
+        ``operators`` holds the rotations only, which is what orientation
+        algebra needs: a crystal is turned, never reflected. A *family* of
+        planes or directions is a different question -- which lattice
+        directions are physically equivalent in the crystal -- and a mirror
+        relates equivalent directions as surely as a rotation does. These are
+        the operators that answer it: ``(order, 3, 3)`` matrices, with
+        determinant ``-1`` for the improper ones, in this specification's
+        frame. For a symbol outside the 32 crystallographic point groups (a
+        discretized axial specimen symmetry, say) the rotations are returned.
+        """
+
+        return _full_point_group_operators(self.point_group, np.asarray(self.operators))
+
+    def family_vectors(self, vector: ArrayLike, *, antipodal: bool = False) -> np.ndarray:
+        """The crystallographic family of one direction: its point-group orbit.
+
+        The members of ``{hkl}`` or ``<uvw>``. Unlike :meth:`equivalent_vectors`,
+        which is the orbit under the rotations alone, this applies the whole
+        point group, mirrors included, as International Tables and MTEX's
+        ``symmetrise`` do. The two differ only for point groups with improper
+        operations: a centrosymmetric group adds ``-v`` to every family, and a
+        polar or non-centrosymmetric group with mirrors (``4mm``, ``6mm``,
+        ``-43m`` and seven others) adds the mirror images, which is why ``{120}``
+        in ``-43m`` has twice as many members as under its rotations ``23``.
+        Use this for pole-figure families and diffraction multiplicities; use
+        :meth:`equivalent_vectors` where the orbit must stay within a proper
+        rotation group.
+
+        Parameters
+        ----------
+        vector : ArrayLike
+            A single direction; normalized internally.
+        antipodal : bool
+            Also include the negated vectors (Friedel's law for a reflection,
+            or a plane normal that has no sense).
+
+        Returns
+        -------
+        np.ndarray
+            ``(m, 3)`` distinct unit vectors, read-only.
+        """
+
+        operators = self.point_group_operators
+        unit = normalize_vector(np.asarray(vector, dtype=np.float64).reshape(3))
+        candidates = np.einsum("oij,j->oi", operators, unit)
+        if antipodal:
+            candidates = np.concatenate([candidates, -candidates], axis=0)
+        candidates = normalize_vectors(candidates)
+        unique_vectors: dict[tuple[float, ...], np.ndarray] = {}
+        for candidate in candidates:
+            key = tuple(np.round(candidate, decimals=8) + 0.0)
+            unique_vectors.setdefault(key, candidate)
+        array = np.ascontiguousarray(np.stack(list(unique_vectors.values()), axis=0))
         array.setflags(write=False)
         return array
 

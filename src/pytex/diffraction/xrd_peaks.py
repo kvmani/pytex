@@ -167,7 +167,21 @@ def pseudo_voigt_profile(
         raise ValueError("pseudo_voigt_profile requires a finite, positive fwhm_deg.")
     if not np.isfinite(eta) or not 0.0 <= eta <= 1.0:
         raise ValueError("pseudo_voigt_profile requires eta in [0, 1].")
-    axis = np.asarray(two_theta_deg, dtype=np.float64)
+    return _pseudo_voigt_values(
+        np.asarray(two_theta_deg, dtype=np.float64), centre_deg, fwhm_deg, eta
+    )
+
+
+def _pseudo_voigt_values(
+    axis: np.ndarray, centre_deg: Any, fwhm_deg: Any, eta: float
+) -> np.ndarray:
+    """The arithmetic of :func:`pseudo_voigt_profile`, without validation.
+
+    ``centre_deg`` and ``fwhm_deg`` may be arrays broadcasting against
+    ``axis``, which lets a caller evaluate many peaks in one operation with
+    exactly the values the public function gives one peak at a time.
+    """
+
     reduced = 2.0 * (axis - centre_deg) / fwhm_deg
     gaussian = np.exp(-np.log(2.0) * np.square(reduced))
     lorentzian = 1.0 / (1.0 + np.square(reduced))

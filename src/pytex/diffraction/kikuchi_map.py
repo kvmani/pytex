@@ -1174,7 +1174,7 @@ def compute_kikuchi_map(
     if max_bands is not None:
         order = order[: int(max_bands)]
 
-    operators = np.asarray(phase.symmetry.operators, dtype=np.float64)
+    operators = np.asarray(phase.symmetry.point_group_operators, dtype=np.float64)
     bands = tuple(
         KikuchiMapBand(
             plane=MillerPlane(indices=candidates[index], phase=phase),

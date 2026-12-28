@@ -18,11 +18,11 @@ tranche's review checklist completed, not a claim that the area is free of defec
 | T2 | Core: orientation, symmetry, Euler conventions, misorientation, fundamental regions | 15% | 100% | complete (session 2) |
 | T3 | Orientation relationships, transformation, parent reconstruction (Collins gap) | 20% | 100% | complete (session 3) |
 | T4 | Texture: ODF, kernels, harmonics, pole and inverse pole figures | 15% | 100% | complete (session 4) |
-| T5 | Diffraction and TEM: XRD, SAED, CBED, Kikuchi, stage geometry | 15% | 0% | planned |
+| T5 | Diffraction and TEM: XRD, SAED, CBED, Kikuchi, stage geometry | 15% | 100% | complete (session 4) |
 | T6 | Adapters, file readers, app services and workbench consistency | 15% | 0% | planned |
-| | **Program total** | 100% | **70%** | |
+| | **Program total** | 100% | **85%** | |
 
-Program total is the weighted sum: 0.20 x 100% + 0.15 x 100% + 0.20 x 100% + 0.15 x 100% = 70%.
+Program total is the weighted sum: 0.20 x 100% + 0.15 x 100% + 0.20 x 100% + 0.15 x 100% + 0.15 x 100% = 85%.
 
 ### T1 checklist
 
@@ -102,6 +102,58 @@ Program total is the weighted sum: 0.20 x 100% + 0.15 x 100% + 0.20 x 100% + 0.1
 | Inverse pole figures | checked for all 11 Laue groups: reduced direction equivalent to `g^T y`; sector area `4 pi / 2|G|`; Haar-random orientations fill the sector as folded uniform directions do |
 | Component volume fractions | checked: random ODF `times_random` 0.93-1.10 (support noise); planted 30 % Cube reads 0.312 against 0.314. Convention noted: only crystal-symmetry balls are counted, so a component with distinct specimen-symmetry variants (Brass) reports one variant |
 | Kearns factors | checked: analytic anchors already pinned (random 1/3, triad sum 1, girdle 1/2, Kearns 1965 table); the kernel shrinkage is a ratio of the SO(3) kernel, unaffected by the vMF normalization fix |
+
+### T5 checklist
+
+| Item | State |
+| --- | --- |
+| Powder intensities (structure factors, form factors, Lorentz-polarization, multiplicity) | checked: identical to pymatgen's `XRDCalculator` for Si, NaCl, Mg, GaAs, ZnO, BaTiO3, quartz and a triclinic cell |
+| Radiation wavelengths | checked: Bearden (1967) K-alpha values |
+| Debye-Waller factor | checked: `exp(-B |g|^2/4)` with `|g| = 1/d` in all five places, `exp(-B |g|^2/2)` on intensity in Rietveld; the SAED docstring stated `16 pi^2` and is corrected |
+| Families and multiplicities | **bug fixed**: orbits under the rotations only, half the family for the 10 point groups with mirrors and no centre; GaAs `{024}` listed as two families of 12; pole figures, Kikuchi band counts, Kearns and fibre families short the same way. Point-group orbits now; failing-before tests |
+| Aberration corrections, Scherrer, Williamson-Hall, extrapolation functions | checked against their derivations (displacement, transparency, refraction, zero shift) |
+| Diffraction elastic constants | checked: Reuss equals the closed form for cubic Fe to every digit; Kroner linear in Gamma with `3 S1 + 1/2 S2 = 1/(3K)` and `1/2 S2(1/5) = 1/(2 G_Kroner)` (6.064 per TPa both) |
+| Electron wavelength and interaction constant | checked: one implementation; 0.025079 A and 7.2884e-4 /(V A) at 200 kV (Kirkland) |
+| Extinction distances | checked: within 1-5 % of Williams and Carter Table 13.1 for Al, Cu, Au, Si at 100 kV (parametrization spread) |
+| SAED geometry | checked: zone law, `R = L lambda / d` to 1e-13 mm, interplanar angles and handedness for cubic, hexagonal (four-index) and triclinic zones; the HOLZ-exclusion claim of the default selection corrected |
+| Kikuchi geometry | checked: band normals, zone axes, Bragg angles to 1e-16; edges at `n.r = +-sin(theta_B)`, centre lines at 0 |
+| Dynamical theory, multislice, HOLZ, stage kinematics, TEM navigation and calibration | checked by reading against the existing invariant tests (two-beam closed form, conservation, Hermiticity, Bloch-multislice convergence, abTEM parity, exact Bragg on HOLZ lines, random-direction round trips); no defect found |
+| Powder family enumeration cost | **fixed**: one reflection at a time; vectorized, identical lists for 16 phases x 3 models x 2 windows, 14-18x faster |
+| Le Bail refinement cost | **fixed**: every reflection tested every scan point per model evaluation; bisected windows, bit-identical cells, 2.2-2.8x faster |
+
+## Summary report: T5, session 4 (2026-12-28)
+
+**Aim.** Review `pytex.diffraction` and `pytex.tem` for accuracy and consistency against reference
+values and independent implementations, and time the hot paths.
+
+**Done.** T5 is complete (100%); the program stands at 85%.
+
+| Finding | Size | Resolution |
+| --- | --- | --- |
+| Families were rotation orbits, not point-group orbits | 10 of 32 point groups (sphalerite, wurtzite, BaTiO3): half the poles in a `{hkl}` pole figure, powder lines split into two half-multiplicity families, Kikuchi band counts halved | `SymmetrySpec.point_group_operators`; Miller, powder, pole-figure, Kikuchi, Kearns and fibre families use it; equal to `PointGroup` for all 32 groups |
+| Powder family enumeration | 0.2-1 s per pattern, repeated in indexing, Le Bail and phase identification | vectorized; Si 0.98 s to 58 ms, quartz 174 to 10 ms |
+| Le Bail profile windows | quartz test 193 s | bisected windows, all evaluated at once; 61 s, bit-identical |
+| Two docstrings | SAED Debye-Waller written with `16 pi^2`; default selection said to exclude HOLZ | corrected |
+
+**Proof of correctness.** Powder intensities equal pymatgen's for 8 structures spanning all lattice
+systems; Reuss and Kroner elastic constants equal their closed forms; extinction distances within
+1-5 % of Williams and Carter; SAED and Kikuchi geometry exact to rounding. After the family fix a
+`-43m` pole figure equals its Laue class's, `{120}` has 12 planes in `-43m` as in `m-3m` (6 in
+`23`), and powder multiplicities match International Tables for `4/m`, `4/mmm`, `4mm`, `m-3`,
+`m-3m`, `-43m`.
+
+**Evidence.** Commit closing T5. Lanes: diffraction and TEM (45 files, 1,209 passed, 2 skipped,
+264 s against 580 s for the 41-file baseline before the changes) and families (72 files, 2,114
+passed); 2 new test files, 42 cases, 37
+failing on the previous code (the 5 that pass check centrosymmetric groups the bug never touched).
+Ruff, mypy and repository integrity clean. No full suite or CI run.
+
+**Open, outside the review.** Kinematic SAED intensities use the documented atomic-number proxy,
+with no fall-off of the electron scattering factor with angle; a tabulated model would be new
+capability. The Le Bail stack is still dense (61 s for quartz); a sparse stack would change the
+summation order and so the last digits. Whether EBSD orientations of a `-43m` or `6mm` phase
+should be reduced by the Laue class's rotations, since a Kikuchi pattern is nearly centrosymmetric,
+is a policy question for T6.
 
 ## Summary report: T4, session 4 (2026-12-28)
 
@@ -289,4 +341,4 @@ target. The exact medoid is quadratic in grain size, which matters for grains of
 2. T6: the vendor Euler-frame policy in the EBSD import guide (against MTEX's
    `convertEuler2SpatialReferenceFrame`); a multiphase OIM 8 `.ang` to settle the phase-column
    base; whether EBSD/workbench boundary reports should use `grain_exchange=True`.
-3. T5 diffraction/TEM, then T6.
+3. T6 adapters, readers and app consistency.

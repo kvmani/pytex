@@ -136,20 +136,48 @@ def _structure_factor_xray(phase: Phase, hkl: np.ndarray) -> complex:
     return complex(_structure_factors_xray(phase, np.asarray(hkl)[None, :])[0])
 
 
-def _equivalent_hkls(phase: Phase, hkl: np.ndarray) -> tuple[np.ndarray, ...]:
+def _equivalent_hkl_sets(
+    phase: Phase, hkls: np.ndarray
+) -> list[tuple[tuple[int, int, int], ...]]:
+    """Sorted Friedel-closed symmetry equivalents of each row of ``hkls``.
+
+    The family is the orbit under the whole point group, mirrors included, so
+    that with Friedel's law it is the orbit under the Laue class: the rotations
+    alone split ``{024}`` of ``-43m`` into two families of twelve. Every
+    operator is applied to every reflection in one array operation: the
+    operator acts on the Cartesian ``g = B* h`` and the result is read back in
+    Miller components, an image being accepted when all three components are
+    integers to the tolerance of ``np.allclose(atol=1e-6)``. Each set is closed
+    under ``h -> -h`` (Friedel's law), so its size is the powder multiplicity.
+    """
+
+    indices = np.atleast_2d(np.asarray(hkls, dtype=np.int64))
+    if indices.shape[0] == 0:
+        return []
     reciprocal_basis = phase.lattice.reciprocal_basis().matrix
     inverse_basis = np.linalg.inv(reciprocal_basis)
-    g_cart = reciprocal_basis @ hkl.astype(np.float64)
-    equivalents: set[tuple[int, int, int]] = set()
-    for operator in phase.symmetry.operators:
-        transformed = operator @ g_cart
-        transformed_hkl = inverse_basis @ transformed
-        rounded = np.rint(transformed_hkl).astype(np.int64)
-        if np.allclose(transformed_hkl, rounded, atol=1e-6):
-            equivalents.add((int(rounded[0]), int(rounded[1]), int(rounded[2])))
-            negatives = tuple([-int(value) for value in rounded])
-            equivalents.add((negatives[0], negatives[1], negatives[2]))
-    return tuple(np.array(item, dtype=np.int64) for item in sorted(equivalents))
+    operators = np.asarray(phase.symmetry.point_group_operators, dtype=np.float64).reshape(
+        -1, 3, 3
+    )
+    g_cart = indices.astype(np.float64) @ reciprocal_basis.T
+    transformed = np.einsum("ij,mjk,nk->nmi", inverse_basis, operators, g_cart, optimize=True)
+    rounded = np.rint(transformed)
+    integral = np.all(
+        np.abs(transformed - rounded) <= 1e-6 + 1e-5 * np.abs(rounded), axis=2
+    )
+    images = rounded.astype(np.int64)
+    sets: list[tuple[tuple[int, int, int], ...]] = []
+    for row in range(indices.shape[0]):
+        accepted = images[row][integral[row]]
+        members = {(int(h), int(k), int(ell)) for h, k, ell in accepted}
+        members |= {(-h, -k, -ell) for h, k, ell in members}
+        sets.append(tuple(sorted(members)))
+    return sets
+
+
+def _equivalent_hkls(phase: Phase, hkl: np.ndarray) -> tuple[np.ndarray, ...]:
+    (members,) = _equivalent_hkl_sets(phase, np.asarray(hkl)[None, :])
+    return tuple(np.array(item, dtype=np.int64) for item in members)
 
 
 def _reflection_multiplicity(phase: Phase, hkl: np.ndarray) -> int:
@@ -157,10 +185,8 @@ def _reflection_multiplicity(phase: Phase, hkl: np.ndarray) -> int:
 
 
 def _reflection_family_key(phase: Phase, hkl: np.ndarray) -> tuple[tuple[int, int, int], ...]:
-    return tuple(
-        (int(equivalent[0]), int(equivalent[1]), int(equivalent[2]))
-        for equivalent in _equivalent_hkls(phase, hkl)
-    )
+    (members,) = _equivalent_hkl_sets(phase, np.asarray(hkl)[None, :])
+    return members
 
 
 def _reflection_family_representative(
@@ -634,12 +660,13 @@ def generate_powder_reflections(
     candidate_hkls = all_hkls[keep]
     visited_families: set[tuple[tuple[int, int, int], ...]] = set()
     representative_hkls: list[np.ndarray] = []
-    for hkl in candidate_hkls:
-        family_key = _reflection_family_key(phase, hkl)
+    family_multiplicities: list[int] = []
+    for family_key in _equivalent_hkl_sets(phase, candidate_hkls):
         if family_key in visited_families:
             continue
         visited_families.add(family_key)
         representative_hkls.append(_reflection_family_representative(family_key))
+        family_multiplicities.append(len(family_key))
     surviving_hkls = np.asarray(representative_hkls, dtype=np.int64).reshape((-1, 3))
     surviving_g = surviving_hkls.astype(np.float64) @ phase.lattice.reciprocal_basis().matrix.T
     surviving_d = 1.0 / np.linalg.norm(surviving_g, axis=1)
@@ -657,7 +684,7 @@ def generate_powder_reflections(
         hkl = surviving_hkls[index]
         structure_factor = complex(structure_factors[index])
         amplitude = float(abs(structure_factor))
-        multiplicity = _reflection_multiplicity(phase, hkl)
+        multiplicity = family_multiplicities[index]
         two_theta_deg = float(surviving_two_theta[index])
         lorentz_polarization = _lorentz_polarization(
             np.deg2rad(two_theta_deg), radiation_spec.polarization_perpendicular_fraction

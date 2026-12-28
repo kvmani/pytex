@@ -506,7 +506,7 @@ def _pole_figure(request: dict[str, Any]) -> dict[str, Any]:
         stages=pole_figure_derivation(
             orientations=orientations,
             weights=np.asarray(odf.normalized_weights, dtype=float),
-            family=np.asarray(phase.symmetry.equivalent_vectors(pole.normal), dtype=float),
+            family=np.asarray(phase.symmetry.family_vectors(pole.normal), dtype=float),
             kernel=odf.kernel,
             reference=reference,
             grid_vectors=directions,

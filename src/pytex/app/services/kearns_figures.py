@@ -244,7 +244,7 @@ def orientation_statistics(
     """
 
     normals = (
-        pole.phase.symmetry.equivalent_vectors(pole.normal)
+        pole.phase.symmetry.family_vectors(pole.normal)
         if include_symmetry_family
         else pole.normal[None, :]
     )
