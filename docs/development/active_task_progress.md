@@ -45,6 +45,26 @@ Collins measured-parent gap).
   random specimen x crystal operators (m-3m, 6/mmm with orthorhombic and monoclinic). T2
   complete; program 35%. Next: T3.
 
+- T3 step 1 (parent reconstruction): reproduced the Collins gap (largest parent 6-25 deg off).
+  Variant model verified on the field: AZtecCrystal parent per pixel + `g_p V^T` gives median
+  child misfit 3.31 deg (KS), 3.87 (NW); `g_p V` gives 49 deg. Root cause: `_vote_partition_cluster`
+  proposed only `C_i V_0` and `_refine_cluster_parent` aligned only in `C_i V_0 G_p`, ignoring
+  the child-symmetry freedom `C S_c` of a stored orientation. Planted 3 parents x 12 children:
+  tidy branches exact, scrambled branches 25 parents 7-48 deg off; fixed -> exact. Proposals are
+  now `C_i S_c V_0` for all S_c; refinement aligns over S_c x S_p.
+- Branch-invariance probe of the other measured-orientation consumers: `or_deviation`,
+  `fit_orientation_relationship`, `identify_orientation_relationship` invariant (1e-13).
+  `refine_orientation_relationship_from_boundaries` was not (0.78 deg on the Collins boundaries;
+  an S tie-break alone left 0.43 deg); fixed by canonicalizing each boundary to its
+  G_c x G_c orbit representative (`_batched_fundamental_representatives`) plus a deterministic
+  smallest-s tie-break. Now identical across re-branchings.
+- Collins after the fix (orientation-only screen): nominal KS 5 deg: largest parent 75.5 % at
+  0.60 deg from a measured grain (was 12.97); refined OR: 82.2 % at 0.53. Pixel agreement with
+  AZtecCrystal (same grid): 0-2 % -> ~40 % within 3 deg, 50-60 % within 5 deg. Remaining gap:
+  the two largest measured grains (40 %, 39 %, ~60 deg apart, Sigma-3) merge into one parent.
+- Tests: 6 + 3 new (all fail on the previous code); OR/parent/transformation/variant/
+  experimental/app-variant/worked-example lane 649 passed. Ruff, mypy clean.
+
 ### T2 step 4 (2026-12-28, Claude): fundamental-region keys and Mackenzie bounds
 
 - Keys under random symmetry operators: 6 of 2,620 cubic and 1 of 2,620 tetragonal rows split by

@@ -95,3 +95,50 @@ def test_refinement_input_validation() -> None:
         refine_orientation_relationship_from_boundaries(
             children, np.array([[0, 99]]), nominal
         )
+
+
+@pytest.mark.parametrize("seed", [2, 5, 9])
+def test_refinement_does_not_depend_on_the_stored_child_branch(seed: int) -> None:
+    """Re-storing children as symmetric equivalents must not move the refined OR.
+
+    The least-squares step depended on which of several coincident coset
+    decompositions the assignment picked, and that followed the stored
+    branches: on a measured martensite map one re-branching converged 0.8
+    degrees away. Boundaries are now canonicalized under child symmetry first.
+    """
+
+    from pytex.core import OrientationSet
+
+    children, edges = _microstructure(
+        OrientationRelationship.from_kurdjumov_sachs_correspondence, noise_deg=0.7, seed=seed
+    )
+    parent_phase, child_phase, _ = _phases()
+    nominal = OrientationRelationship.from_kurdjumov_sachs_correspondence(
+        parent_phase=parent_phase, child_phase=child_phase
+    )
+    reference = refine_orientation_relationship_from_boundaries(children, edges, nominal)
+    operators = children.symmetry.operators
+    rng = np.random.default_rng(seed + 50)
+    for _ in range(3):
+        rebranched = OrientationSet.from_matrices(
+            np.einsum(
+                "nij,njk->nik",
+                children.as_matrices(),
+                operators[rng.integers(0, len(operators), len(children))],
+            ),
+            crystal_frame=children.crystal_frame,
+            specimen_frame=children.specimen_frame,
+            symmetry=children.symmetry,
+            phase=children.phase,
+        )
+        report = refine_orientation_relationship_from_boundaries(rebranched, edges, nominal)
+        shift = _symmetry_reduced_angle_between_deg(
+            report.relationship.parent_to_child_rotation.as_matrix(),
+            reference.relationship.parent_to_child_rotation.as_matrix(),
+            child_operators=operators,
+            parent_operators=parent_phase.symmetry.operators,
+        )
+        assert shift < 1e-4
+        assert report.refined_mean_distance_deg == pytest.approx(
+            reference.refined_mean_distance_deg, abs=1e-6
+        )

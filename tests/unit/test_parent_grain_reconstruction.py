@@ -1108,3 +1108,45 @@ def test_a_one_grain_parent_is_not_swallowed_by_a_large_neighbour() -> None:
     assert survived / ambiguous > 0.80, (
         f"one-grain parent survived only {survived}/{ambiguous} ambiguous junctions"
     )
+
+
+@pytest.mark.parametrize("seed", [3, 11, 29])
+@pytest.mark.parametrize("noise_deg", [0.0, 0.5])
+def test_reconstruction_does_not_depend_on_the_stored_child_branch(
+    seed: int, noise_deg: float
+) -> None:
+    """A child stored as any symmetric equivalent must imply the same parent.
+
+    EBSD maps (and grain means) store a child orientation on an arbitrary
+    branch ``C S_c``. The vote proposed only ``C V_0`` and the refinement aligned
+    only within ``C V_0 G_p``, which is right only for children stored as
+    ``P V_k^T``: with the branches scrambled, three planted parents came back as
+    a dozen or more fragments up to 48 degrees off. Every child operator is now
+    proposed, so the stored branch is irrelevant.
+    """
+
+    children, adjacency, planted, parents, ks = _planted_microstructure(
+        noise_deg=noise_deg, seed=seed
+    )
+    operators = children.symmetry.operators
+    rng = np.random.default_rng(seed + 100)
+    scrambled_matrices = np.einsum(
+        "nij,njk->nik",
+        children.as_matrices(),
+        operators[rng.integers(0, len(operators), len(children))],
+    )
+    scrambled = OrientationSet.from_matrices(
+        scrambled_matrices,
+        crystal_frame=children.crystal_frame,
+        specimen_frame=children.specimen_frame,
+        symmetry=children.symmetry,
+        phase=children.phase,
+    )
+    tidy = reconstruct_parent_grains(children, adjacency, ks, tolerance_deg=3.0)
+    result = reconstruct_parent_grains(scrambled, adjacency, ks, tolerance_deg=3.0)
+    assert result.parent_count == 3
+    assert _partitions_equal(np.asarray(result.parent_labels), planted)
+    assert _partitions_equal(np.asarray(result.parent_labels), np.asarray(tidy.parent_labels))
+    truth = OrientationSet.from_orientations(parents)
+    errors = np.degrees(result.parent_orientations.misorientation_angles_to(truth).min(axis=1))
+    assert np.all(errors < (1e-6 if noise_deg == 0.0 else 1.0))

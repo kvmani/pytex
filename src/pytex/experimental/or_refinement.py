@@ -22,7 +22,13 @@ from numpy.typing import ArrayLike
 from scipy.optimize import least_squares
 
 from pytex.core._arrays import grain_adjacency
-from pytex.core.orientation import OrientationSet, Rotation
+from pytex.core.orientation import (
+    OrientationSet,
+    Rotation,
+    _batched_fundamental_representatives,
+    matrices_to_quaternions,
+    quaternions_to_matrices,
+)
 from pytex.core.provenance import ProvenanceRecord
 from pytex.core.transformation import (
     OrientationRelationship,
@@ -114,12 +120,22 @@ def _assign_coset_elements(
     assignments = np.empty((edge_count, 3), dtype=np.int64)
     distances = np.empty(edge_count, dtype=np.float64)
     shape = (child_ops.shape[0], parent_ops.shape[0], child_ops.shape[0])
+    a_index, s_index, b_index = np.unravel_index(np.arange(flat.shape[0]), shape)
+    order_key = (s_index * shape[0] + a_index) * shape[2] + b_index
     for start in range(0, edge_count, block_size):
         stop = min(start + block_size, edge_count)
         traces = np.einsum(
             "eij,kij->ek", relatives[start:stop], flat, optimize=True
         )
-        best = np.argmax(traces, axis=1)
+        # Coincident coset elements carry different parent operators s, and s
+        # steers the least-squares step. A bare argmax picked among them by
+        # floating-point noise and by the child operators' order, so the stored
+        # branch of a child (which relabels a and b, never s) could move the
+        # refined rotation by most of a degree. Among elements within 1e-9 of
+        # the best trace the smallest s wins, then a, then b.
+        maxima = traces.max(axis=1, keepdims=True)
+        preference = np.where(traces >= maxima - 1e-9, order_key[None, :], np.iinfo(np.int64).max)
+        best = np.argmin(preference, axis=1)
         cosines = np.clip((traces[np.arange(best.size), best] - 1.0) * 0.5, -1.0, 1.0)
         distances[start:stop] = np.degrees(np.arccos(cosines))
         assignments[start:stop] = np.stack(np.unravel_index(best, shape), axis=1)
@@ -210,6 +226,20 @@ def refine_orientation_relationship_from_boundaries(
         optimize=True,
     )
     parent_ops, child_ops = _symmetry_operator_stacks(nominal)
+    # A boundary misorientation C_i^T C_j changes to X^T M Y when either child
+    # is stored on another symmetry branch. The coset assignment is invariant
+    # to that, but the least-squares step depends on which of several
+    # coincident decompositions is picked, so the stored branches could steer
+    # the refinement into a different local optimum (0.8 degrees apart on a
+    # measured martensite map). Every boundary is therefore replaced by its
+    # unique representative under child symmetry on both sides first.
+    relatives = quaternions_to_matrices(
+        _batched_fundamental_representatives(
+            matrices_to_quaternions(relatives),
+            crystal_operators=child_ops,
+            specimen_operators=child_ops,
+        )
+    )
     estimate = nominal.parent_to_child_rotation.as_matrix()
     _, initial_distances = _assign_coset_elements(
         relatives, estimate, parent_ops, child_ops

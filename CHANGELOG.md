@@ -33,6 +33,19 @@ downstream analyses depend on them.
 
 ### Fixed
 
+- Parent-grain reconstruction no longer depends on which symmetry branch a
+  child orientation is stored on. The vote proposed, and the refinement
+  aligned, only `C V_0` for each child, which is right only when the child is
+  stored as `P V_k^T`; measured maps store an arbitrary branch, so most
+  proposals were wrong parents (planted parents with scrambled child branches
+  came back as 25 fragments up to 48 degrees off). Every child operator is now
+  proposed. On the measured Collins et al. field the largest parent moved from
+  13.0 to 0.60 degrees from a measured austenite grain, and pixel agreement with
+  AZtecCrystal from 0-2 % to about 40 % within 3 degrees; twin-related parents
+  still merge.
+- Boundary-based OR refinement canonicalizes each boundary misorientation under
+  child symmetry, so re-storing children on other branches no longer moves the
+  refined relationship (0.8 degrees on the measured field before).
 - Orientation representations are accurate at both ends of the angle range.
   Rodrigues-Frank vectors collapsed every rotation within 0.0018 degrees of 180
   onto the half-turn (the same `np.isclose` relative-tolerance trap as the Euler

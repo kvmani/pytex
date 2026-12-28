@@ -221,6 +221,7 @@ def _vote_partition_cluster(
     *,
     descriptions: np.ndarray,
     variant_matrices: np.ndarray,
+    child_operators: np.ndarray,
     tolerance_deg: float,
 ) -> list[tuple[np.ndarray, np.ndarray]]:
     """Split one connected cluster into groups a single parent can explain.
@@ -232,35 +233,47 @@ def _vote_partition_cluster(
     (see the reconstruction robustness study).
 
     The split is decided by agreement rather than by connectivity: every member
-    proposes the parent it implies, each proposal is scored by how many members
+    proposes the parents it implies, each proposal is scored by how many members
     of the cluster it explains — ``C_j^T P`` near the variant-description set —
     and the best-supported proposal claims its supporters. Unexplained members
     repeat the vote, so a cluster spanning two parents separates into two
     groups while a genuine single-parent cluster is returned untouched.
 
-    Only one proposal per member is needed: the candidates ``C_i V_k`` for
-    different ``k`` differ by a parent symmetry operation, and the support set
-    is invariant under that, so they are the same hypothesis.
+    A measured child is known only up to its own symmetry: the map stores
+    ``C S_c`` for an arbitrary child operator ``S_c``. A child of parent ``P``
+    through some variant therefore implies ``P = C S_c V_0`` for one of the
+    ``S_c``, so every member proposes ``C_i S_c V_0`` for all child operators
+    (other variants ``V_k = V_0 S_p^T`` add only parent-symmetry equivalents).
+    Proposing ``C_i V_0`` alone was right only when the child happened to be
+    stored on the branch ``P V_k^T``; on measured data it proposed a wrong
+    parent for most members.
 
     Returns ``(local_member_indices, seed_parent_matrix)`` per group.
     """
 
     member_count = cluster_children.shape[0]
+    operator_count = child_operators.shape[0]
+    # Every member's candidate parents, C_i S_c V_0, indexed (member, operator).
+    candidates = np.einsum(
+        "nij,ajk,kl->nail", cluster_children, child_operators, variant_matrices[0], optimize=True
+    )
     remaining = np.arange(member_count, dtype=np.int64)
     groups: list[tuple[np.ndarray, np.ndarray]] = []
     while remaining.size:
         children = cluster_children[remaining]
-        proposals = np.einsum("nij,jk->nik", children, variant_matrices[0], optimize=True)
+        proposals = candidates[remaining].reshape(-1, 3, 3)
         # relative[c, j] = C_j^T P_c, for every proposal against every member.
         relative = np.einsum("nji,pjk->pnik", children, proposals, optimize=True)
         distances = boundary_fingerprint_distances_deg(
             relative.reshape(-1, 3, 3), descriptions
-        ).reshape(remaining.size, remaining.size)
+        ).reshape(remaining.size * operator_count, remaining.size)
         supported = distances <= tolerance_deg
-        # A proposal always explains its own proposer, so support is never
-        # empty and the loop always makes progress.
+        # Each member's own proposals include the parent it descends from, so
+        # support is never empty and the loop always makes progress. Ties go
+        # to the lowest proposal index, a fixed order.
         best = int(np.argmax(supported.sum(axis=1)))
         claimed = supported[best]
+        claimed[best // operator_count] = True
         groups.append((remaining[claimed], proposals[best]))
         remaining = remaining[~claimed]
     return groups
@@ -296,25 +309,29 @@ def _refine_cluster_parent(
     seed_parent: np.ndarray,
     *,
     variant_matrices: np.ndarray,
+    child_operators: np.ndarray,
     parent_operators: np.ndarray,
 ) -> np.ndarray:
     """Average every member's parent estimate around the seed (noise reduction).
 
-    Each member contributes the candidate descriptions ``C_i V_k S_p`` over
-    all variants and parent symmetry operators; the description with the
+    Each member contributes the candidate parents ``C_i S_c V_0 S_p`` over all
+    child and parent symmetry operators — every parent its stored orientation
+    can imply, in every parent-symmetric description; the candidate with the
     largest trace against the seed is that member's aligned parent estimate,
     and the quaternion eigen-mean of the aligned estimates is the refined
     parent. On exact data this reproduces the seed; on noisy data it averages
-    the per-member noise instead of inheriting the first member's.
+    the per-member noise instead of inheriting the first member's. The child
+    operators are needed because a measured child is stored on an arbitrary
+    branch ``C S_c`` (see :func:`_vote_partition_cluster`).
     """
 
     estimates = np.einsum(
-        "nij,vjk->nvik", cluster_children, variant_matrices, optimize=True
+        "nij,ajk,kl->nail", cluster_children, child_operators, variant_matrices[0], optimize=True
     )
     # Crystal-symmetry equivalents of a crystal->specimen orientation act by
     # right multiplication: P' = P S_p.
     described = np.einsum(
-        "nvij,ajk->navik", estimates, parent_operators, optimize=True
+        "naij,bjk->nabik", estimates, parent_operators, optimize=True
     )
     member_count = cluster_children.shape[0]
     flat = described.reshape(member_count, -1, 3, 3)
@@ -456,6 +473,7 @@ def reconstruct_parent_grains(
             child_matrices[members],
             descriptions=descriptions,
             variant_matrices=variant_matrices,
+            child_operators=operators,
             tolerance_deg=tolerance_deg,
         )
         if len(groups) > 1:
@@ -467,6 +485,7 @@ def reconstruct_parent_grains(
                 group_children,
                 seed_parent,
                 variant_matrices=variant_matrices,
+                child_operators=operators,
                 parent_operators=parent_operators,
             )
             final_labels[group_members] = len(parent_list)

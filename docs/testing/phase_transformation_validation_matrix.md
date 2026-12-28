@@ -97,8 +97,32 @@ consistent with annealing twins.
 | PyTex, nominal Kurdjumov-Sachs, 2–5° tolerance | the largest parent (16–59 % of child points) lies 11.8–27.9° away |
 | PyTex, nominal Nishiyama-Wassermann, 2–5° tolerance | the largest parent lies 13.5–24.4° away; at 2° a parent covering 12 % lies 0.70° away |
 | PyTex, relationship refined from 135 child boundaries (2.05° update) | the largest parent lies 13.0–23.2° away |
+| PyTex after the child-branch fix (2026-12-28), nominal KS, 5° | the largest parent (75.5 % of child points) lies 0.60° away; the next two 2.12° and 2.51° |
+| PyTex after the fix, relationship refined from 195 boundaries, 5° | the largest parent (82.2 %) lies 0.53° away; the next two 3.50° and 1.06° |
 
-**Finding.** PyTex's grain-graph reconstruction does not yet recover the
+**Root cause found (2026-12-28).** The vote and the parent refinement used only
+the stored branch of each child orientation: a child is known only up to its own
+symmetry (``C S_c``), so the parents it can imply are ``C S_c V_0`` for every
+child operator, but only ``C V_0`` was proposed and aligned. Synthetic tests
+built children exactly as ``P V^T`` and could not see it; on any measured map
+most proposals were wrong parents. With the branches of planted children
+scrambled, three parents came back as 25 fragments up to 48° off; after the fix
+they are recovered exactly. Boundary-based OR refinement also depended on the
+stored branches (0.8° on this field) and now canonicalizes each boundary first.
+PyTex's variant model itself was verified on this field: with AZtecCrystal's
+parent at each pixel, the forward model ``g_child = g_parent V^T`` explains the
+measured children with a median misfit of 3.3° (KS), against 49° for the
+transposed composition.
+
+**Pixel-level agreement with AZtecCrystal** (its reconstruction is on the child
+grid, so no registration is needed): before the fix 0–2 % of child pixels had a
+PyTex parent within 3° of AZtecCrystal's; after it about 40 % (50–60 % within
+5°), median 3.1–4.1°. The largest PyTex parent still spans the two largest
+measured grains (40 % and 39 % of the measured map), which are about 60° apart:
+the twin-related parents share child variants and merge. This is the remaining
+gap; the comparison with the measured map itself is still by orientation only.
+
+**Finding (2026-12-07, superseded in part above).** PyTex's grain-graph reconstruction does not yet recover the
 measured parents of this field, while AZtecCrystal does to within 3°. This is
 the first test of the method against an independently measured parent, and it
 fails. Leading hypotheses, untested: twin-related parents share child variants,
