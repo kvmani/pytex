@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1975" height="2243" viewBox="0 0 1975 2243" role="img">
+<svg xmlns="http://www.w3.org/2000/svg" width="1975" height="2263" viewBox="0 0 1975 2263" role="img">
   <title>Object Model — EBSD</title>
   <desc>UML-style object model of pytex.ebsd: the crystal map and its phases, grain segmentation and the grain graph, boundary networks, and the workflow object that turns a normalized map into texture outputs.</desc>
   <defs>
@@ -12,7 +12,7 @@
       <path d="M1,5 L8,1 L15,5 L8,9 z" fill="#07122f"/>
     </marker>
   </defs>
-  <rect width="1975" height="2243" fill="#fbfdff"/>
+  <rect width="1975" height="2263" fill="#fbfdff"/>
   <text x="40.0" y="46.0" font-size="25" font-family="Arial" fill="#07122f" text-anchor="start">Object Model — EBSD</text>
   <text x="40.0" y="72.0" font-size="13" font-family="Arial" fill="#40506f" text-anchor="start">Crystal maps, grain segmentation, boundary networks, and the texture workflow</text>
   <path d="M638.8,1362.0 C638.8,1404.0 505.1,1420.0 505.1,1462.0" fill="none" stroke="#40506f" stroke-width="1.6" stroke-dasharray="6 5" marker-end="url(#cd-arrow)"/>
@@ -174,7 +174,7 @@
   <text x="769.5" y="1652.0" font-size="15" font-family="Arial" fill="#07122f" text-anchor="start">space_group: SpaceGroupSpec?</text>
   <text x="769.5" y="1672.0" font-size="15" font-family="Arial" fill="#07122f" text-anchor="start">space_group_symbol: str?</text>
   <text x="769.5" y="1692.0" font-size="15" font-family="Arial" fill="#40506f" text-anchor="start">+ 4 more</text>
-  <rect x="629.5" y="1805.0" width="269.2" height="203.0" rx="8" fill="#eef4ff" stroke="#2563eb" stroke-width="1.2"/>
+  <rect x="629.5" y="1805.0" width="269.2" height="223.0" rx="8" fill="#eef4ff" stroke="#2563eb" stroke-width="1.2"/>
   <rect x="630.5" y="1806.0" width="267.2" height="4" rx="2" fill="#2563eb" opacity="0.85"/>
   <text x="644.5" y="1834.0" font-size="18" font-family="Arial" fill="#07122f" text-anchor="start" font-weight="bold">SymmetrySpec</text>
   <text x="644.5" y="1851.0" font-size="13" font-family="Arial" fill="#40506f" text-anchor="start">core.symmetry</text>
@@ -186,6 +186,7 @@
   <text x="644.5" y="1955.0" font-size="15" font-family="Arial" fill="#07122f" text-anchor="start">specimen_symmetry: str?</text>
   <text x="644.5" y="1975.0" font-size="15" font-family="Arial" fill="#07122f" text-anchor="start">reference_frame: ReferenceFrame?</text>
   <text x="644.5" y="1995.0" font-size="15" font-family="Arial" fill="#07122f" text-anchor="start">provenance: ProvenanceRecord?</text>
+  <text x="644.5" y="2015.0" font-size="15" font-family="Arial" fill="#07122f" text-anchor="start">setting_rotation: ndarray?</text>
   <rect x="495.9" y="1119.0" width="285.9" height="243.0" rx="8" fill="#eef4ff" stroke="#2563eb" stroke-width="1.2"/>
   <rect x="496.9" y="1120.0" width="283.9" height="4" rx="2" fill="#2563eb" opacity="0.85"/>
   <text x="510.9" y="1148.0" font-size="18" font-family="Arial" fill="#07122f" text-anchor="start" font-weight="bold">AcquisitionGeometry</text>
@@ -248,13 +249,13 @@
   <text x="1236.5" y="700.0" font-size="13" font-family="Arial" fill="#40506f" text-anchor="middle">grains *</text>
   <rect x="1059.3" y="365.5" width="76.1" height="13" rx="3" fill="#ffffff" opacity="0.86"/>
   <text x="1097.4" y="377.0" font-size="13" font-family="Arial" fill="#40506f" text-anchor="middle">crystal_map</text>
-  <rect x="40.0" y="2042.0" width="469.4" height="161.0" rx="8" fill="#f7faff" stroke="#c8d8f2" stroke-width="1.0"/>
-  <text x="56.0" y="2068.0" font-size="15" font-family="Arial" fill="#07122f" text-anchor="start" font-weight="bold">Notation</text>
-  <line x1="58.0" y1="2090.0" x2="98.0" y2="2090.0" stroke="#07122f" stroke-width="1.6" marker-end="url(#cd-arrow)" marker-start="url(#cd-diamond)"/>
-  <text x="116.0" y="2094.0" font-size="14" font-family="Arial" fill="#40506f" text-anchor="start">composition - a required field: the owner cannot exist without it</text>
-  <line x1="58.0" y1="2111.0" x2="98.0" y2="2111.0" stroke="#40506f" stroke-width="1.6" stroke-dasharray="6 5" marker-end="url(#cd-arrow)"/>
-  <text x="116.0" y="2115.0" font-size="14" font-family="Arial" fill="#40506f" text-anchor="start">association - an optional or defaulted field</text>
-  <text x="58.0" y="2136.0" font-size="14" font-family="Arial" fill="#40506f" text-anchor="start">*  after a field name: the field holds a sequence</text>
-  <text x="56.0" y="2163.0" font-size="13" font-family="Arial" fill="#40506f" text-anchor="start">ProvenanceRecord is omitted: 105 classes carry it, on every result object.</text>
-  <text x="56.0" y="2181.0" font-size="13" font-family="Arial" fill="#40506f" text-anchor="start">Fields naming another card are listed first; the rest are summarized.</text>
+  <rect x="40.0" y="2062.0" width="469.4" height="161.0" rx="8" fill="#f7faff" stroke="#c8d8f2" stroke-width="1.0"/>
+  <text x="56.0" y="2088.0" font-size="15" font-family="Arial" fill="#07122f" text-anchor="start" font-weight="bold">Notation</text>
+  <line x1="58.0" y1="2110.0" x2="98.0" y2="2110.0" stroke="#07122f" stroke-width="1.6" marker-end="url(#cd-arrow)" marker-start="url(#cd-diamond)"/>
+  <text x="116.0" y="2114.0" font-size="14" font-family="Arial" fill="#40506f" text-anchor="start">composition - a required field: the owner cannot exist without it</text>
+  <line x1="58.0" y1="2131.0" x2="98.0" y2="2131.0" stroke="#40506f" stroke-width="1.6" stroke-dasharray="6 5" marker-end="url(#cd-arrow)"/>
+  <text x="116.0" y="2135.0" font-size="14" font-family="Arial" fill="#40506f" text-anchor="start">association - an optional or defaulted field</text>
+  <text x="58.0" y="2156.0" font-size="14" font-family="Arial" fill="#40506f" text-anchor="start">*  after a field name: the field holds a sequence</text>
+  <text x="56.0" y="2183.0" font-size="13" font-family="Arial" fill="#40506f" text-anchor="start">ProvenanceRecord is omitted: 105 classes carry it, on every result object.</text>
+  <text x="56.0" y="2201.0" font-size="13" font-family="Arial" fill="#40506f" text-anchor="start">Fields naming another card are listed first; the rest are summarized.</text>
 </svg>

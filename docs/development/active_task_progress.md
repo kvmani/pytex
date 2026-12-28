@@ -112,6 +112,13 @@ Each fix lands with a test that fails on the previous code.
     passed. ruff, mypy, integrity clean. Program doc: T6 checklist and summary report.
   - Next: none in the review; see the program doc's next steps (full base lane and CI before
     release).
+- Full base lane (2026-12-28, at `5960106`, on the owner's request; CI not run, the one
+  dispatched run was cancelled at the owner's instruction): `python -m pytest`, warnings as
+  errors, 3 failures, all `test_class_model_atlas` figure-drift checks (core, texture, EBSD:
+  the class diagrams are generated from the code, and T6 added `setting_rotation` and new
+  functions). Regenerated with `scripts/generate_class_model_figures.py` on top of the owner's
+  `ae19245`, `b22c0b5`, `308a179`; atlas, contracts, XRDML, app CIF and server, settings,
+  documentation policy and integrity then 303 passed, 6 skipped.
 
 ### T5 diffraction and TEM (2026-12-28, Claude; complete)
 
