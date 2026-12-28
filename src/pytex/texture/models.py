@@ -12,6 +12,7 @@ from pytex.core._arrays import (
     normalize_vector,
     normalize_vectors,
     normalized_orientation_weights,
+    unit_vectors,
 )
 from pytex.core.batches import VectorSet
 from pytex.core.conventions import FrameDomain
@@ -661,7 +662,7 @@ class PoleFigure:
     sampling: PoleFigureSampling = "scattered_poles"
 
     def __post_init__(self) -> None:
-        sample_directions = normalize_vectors(self.sample_directions)
+        sample_directions = unit_vectors(self.sample_directions)
         intensities = as_float_array(self.intensities, shape=(sample_directions.shape[0],))
         if self.specimen_frame.domain is not FrameDomain.SPECIMEN:
             raise ValueError("PoleFigure.specimen_frame must belong to the specimen domain.")

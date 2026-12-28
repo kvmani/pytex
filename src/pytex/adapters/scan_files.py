@@ -29,13 +29,16 @@ from pytex.adapters.ebsd import NormalizedEBSDDataset, _normalize_vendor_payload
 from pytex.core import frame_catalog
 from pytex.core.frames import ReferenceFrame
 from pytex.core.lattice import Phase
+from pytex.core.point_groups import point_group_for_cell
 
 # TSL/EDAX .ang "Symmetry" codes mapped onto Laue-class Hermann-Mauguin
 # symbols. The codes identify the Laue group of the indexed phase.
 _TSL_SYMMETRY_CODES = {
     "1": "-1",
+    # EDAX distinguishes the monoclinic unique axis: 2 is c unique, 20 is b
+    # unique (orix's EDAX alias table maps 20 to 121 likewise).
     "2": "2/m",
-    "20": "2/m",
+    "20": "12/m1",
     "22": "mmm",
     "3": "-3",
     "32": "-3m",
@@ -415,6 +418,15 @@ def _parse_ctf_phase_line(line: str, *, phase_id: int) -> dict[str, str]:
         raise ValueError(
             f".ctf phase record {phase_id} declares unsupported Laue code {laue_code}."
         )
+    # Laue code 2 names 2/m without its unique axis; the cell angles fix it.
+    angles = [item for item in fields[1].replace(",", ".").split(";") if item.strip()]
+    if len(angles) == 3:
+        try:
+            alpha, beta, gamma = (float(angle) for angle in angles)
+        except ValueError:
+            pass
+        else:
+            point_group = point_group_for_cell(point_group, alpha, beta, gamma)
     return {
         "phase_id": str(phase_id),
         "name": fields[2] or f"phase_{phase_id}",

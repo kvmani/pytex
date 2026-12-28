@@ -13,6 +13,17 @@ downstream analyses depend on them.
 
 ### Added
 
+- Point-group settings. `SymmetrySpec.setting_rotation` states where a group's
+  symmetry elements lie relative to the crystal axes, and the setting symbols of
+  International Tables name them: `121`, `1m1`, `12/m1` (b unique), `211`,
+  `m11`, `2/m11`, `m2m`, `2mm`, `-4m2`, `312`, `31m`, `-31m`, `-62m`
+  (`pytex.core.point_groups.point_group_setting`; `PointGroup.from_symbol`
+  accepts them too). `SymmetrySpec.from_point_group_operations` finds the
+  setting from a structure's operations, naming it where a symbol exists and
+  carrying any other (a rhombohedral cell on rhombohedral axes) as an explicit
+  rotation. `point_group_for_cell` gives a bare monoclinic symbol its unique
+  axis from the cell angles, and `Lattice.symmetry_mismatch` measures how far
+  a set of operations is from being a symmetry of a lattice.
 - `SymmetrySpec.point_group_operators`, every operation of the point group
   (rotations and improper operations), and `SymmetrySpec.family_vectors`, the
   point-group orbit of a direction. `operators` and `equivalent_vectors` keep
@@ -37,6 +48,45 @@ downstream analyses depend on them.
 
 ### Fixed
 
+- Point-group settings. Every phase was built in one fixed setting per point
+  group, so for a structure in any other setting the symmetry operators were not
+  symmetries of the structure: every monoclinic CIF (`P2_1/c`, `C2/c`: two-fold
+  put along `c` instead of `b`), `P-4m2`, `P312`, `P31m`, `P-31m`, the
+  `Pm2m`/`P2mm` settings, and every `P-6m2` structure, because the symbol
+  `-6m2` was built as `-62m` (two-folds along the a-axes, where International
+  Tables has its mirrors normal to them). Orientation reduction, families, pole
+  figures, IPF sectors and misorientations of those phases were therefore wrong.
+  CIF and pymatgen phases now take the setting from the operations spglib finds
+  (checked against spglib for 21 structures in every non-canonical setting);
+  `-6m2` is the International Tables group and `-62m` its own setting.
+- EBSD readers: EDAX symmetry code 20 is monoclinic with `b` unique (orix reads
+  it so) and now gives `12/m1`, not the c-unique `2/m` of code 2; an Oxford
+  `.ctf` Laue code 2 takes its unique axis from the phase record's cell angles.
+  The workbench builds a monoclinic phase the same way, accepts the setting
+  symbols, and refuses a point group whose standard setting is not a symmetry
+  of the cell instead of building an inconsistent phase. A supplied phase whose
+  source point-group symbol PyTex cannot parse is no longer an error in the
+  Laue-class check, as documented (it caught `KeyError`; parsing raises
+  `ValueError`).
+- The orix bridge exported the rotation subgroup of every phase (`m-3m` became
+  `432`, `6mm` became `6`, whose Laue class `6/m` is a different group), so 21
+  of the 32 point groups changed in a PyTex -> orix -> PyTex round trip.
+  `to_orix_symmetry` now hands over the full point group in its setting, matched
+  by operations (built from them when orix has no named group for the setting),
+  and `from_orix_symmetry` recovers the setting from orix's operations: every
+  group in every setting round-trips. `to_orix_phase` withholds a space-group
+  number whose canonical orix setting would move the symmetry elements (orix
+  derives c-unique `2/m` from number 14).
+- A pole figure's sample directions survive a JSON contract round trip
+  bit-for-bit again. The point-group families of the previous change are unit
+  only to rounding, and renormalizing them on every construction moved the last
+  bit; `PoleFigure` now keeps directions that are unit to a few ulps as given.
+- The workbench ODF-section derivation summed the kernel over the nearest
+  symmetry equivalent of each grain only, so after the ODF became the exact
+  symmetrized sum its "Peak" differed from the reported maximum (by 3.5e-9
+  relative); each term now sums over every equivalent, as the ODF does.
+- The EBSD scan-summary figure caption again names the confidence-index
+  threshold.
 - Families of planes, directions, poles and reflections were orbits under the
   crystal's rotations only, which is half the family for the ten point groups
   with mirrors and no centre of symmetry (`m`, `mm2`, `4mm`, `-4`, `-42m`,

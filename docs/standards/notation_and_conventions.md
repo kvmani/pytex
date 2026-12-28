@@ -75,6 +75,23 @@ Miller-Bravais forms carry the redundancy constraints $h + k + i = 0$ and $u + v
 conversion rules and the direct/reciprocal basal-plane rotation are centralized in
 `hexagonal_and_trigonal_conventions.md`.
 
+### Point-group settings
+
+A point-group symbol names a group; where its symmetry elements lie relative to the crystal axes
+is its *setting*, and PyTex states it rather than assuming it. In the crystal Cartesian frame
+($\mathbf{a} \parallel x$, $\mathbf{c}^{*} \parallel z$) the bare symbols carry these settings: the
+monoclinic $2$, $m$, $2/m$ have the unique axis along $\mathbf{c}$; $\bar{4}2m$, $32$, $3m$, $\bar{3}m$
+have their secondary elements along $\mathbf{a}$ ($321$, $3m1$, $\bar{3}m1$); and $\bar{6}m2$ is the
+International Tables group, mirrors normal to the a-axes. The other settings have their own
+symbols, as International Tables Vol. A writes them: $121$, $1m1$, $12/m1$ ($\mathbf{b}$ unique),
+$211$, $m11$, $2/m11$ ($\mathbf{a}$ unique), $m2m$, $2mm$, $\bar{4}m2$, $312$, $31m$, $\bar{3}1m$, $\bar{6}2m$
+(`pytex.core.point_groups.point_group_setting`). A `SymmetrySpec` built from a structure takes the
+setting from the operations spglib finds in it (`SymmetrySpec.from_point_group_operations`), so a
+$P2_1/c$ phase is $12/m1$ and a $P\bar{4}m2$ phase is $\bar{4}m2$; a setting no symbol names (a
+rhombohedral cell on rhombohedral axes) is carried as an explicit `setting_rotation`. A bare
+monoclinic symbol read with its cell (an Oxford `.ctf` Laue code, a workbench phase) takes its
+unique axis from the cell angles: the two-fold lies along the edge normal to the other two.
+
 ## Canonical Frame Chain
 
 PyTex uses one repository-wide frame-chain doctrine:

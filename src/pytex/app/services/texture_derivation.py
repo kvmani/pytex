@@ -366,9 +366,19 @@ def odf_derivation(
     )
     angles = np.asarray(query.misorientation_angles_to(support, symmetry_aware=True))[0]
     weights = np.asarray(odf.normalized_weights, dtype=float)
-    values = np.asarray(odf.kernel.evaluate(angles, normalized=True), dtype=float)
-    density = float(values @ weights)
     order_g = float(len(np.asarray(phase.symmetry.operators)))
+    # Each grain's term sums the kernel over every symmetry copy of the grain,
+    # exactly as the ODF does: (copies, grains) angles from |q_g . q_copy| =
+    # cos(omega / 2). With specimen symmetry the copies are |G_s| |G| and the
+    # sum is averaged over the specimen operators, so f / |G| is the density.
+    copies = np.asarray(odf._symmetry_copies(), dtype=float)
+    query_quaternion = np.asarray(query.quaternions, dtype=float)[0]
+    cosines = np.clip(np.abs(copies @ query_quaternion), 0.0, 1.0)
+    copy_values = np.asarray(
+        odf.kernel.evaluate((2.0 * np.arccos(cosines)).ravel(), normalized=True), dtype=float
+    ).reshape(cosines.shape)
+    values = copy_values.sum(axis=0) * order_g / copies.shape[0]
+    density = float(values @ weights)
     so3 = odf.kernel.as_so3_kernel()
     constant = float(so3.normalization)
     power = 2.0 * float(so3.kappa)
@@ -494,11 +504,10 @@ def odf_derivation(
             f"f(g) = {density:.5g} on the scale where the kernel integrates to one over SO(3).",
             eq,
             explanation=(
-                "This derivation keeps only the nearest symmetry equivalent of each grain. "
-                "The ODF itself sums the kernel over all |G| equivalents and divides by |G|; "
-                "for a kernel much narrower than the angular distance between equivalents "
-                "the nearest term carries the whole sum, so the two agree, and with very "
-                "wide kernels they begin to differ."
+                "Each term sums the kernel over all |G| symmetry equivalents of the grain, as "
+                "the ODF does, so the total is the ODF's own value. For a kernel much narrower "
+                "than the angular distance between equivalents the nearest one of Step 2 "
+                "carries almost the whole term; with very wide kernels the others add to it."
             ),
         )
     )

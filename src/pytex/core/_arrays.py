@@ -83,6 +83,23 @@ def normalize_vectors(vectors: ArrayLike) -> FloatArray:
     return as_float_array(array / norms[:, None], shape=(None, 3))
 
 
+def unit_vectors(vectors: ArrayLike) -> FloatArray:
+    """Directions as unit vectors, unchanged when they are unit already.
+
+    :func:`normalize_vectors` is not idempotent in the last bit: dividing a
+    vector whose computed norm is ``1 - 2**-53`` by that norm moves it. Where a
+    stored direction must survive being rebuilt from its own serialized values
+    (a contract round trip), rows that are unit to within a few ulps are kept
+    as given and only the others are divided by their norm.
+    """
+
+    array = as_float_array(vectors, shape=(None, 3))
+    norms = np.linalg.norm(array, axis=1)
+    if np.all(np.abs(norms - 1.0) <= 8.0 * np.finfo(np.float64).eps):
+        return array
+    return normalize_vectors(array)
+
+
 def normalize_quaternion(quaternion: ArrayLike) -> FloatArray:
     array = as_float_array(quaternion, shape=(4,))
     norm = float(np.linalg.norm(array))

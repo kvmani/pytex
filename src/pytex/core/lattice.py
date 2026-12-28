@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+from numpy.typing import ArrayLike
 
 from pytex.core._arrays import as_float_array, as_int_array, normalize_vector
 from pytex.core.conventions import BasisKind, FrameDomain
@@ -321,6 +322,34 @@ class Lattice:
         c_vec = np.array([c_x, c_y, np.sqrt(c_z_sq)])
         matrix = np.column_stack([a_vec, b_vec, c_vec])
         return Basis(frame=self.crystal_frame, kind=BasisKind.DIRECT, matrix=matrix)
+
+    def symmetry_mismatch(self, operators: ArrayLike) -> float:
+        """How far a set of point operations is from being a symmetry of this lattice.
+
+        Purpose
+        -------
+        A point operation ``R`` is a symmetry of the lattice when it carries
+        every lattice vector onto a lattice vector, that is when ``A^-1 R A``
+        is an integer matrix for the direct basis ``A``. The largest distance
+        of any entry from the nearest integer is returned: zero to rounding
+        for operations that belong to the lattice, of order one for a
+        symmetry placed in the wrong setting (a two-fold along ``c`` in a cell
+        whose ``beta`` is not a right angle).
+
+        Parameters
+        ----------
+        operators : array_like
+            ``(n, 3, 3)`` operations in this lattice's crystal Cartesian frame.
+
+        Returns
+        -------
+        float
+        """
+
+        basis = self.direct_basis().matrix
+        matrices = np.asarray(operators, dtype=np.float64).reshape(-1, 3, 3)
+        fractional = np.einsum("ij,njk,kl->nil", np.linalg.inv(basis), matrices, basis)
+        return float(np.max(np.abs(fractional - np.rint(fractional)))) if matrices.size else 0.0
 
     def reciprocal_basis(self) -> Basis:
         """The reciprocal basis ``(a*, b*, c*)`` as Cartesian columns.
@@ -733,7 +762,13 @@ class Phase:
         )
         with _spglib_dict_shim_silenced():
             point_group = str(analyzer.get_point_group_symbol())
-        symmetry = SymmetrySpec.from_point_group(point_group, reference_frame=crystal_frame)
+            fractional_rotations = np.array(
+                [
+                    operation.rotation_matrix
+                    for operation in analyzer.get_point_group_operations(cartesian=False)
+                ],
+                dtype=np.float64,
+            )
         space_group = SpaceGroupSpec.from_pymatgen_analyzer(
             analyzer,
             reference_frame=crystal_frame,
@@ -743,6 +778,19 @@ class Phase:
             structure.lattice,
             crystal_frame=crystal_frame,
             provenance=provenance,
+        )
+        # The point group in the setting the structure actually has: spglib's
+        # rotations act on fractional coordinates of this cell, and A W A^-1
+        # carries them into the crystal Cartesian frame. A symbol alone would
+        # put a b-unique monoclinic two-fold, or the <110> two-folds of P-4m2,
+        # along the axes of the canonical setting, where they are not
+        # symmetries of the structure.
+        basis = lattice.direct_basis().matrix
+        cartesian_operations = np.einsum(
+            "ij,njk,kl->nil", basis, fractional_rotations, np.linalg.inv(basis)
+        )
+        symmetry = SymmetrySpec.from_point_group_operations(
+            point_group, cartesian_operations, reference_frame=crystal_frame
         )
         unit_cell = UnitCell.from_pymatgen_structure(
             structure,

@@ -19,7 +19,7 @@ tranche's review checklist completed, not a claim that the area is free of defec
 | T3 | Orientation relationships, transformation, parent reconstruction (Collins gap) | 20% | 100% | complete (session 3) |
 | T4 | Texture: ODF, kernels, harmonics, pole and inverse pole figures | 15% | 100% | complete (session 4) |
 | T5 | Diffraction and TEM: XRD, SAED, CBED, Kikuchi, stage geometry | 15% | 100% | complete (session 4) |
-| T6 | Adapters, file readers, app services and workbench consistency | 15% | 0% | planned |
+| T6 | Adapters, file readers, app services and workbench consistency | 15% | 0% | in progress (session 4) |
 | | **Program total** | 100% | **85%** | |
 
 Program total is the weighted sum: 0.20 x 100% + 0.15 x 100% + 0.20 x 100% + 0.15 x 100% + 0.15 x 100% = 85%.

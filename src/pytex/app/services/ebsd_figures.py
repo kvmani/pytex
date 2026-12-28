@@ -80,8 +80,8 @@ def scan_quality_figure(
         key="scan_quality",
         title="Indexing quality and grain sizes",
         caption=(
-            "Finite quality values on retained orientations, with the confidence threshold "
-            "shown as a dashed line when CI is available. Grain sizes use all retained "
+            "Finite quality values on retained orientations, with the confidence-index "
+            "threshold shown as a dashed line when CI is available. Grain sizes use all retained "
             "orientations and the declared sampling steps."
         ),
         interpretation=(

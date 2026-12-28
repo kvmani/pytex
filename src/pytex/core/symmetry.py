@@ -17,8 +17,11 @@ from pytex.core.conventions import FrameDomain
 from pytex.core.frames import ReferenceFrame
 from pytex.core.point_groups import (
     PointGroup,
+    base_point_group_operators,
     laue_class_symbol_for,
     normalize_point_group_symbol,
+    point_group_setting,
+    point_group_setting_symbols,
     proper_subgroup_symbol_for,
 )
 from pytex.core.provenance import ProvenanceRecord
@@ -231,9 +234,140 @@ def _sector_edge_normals_for_group(proper_group: str) -> np.ndarray:
     return _sector_geometry_table()[proper_group][1]
 
 
-def _vector_in_fundamental_sector(vector: np.ndarray, proper_group: str) -> bool:
-    normals = _sector_edge_normals_for_group(proper_group)
-    return bool(np.all(normals @ np.asarray(vector, dtype=np.float64) >= -_SECTOR_TOLERANCE))
+def _turned(operators: np.ndarray, setting: np.ndarray) -> np.ndarray:
+    """``Q S Q^T`` for every operator ``S``: the group carried into setting ``Q``."""
+
+    turned = np.einsum("ij,njk,lk->nil", setting, np.asarray(operators), setting)
+    return np.ascontiguousarray(turned)
+
+
+def _same_operator_set(first: np.ndarray, second: np.ndarray, tolerance: float) -> bool:
+    if first.shape != second.shape:
+        return False
+    close = np.all(
+        np.abs(first[:, None, :, :] - second[None, :, :, :]) <= tolerance, axis=(2, 3)
+    )
+    return bool(np.all(np.any(close, axis=0)) and np.all(np.any(close, axis=1)))
+
+
+def _operation_axis(operation: np.ndarray) -> tuple[float, float, np.ndarray | None]:
+    """Determinant, rotation angle and signed axis of an orthogonal operation.
+
+    The rotation part is ``det * operation``; its axis is signed by the sense
+    of rotation for angles below 180 degrees and has an arbitrary sign at
+    180 degrees, where the caller tries both. The identity has no axis.
+    """
+
+    determinant = float(np.sign(np.linalg.det(operation)))
+    rotation = determinant * operation
+    cosine = float(np.clip((np.trace(rotation) - 1.0) / 2.0, -1.0, 1.0))
+    angle = float(np.arccos(cosine))
+    if angle < 1e-6:
+        return determinant, 0.0, None
+    skew = np.array(
+        [
+            rotation[2, 1] - rotation[1, 2],
+            rotation[0, 2] - rotation[2, 0],
+            rotation[1, 0] - rotation[0, 1],
+        ]
+    )
+    if np.linalg.norm(skew) > 1e-6:
+        return determinant, angle, skew / np.linalg.norm(skew)
+    symmetric = rotation + np.eye(3)
+    column = symmetric[:, int(np.argmax(np.linalg.norm(symmetric, axis=0)))]
+    return determinant, angle, column / np.linalg.norm(column)
+
+
+def _frame_from_axes(first: np.ndarray, second: np.ndarray | None) -> np.ndarray:
+    """A right-handed orthonormal frame whose first column is ``first``."""
+
+    if second is None:
+        helper = np.eye(3)[int(np.argmin(np.abs(first)))]
+        second = helper - (helper @ first) * first
+    else:
+        second = second - (second @ first) * first
+    second = second / np.linalg.norm(second)
+    return np.column_stack([first, second, np.cross(first, second)])
+
+
+def _setting_rotation_between(
+    reference: np.ndarray, observed: np.ndarray, tolerance: float
+) -> np.ndarray | None:
+    """A proper rotation ``Q`` with ``Q reference Q^T`` equal to ``observed``.
+
+    Two operations of the reference group with non-parallel axes fix the
+    orientation completely, so every pair of observed operations of the same
+    kind (determinant and angle) and the same inter-axis angle is a candidate
+    image; ``Q`` is the rotation carrying the one pair of axis frames onto the
+    other, and the first candidate that maps the whole group is returned. A
+    group with a single axis direction (cyclic, possibly with inversion or a
+    mirror normal to the axis) commutes with rotations about that axis, so any
+    rotation carrying the axis onto its image serves.
+    """
+
+    described = [_operation_axis(operation) for operation in reference]
+    with_axes = [index for index, entry in enumerate(described) if entry[2] is not None]
+    if not with_axes:
+        return np.eye(3) if _same_operator_set(reference, observed, tolerance) else None
+    # The principal axis: the smallest non-zero rotation angle.
+    first = min(with_axes, key=lambda index: described[index][1])
+    first_axis = described[first][2]
+    assert first_axis is not None
+    second: int | None = None
+    for index in with_axes:
+        axis = described[index][2]
+        assert axis is not None
+        if abs(float(axis @ first_axis)) < 1.0 - 1e-6:
+            second = index
+            break
+    observed_described = [_operation_axis(operation) for operation in observed]
+
+    def matching(entry: tuple[float, float, np.ndarray | None]) -> list[np.ndarray]:
+        found = []
+        for determinant, angle, axis in observed_described:
+            if axis is None or determinant != entry[0] or abs(angle - entry[1]) > 1e-4:
+                continue
+            found.append(axis)
+            if abs(angle - np.pi) < 1e-4:
+                found.append(-axis)
+        return found
+
+    second_axis = None if second is None else described[second][2]
+    reference_frame = _frame_from_axes(first_axis, second_axis)
+    for first_image in matching(described[first]):
+        second_images: list[np.ndarray | None] = (
+            [None] if second is None else list(matching(described[second]))
+        )
+        for second_image in second_images:
+            if second_image is not None:
+                assert second_axis is not None
+                if abs(float(second_image @ first_image) - float(second_axis @ first_axis)) > 1e-4:
+                    continue
+            frame = _frame_from_axes(first_image, second_image)
+            setting = frame @ reference_frame.T
+            # Re-orthonormalize so the rotation is exact to rounding.
+            left, _, right = np.linalg.svd(setting)
+            setting = left @ right
+            if np.linalg.det(setting) < 0.0:
+                continue
+            if _same_operator_set(_turned(reference, setting), observed, tolerance):
+                return np.asarray(setting, dtype=np.float64)
+    return None
+
+
+def _setting_symbol_for(symbol: str, setting: np.ndarray) -> str | None:
+    """The setting symbol of ``symbol``'s group whose operators setting ``Q`` gives.
+
+    ``None`` when no symbol names that orientation of the group.
+    """
+
+    canonical = normalize_point_group_symbol(symbol)
+    reference = base_point_group_operators(canonical)
+    target = _turned(reference, setting)
+    for candidate in point_group_setting_symbols(canonical):
+        if _same_operator_set(_turned(reference, point_group_setting(candidate)[1]), target, 1e-8):
+            return candidate
+    return None
 
 
 @cache
@@ -254,7 +388,8 @@ def _full_point_group_operators(point_group: str, proper: np.ndarray) -> np.ndar
     itself: its Laue class is the group with inversion added, whose rotation
     group is ``proper`` together with those ``R``. Those rotations are taken
     from the standard setting of the Laue class, and the stored operators must
-    then lie in it, which is checked rather than assumed.
+    then lie in it, which is checked rather than assumed. A symmetry in another
+    setting is turned back to the canonical one by the caller first.
     """
 
     try:
@@ -421,6 +556,16 @@ class SymmetrySpec:
         The frame the operators act in. Strongly recommended: without it,
         vectors handed to this specification cannot be frame-checked.
     provenance : ProvenanceRecord, optional
+    setting_rotation : np.ndarray, optional
+        The proper rotation ``Q`` that carries the canonical setting of the
+        point group onto the one this symmetry is in: the operators are
+        ``Q S Q^T`` for the canonical operators ``S``, and every
+        setting-dependent geometry (fundamental sector, mirror operations)
+        turns with them. ``None`` is the canonical setting. A monoclinic
+        phase with ``b`` unique, a ``P-4m2`` or a ``P312`` structure need it;
+        :meth:`from_point_group` sets it from a setting symbol such as
+        ``"12/m1"`` and :meth:`from_point_group_operations` from the operations
+        of a structure.
     """
 
     name: str
@@ -429,6 +574,7 @@ class SymmetrySpec:
     specimen_symmetry: str | None = None
     reference_frame: ReferenceFrame | None = None
     provenance: ProvenanceRecord | None = None
+    setting_rotation: np.ndarray | None = None
 
     def __eq__(self, other: object) -> bool:
         # The generated dataclass __eq__ would compare the operator ndarray with
@@ -442,6 +588,7 @@ class SymmetrySpec:
             and self.specimen_symmetry == other.specimen_symmetry
             and self.reference_frame == other.reference_frame
             and bool(np.array_equal(self.operators, other.operators))
+            and bool(np.allclose(self.setting, other.setting, atol=1e-12))
         )
 
     def __hash__(self) -> int:
@@ -460,6 +607,22 @@ class SymmetrySpec:
                 "SymmetrySpec.reference_frame must belong to the crystal or specimen domain."
             )
         object.__setattr__(self, "operators", operators)
+        if self.setting_rotation is not None:
+            setting = as_float_array(self.setting_rotation, shape=(3, 3))
+            if not is_rotation_matrix(setting):
+                raise ValueError("SymmetrySpec.setting_rotation must be a proper rotation matrix.")
+            if np.allclose(setting, np.eye(3), atol=1e-12):
+                object.__setattr__(self, "setting_rotation", None)
+            else:
+                object.__setattr__(self, "setting_rotation", setting)
+
+    @property
+    def setting(self) -> np.ndarray:
+        """The setting rotation ``Q``, the identity for the canonical setting."""
+
+        if self.setting_rotation is None:
+            return np.eye(3, dtype=np.float64)
+        return np.asarray(self.setting_rotation, dtype=np.float64)
 
     @property
     def order(self) -> int:
@@ -510,18 +673,37 @@ class SymmetrySpec:
         mirror normals, Schoenflies naming, and crystal-system membership.
         """
 
-        return PointGroup.from_symbol(self.point_group)
+        group = PointGroup.from_symbol(normalize_point_group_symbol(self.point_group))
+        base = base_point_group_operators(self.point_group)
+        return PointGroup(
+            hermann_mauguin=group.hermann_mauguin,
+            schoenflies=group.schoenflies,
+            crystal_system=group.crystal_system,
+            operators=base if self.setting_rotation is None else _turned(base, self.setting),
+        )
 
     def laue_symmetry(self) -> SymmetrySpec:
         """The Laue-class symmetry corresponding to this one.
 
         Use it when a calculation must respect only what diffraction can
         distinguish — pole figures and inverse pole figures being the standard
-        cases.
+        cases. The Laue class keeps this symmetry's setting.
         """
 
+        laue = self.laue_group_symbol
+        if self.setting_rotation is not None:
+            named = _setting_symbol_for(laue, self.setting)
+            if named is None:
+                return SymmetrySpec.from_point_group(
+                    laue,
+                    reference_frame=self.reference_frame,
+                    specimen_symmetry=self.specimen_symmetry,
+                    provenance=self.provenance,
+                    setting_rotation=self.setting @ point_group_setting(laue)[1].T,
+                )
+            laue = named
         return SymmetrySpec.from_point_group(
-            self.laue_group_symbol,
+            laue,
             reference_frame=self.reference_frame,
             specimen_symmetry=self.specimen_symmetry,
             provenance=self.provenance,
@@ -556,6 +738,7 @@ class SymmetrySpec:
         reference_frame: ReferenceFrame | None = None,
         specimen_symmetry: str | None = None,
         provenance: ProvenanceRecord | None = None,
+        setting_rotation: ArrayLike | None = None,
     ) -> SymmetrySpec:
         """Build a symmetry specification from a Hermann-Mauguin symbol.
 
@@ -569,7 +752,12 @@ class SymmetrySpec:
         point_group : str
             Hermann-Mauguin symbol, for example ``"m-3m"``, ``"432"``,
             ``"6/mmm"``. The stored operators are those of the corresponding
-            proper group.
+            proper group. A setting symbol places the symmetry elements:
+            ``"12/m1"`` puts the monoclinic two-fold along ``b`` (the bare
+            ``"2/m"`` keeps it along ``c``), and ``"-4m2"``, ``"312"``,
+            ``"31m"``, ``"-31m"`` and ``"-62m"`` turn the secondary elements
+            about the principal axis (see
+            :func:`~pytex.core.point_groups.point_group_setting`).
         reference_frame : ReferenceFrame, optional
             The frame the operators act in. Strongly recommended: without it,
             the specification cannot verify that vectors handed to it live in
@@ -577,6 +765,11 @@ class SymmetrySpec:
         specimen_symmetry : str, optional
             Name of an associated statistical specimen symmetry.
         provenance : ProvenanceRecord, optional
+        setting_rotation : array_like, optional
+            A further proper rotation applied after the symbol's own setting,
+            for a setting no symbol names (a rhombohedral cell on rhombohedral
+            axes, for example). :meth:`from_point_group_operations` finds it
+            from a structure's operations.
 
         Returns
         -------
@@ -585,13 +778,103 @@ class SymmetrySpec:
 
         proper_group = _normalized_proper_point_group(point_group)
         operators = _operators_for_proper_point_group(proper_group)
+        setting = point_group_setting(point_group)[1]
+        if setting_rotation is not None:
+            extra = as_float_array(setting_rotation, shape=(3, 3))
+            if not is_rotation_matrix(extra):
+                raise ValueError("setting_rotation must be a proper rotation matrix.")
+            setting = extra @ setting
+        is_canonical = bool(np.allclose(setting, np.eye(3), atol=1e-12))
         return cls(
             name=proper_group,
             point_group=point_group,
-            operators=operators,
+            operators=operators if is_canonical else _turned(operators, setting),
             specimen_symmetry=specimen_symmetry,
             reference_frame=reference_frame,
             provenance=provenance,
+            setting_rotation=None if is_canonical else setting,
+        )
+
+    @classmethod
+    def from_point_group_operations(
+        cls,
+        point_group: str,
+        operations: ArrayLike,
+        *,
+        reference_frame: ReferenceFrame | None = None,
+        specimen_symmetry: str | None = None,
+        provenance: ProvenanceRecord | None = None,
+        tolerance: float = 1e-5,
+    ) -> SymmetrySpec:
+        """The symmetry of a structure, in the setting its own operations show.
+
+        Purpose
+        -------
+        A point-group symbol does not say how the symmetry elements sit
+        relative to the crystal axes: ``P2_1/c`` has its two-fold along ``b``,
+        ``P-4m2`` its two-folds along ``<110>``, ``P312`` along ``<1-10>``.
+        Building the symmetry from the symbol alone would put them in the
+        canonical setting, where they are not symmetries of the structure at
+        all. This finds the proper rotation that carries the canonical group
+        onto the operations actually present, names the setting where a
+        symbol exists for it, and checks the result.
+
+        Parameters
+        ----------
+        point_group : str
+            The symbol of the group the operations form, for example what
+            spglib reports.
+        operations : array_like
+            ``(order, 3, 3)`` point-group operations, proper and improper, in
+            the crystal Cartesian frame of ``reference_frame``.
+        reference_frame, specimen_symmetry, provenance
+            As for :meth:`from_point_group`.
+        tolerance : float
+            Element-wise tolerance for matching operations.
+
+        Returns
+        -------
+        SymmetrySpec
+            Whose :attr:`point_group_operators` equal ``operations``.
+
+        Raises
+        ------
+        ValueError
+            When the operations are not the named group in any orientation.
+        """
+
+        observed = as_float_array(operations, shape=(None, 3, 3))
+        canonical = normalize_point_group_symbol(point_group)
+        reference = base_point_group_operators(canonical)
+        if observed.shape[0] != reference.shape[0]:
+            raise ValueError(
+                f"{observed.shape[0]} operations cannot form point group {point_group}, "
+                f"which has {reference.shape[0]}."
+            )
+        for symbol in point_group_setting_symbols(canonical):
+            named = point_group_setting(symbol)[1]
+            if _same_operator_set(_turned(reference, named), observed, tolerance):
+                return cls.from_point_group(
+                    symbol,
+                    reference_frame=reference_frame,
+                    specimen_symmetry=specimen_symmetry,
+                    provenance=provenance,
+                )
+        setting = _setting_rotation_between(reference, observed, tolerance)
+        if setting is None:
+            raise ValueError(
+                f"The operations given do not form point group {point_group} in any "
+                "orientation of the crystal Cartesian frame."
+            )
+        # The setting was measured from the base orientation of the generators;
+        # from_point_group applies the canonical symbol's own setting (the 90
+        # degree turn of -6m2) first, so that is taken off here.
+        return cls.from_point_group(
+            canonical,
+            reference_frame=reference_frame,
+            specimen_symmetry=specimen_symmetry,
+            provenance=provenance,
+            setting_rotation=setting @ point_group_setting(canonical)[1].T,
         )
 
     @classmethod
@@ -777,7 +1060,13 @@ class SymmetrySpec:
         discretized axial specimen symmetry, say) the rotations are returned.
         """
 
-        return _full_point_group_operators(self.point_group, np.asarray(self.operators))
+        if self.setting_rotation is None:
+            return _full_point_group_operators(self.point_group, np.asarray(self.operators))
+        setting = self.setting
+        canonical = _turned(np.asarray(self.operators), setting.T)
+        full = _turned(_full_point_group_operators(self.point_group, canonical), setting)
+        full.setflags(write=False)
+        return full
 
     def family_vectors(self, vector: ArrayLike, *, antipodal: bool = False) -> np.ndarray:
         """The crystallographic family of one direction: its point-group orbit.
@@ -898,8 +1187,8 @@ class SymmetrySpec:
             point_group=self.point_group,
             proper_point_group=self.proper_point_group,
             antipodal=antipodal,
-            vertices=_sector_vertices_for_group(self.proper_point_group),
-            edge_normals=_sector_edge_normals_for_group(self.proper_point_group),
+            vertices=self._sector_vertices(),
+            edge_normals=self._sector_edge_normals(),
         )
 
     def vector_in_fundamental_sector(self, vector: ArrayLike, *, antipodal: bool = True) -> bool:
@@ -911,9 +1200,23 @@ class SymmetrySpec:
         """
 
         candidate = normalize_vector(vector)
-        if antipodal and candidate[2] < 0.0:
+        # The sector lies in the upper hemisphere of the canonical setting,
+        # whose pole is turned with the setting.
+        if antipodal and float(self.setting[:, 2] @ candidate) < 0.0:
             candidate = -candidate
-        return _vector_in_fundamental_sector(candidate, self.proper_point_group)
+        return bool(np.all(self._sector_edge_normals() @ candidate >= -_SECTOR_TOLERANCE))
+
+    def _sector_vertices(self) -> np.ndarray:
+        vertices = np.asarray(_sector_vertices_for_group(self.proper_point_group))
+        if self.setting_rotation is None or vertices.shape[0] == 0:
+            return np.asarray(vertices, dtype=np.float64)
+        return np.asarray(vertices @ self.setting.T, dtype=np.float64)
+
+    def _sector_edge_normals(self) -> np.ndarray:
+        normals = np.asarray(_sector_edge_normals_for_group(self.proper_point_group))
+        if self.setting_rotation is None:
+            return np.asarray(normals, dtype=np.float64)
+        return np.asarray(normals @ self.setting.T, dtype=np.float64)
 
     def reduce_vector_to_fundamental_sector(
         self,
@@ -949,7 +1252,7 @@ class SymmetrySpec:
         reduced = _reduce_normalized_vectors_to_sector(
             normalized,
             self.operators,
-            _sector_edge_normals_for_group(self.proper_point_group),
+            self._sector_edge_normals(),
             antipodal=antipodal,
         )
         return as_float_array(reduced[0], shape=(3,))
@@ -983,7 +1286,7 @@ class SymmetrySpec:
         reduced = _reduce_normalized_vectors_to_sector(
             np.asarray(normalized, dtype=np.float64).reshape(-1, 3),
             self.operators,
-            _sector_edge_normals_for_group(self.proper_point_group),
+            self._sector_edge_normals(),
             antipodal=antipodal,
         )
         array = np.ascontiguousarray(reduced)

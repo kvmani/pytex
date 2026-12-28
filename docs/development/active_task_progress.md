@@ -5,7 +5,7 @@ current enough that work can resume after an interrupted agent session without r
 history. Governed by the cardinal rule in `AGENTS.md`: ledger plus commit-and-push to `main`
 after every substantial increment.
 
-## Code review and EBSD performance program (2026-12-27, Claude; T1-T5 complete on 2026-12-28; T6 open)
+## Code review and EBSD performance program (2026-12-27, Claude; T1-T5 complete on 2026-12-28; T6 in progress)
 
 Owner request: a thorough multi-session review of the major components for accuracy and
 consistency, bugs fixed, EBSD performance improved, with tranche tracking and a concise summary
@@ -15,6 +15,49 @@ report. The tranches, weights, checklist and coverage live in
 Plan: T1 EBSD (this session), T2 core orientation, T3 OR and reconstruction, T4 texture,
 T5 diffraction and TEM, T6 adapters and app services. Each fix lands with a test that fails on the
 previous code; each optimization lands with a reference-equivalence test.
+
+### T6 adapters, readers and app consistency (2026-12-28, Claude, in progress)
+
+Goal: review `pytex.adapters` (orix, kikuchipy, abTEM, LaboTex, XRDML, scan files, manifests) and
+the workbench services for convention and unit consistency with the core. Plan: (1) orientation
+conventions across the orix and kikuchipy adapters by round trip against hand-derived matrices;
+(2) EBSD scan readers: vendor Euler frame against the map frame (MTEX
+`convertEuler2SpatialReferenceFrame`), the `.ang` phase-column base, the Laue-class binding of
+non-centrosymmetric phases; (3) LaboTex and XRDML units and angle conventions; (4) app services
+against the library functions they wrap, including `grain_exchange` in boundary reports.
+Each fix lands with a test that fails on the previous code.
+- Step 1 (this commit): point-group settings, orix symmetry bridge, monoclinic scan codes.
+  - orix orientation and Miller conversions checked exact (default lab2crystal equals orix
+    `from_euler`; plane and direction Cartesian errors <= 3.5e-14 for Al, Mg, triclinic).
+  - Defect fixed (core, found through the orix probe): one fixed setting per point group, so
+    the operators of every structure in another setting were not its symmetries. Measured
+    against spglib: all monoclinic CIFs (two-fold on c, not b), P-4m2, P312, P31m, P-31m,
+    Pm2m/P2mm, and every P-6m2 (`-6m2` was built as `-62m`). New `setting_rotation`,
+    setting symbols (`12/m1`, `-4m2`, `312`, `31m`, `-31m`, `-62m`, ...), and
+    `SymmetrySpec.from_point_group_operations` (used by `Phase.from_pymatgen_structure`);
+    sectors, Laue class, proper subgroup and point-group operators turn with the setting.
+    `tests/unit/test_point_group_settings.py` (135 cases); 14 of its 21 structure cases fail
+    on the previous code.
+  - Defect fixed: orix export was the rotation subgroup (21 of 32 groups changed on a round
+    trip). Now matched by operations; every symbol in every setting round-trips. orix
+    `Symmetry.from_matrix` loses some 180 degree rotations about general axes, so groups orix
+    does not name are built from PyTex quaternions. `to_orix_phase` withholds a space-group
+    number whose canonical orix setting differs.
+  - Defect fixed: EDAX code 20 (b unique) mapped to c-unique `2/m`; `.ctf` Laue 2 now reads its
+    unique axis from the cell angles; workbench accepts setting symbols, applies the cell rule,
+    and refuses a symmetry that is not a symmetry of the cell (`Lattice.symmetry_mismatch`).
+    `_check_laue_agreement` caught `KeyError` where parsing raises `ValueError`.
+  - Regressions found and fixed: two `test_foundation_feature_priorities` contract round trips
+    failed since T5 (`family_vectors` output re-normalized by `PoleFigure`, last-bit drift;
+    `unit_vectors` keeps unit rows as given); the workbench ODF derivation's peak differed from
+    the ODF by 3.5e-9 since T4 (nearest-equivalent sum; now the full symmetric sum); the EBSD
+    summary caption lost "confidence-index threshold" in the maintainer's 7db6f94 rewording
+    (word restored, test unchanged). Bisected with a scratch worktree; all three predate T6.
+  - Lanes: point groups, symmetry, families, lattice, sectors, foundation, adapters, scan files,
+    EBSD, app (46 files: 2104 passed, the 2 failures above then fixed), broad symmetry consumer
+    lane (57 unit files + integration + parity: 1774 passed). ruff, mypy, integrity clean.
+  - Next: scan-reader Euler frame policy and `.ang` phase base, LaboTex/XRDML units, app
+    services vs library, kikuchipy and abTEM conventions, T6 summary.
 
 ### T5 diffraction and TEM (2026-12-28, Claude; complete)
 

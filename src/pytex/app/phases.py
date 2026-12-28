@@ -39,7 +39,12 @@ from pytex.app.uploads import uploaded_name_and_text
 from pytex.core.conventions import FrameDomain, Handedness
 from pytex.core.frames import ReferenceFrame
 from pytex.core.lattice import AtomicSite, Lattice, Phase, SpaceGroupSpec, UnitCell
-from pytex.core.point_groups import PointGroup, all_point_group_symbols
+from pytex.core.point_groups import (
+    PointGroup,
+    all_point_group_symbols,
+    point_group_for_cell,
+    point_group_setting_symbols,
+)
 from pytex.core.provenance import ProvenanceRecord
 from pytex.core.symmetry import SymmetrySpec
 
@@ -59,6 +64,15 @@ __all__ = [
 #: same calculation cannot disagree about what ``a``, ``b`` and ``c`` mean. A
 #: user who needs a different crystal-frame convention is doing library work,
 #: not application work.
+
+# The 32 point-group symbols and the setting symbols that place their symmetry
+# elements (12/m1, -4m2, 312, ...); see pytex.core.point_groups.point_group_setting.
+_ACCEPTED_POINT_GROUP_SYMBOLS = frozenset(
+    variant
+    for symbol in all_point_group_symbols()
+    for variant in point_group_setting_symbols(symbol)
+)
+
 APP_CRYSTAL_FRAME = ReferenceFrame(
     name="crystal",
     domain=FrameDomain.CRYSTAL,
@@ -232,7 +246,7 @@ class PhaseSpec:
 
     def __post_init__(self) -> None:
         symbol = self.point_group.strip()
-        if symbol not in all_point_group_symbols():
+        if symbol not in _ACCEPTED_POINT_GROUP_SYMBOLS:
             raise InvalidInputError(
                 f"{symbol!r} is not one of the 32 crystallographic point groups.",
                 field="point_group",
@@ -585,9 +599,21 @@ class PhaseSpec:
             self.gamma,
             crystal_frame=APP_CRYSTAL_FRAME,
         )
-        symmetry = SymmetrySpec.from_point_group(
-            self.point_group, reference_frame=APP_CRYSTAL_FRAME
-        )
+        # A bare monoclinic symbol takes its unique axis from the cell angles.
+        point_group = point_group_for_cell(self.point_group, self.alpha, self.beta, self.gamma)
+        symmetry = SymmetrySpec.from_point_group(point_group, reference_frame=APP_CRYSTAL_FRAME)
+        mismatch = lattice.symmetry_mismatch(symmetry.point_group_operators)
+        if mismatch > 1e-4:
+            raise InvalidInputError(
+                f"Point group {point_group} in its standard setting is not a symmetry of this "
+                "cell: its symmetry elements do not lie along the cell's axes.",
+                field="point_group",
+                hint=(
+                    "Name the setting the cell is in, for example 12/m1 for a monoclinic cell "
+                    "with b unique, -4m2, 312, 31m, -31m or -62m, or give the cell in the "
+                    "standard setting of the point group."
+                ),
+            )
         unit_cell = (
             UnitCell(
                 lattice=lattice,

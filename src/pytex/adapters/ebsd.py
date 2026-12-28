@@ -423,7 +423,7 @@ def _check_laue_agreement(
 
     try:
         source_laue = laue_class_symbol_for(point_group)
-    except KeyError:
+    except (KeyError, ValueError):
         # A symbol PyTex cannot parse gives nothing to compare against; the
         # caller's Phase is then the only symmetry statement available.
         return

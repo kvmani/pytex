@@ -53,15 +53,31 @@ def to_orix_phase(pytex_phase: Phase) -> Any:
     """Export the symmetry and six cell parameters used for Miller geometry."""
 
     from diffpy.structure import Lattice, Structure
+    from orix.quaternion.symmetry import get_point_group
+
+    from pytex.adapters.orix import _ORIX_OPERATOR_TOLERANCE, _orix_operations, to_orix_symmetry
+    from pytex.core.symmetry import _same_operator_set
 
     orix_phase_cls, _ = _orix_types()
     cell = pytex_phase.lattice
     lattice = Lattice(cell.a, cell.b, cell.c, cell.alpha_deg, cell.beta_deg, cell.gamma_deg)
+    point_group = to_orix_symmetry(pytex_phase.symmetry)
+    # orix derives the point group of a Phase from its space-group number, in
+    # the canonical setting of that number (P2_1/c gives c-unique 2/m). The
+    # space group is handed over only when that is the phase's own group;
+    # otherwise orix would silently put the symmetry elements on other axes.
+    space_group = pytex_phase.space_group_number
+    if space_group is not None and not _same_operator_set(
+        _orix_operations(get_point_group(int(space_group), proper=False)),
+        _orix_operations(point_group),
+        _ORIX_OPERATOR_TOLERANCE,
+    ):
+        space_group = None
     return orix_phase_cls(
         name=pytex_phase.name,
         structure=Structure(lattice=lattice),
-        point_group=pytex_phase.symmetry.point_group,
-        space_group=pytex_phase.space_group_number,
+        point_group=point_group,
+        space_group=space_group,
     )
 
 

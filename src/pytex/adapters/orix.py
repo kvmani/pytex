@@ -9,24 +9,18 @@ from pytex.core.batches import RotationSet
 from pytex.core.conventions import BasisKind
 from pytex.core.frames import ReferenceFrame
 from pytex.core.lattice import CrystalDirection, CrystalPlane, MillerIndex, Phase
-from pytex.core.orientation import Orientation, OrientationSet, Rotation
+from pytex.core.orientation import (
+    Orientation,
+    OrientationSet,
+    Rotation,
+    matrices_to_quaternions,
+)
 from pytex.core.provenance import ProvenanceRecord
-from pytex.core.symmetry import SymmetrySpec
+from pytex.core.symmetry import SymmetrySpec, _same_operator_set
 
-_PROPER_POINT_GROUP_TO_ORIX = {
-    "1": "C1",
-    "2": "C2",
-    "222": "D2",
-    "3": "C3",
-    "32": "D3",
-    "4": "C4",
-    "422": "D4",
-    "6": "C6",
-    "622": "D6",
-    "23": "T",
-    "432": "O",
-}
-
+# Element-wise tolerance for matching orix operations against PyTex ones. Both
+# libraries build the groups from exact generators, so they agree to rounding.
+_ORIX_OPERATOR_TOLERANCE = 1e-8
 
 def _orix_types() -> tuple[Any, Any, Any, Any, Any]:
     """The orix types this adapter converts to and from.
@@ -56,13 +50,51 @@ def _quaternion_array_from_orix(obj: Any, *, name: str) -> tuple[np.ndarray, boo
     return np.ascontiguousarray(array, dtype=np.float64), int(array.shape[0]) == 1
 
 
+def _orix_operations(orix_symmetry: Any) -> np.ndarray:
+    """Every operation of an orix symmetry as a 3x3 matrix, improper ones as ``-R``."""
+
+    matrices = np.asarray(orix_symmetry.to_matrix(), dtype=np.float64).reshape(-1, 3, 3)
+    improper = np.asarray(orix_symmetry.improper, dtype=bool).reshape(-1)
+    return np.where(improper[:, None, None], -matrices, matrices)
+
+
 def to_orix_symmetry(symmetry: SymmetrySpec) -> Any:
     """Convert a PyTex symmetry specification to an orix symmetry object.
+
+    Purpose
+    -------
+    Hands the *same* point group to orix: the full group, mirrors and
+    inversion included, in the same setting. A ``m-3m`` phase becomes orix
+    ``m-3m`` rather than its rotation group ``432``, a ``6mm`` phase stays
+    ``6mm`` rather than ``6`` (whose Laue class ``6/m`` is a different
+    group), and a ``P2_1/c`` phase with ``b`` unique becomes ``12/m1``.
+
+    Method
+    ------
+    The orix group whose operations equal
+    :attr:`~pytex.core.symmetry.SymmetrySpec.point_group_operators` is
+    returned, the one with the same name first. A setting no named orix group
+    has (``12/m1``, or a rhombohedral cell on rhombohedral axes) is built from
+    the operations themselves and carries the PyTex symbol as its name.
     """
 
     _, _, _, orix_symmetry, _ = _orix_types()
-    attribute = _PROPER_POINT_GROUP_TO_ORIX[symmetry.proper_point_group]
-    return getattr(orix_symmetry, attribute)
+    target = np.asarray(symmetry.point_group_operators, dtype=np.float64)
+    groups = sorted(
+        orix_symmetry._groups, key=lambda group: str(group.name) != symmetry.point_group
+    )
+    for group in groups:
+        if _same_operator_set(_orix_operations(group), target, _ORIX_OPERATOR_TOLERANCE):
+            return group
+    improper = np.linalg.det(target) < 0.0
+    # From PyTex quaternions rather than orix's own matrix conversion, which
+    # loses some 180-degree rotations about general axes.
+    built = orix_symmetry.Symmetry(
+        matrices_to_quaternions(np.where(improper[:, None, None], -target, target))
+    )
+    built.improper = improper
+    built.name = symmetry.point_group
+    return built
 
 
 def from_orix_symmetry(orix_symmetry: Any, *, reference_frame: ReferenceFrame) -> SymmetrySpec:
@@ -70,12 +102,20 @@ def from_orix_symmetry(orix_symmetry: Any, *, reference_frame: ReferenceFrame) -
 
     The reference frame must be supplied: orix symmetries carry no PyTex
     frame identity, and inventing one would silently assert an alignment.
+    The point group is named from orix and placed in the setting its
+    operations show, so ``to_orix_symmetry`` and this function round-trip
+    every one of the 32 groups in each setting.
     """
 
     point_group = str(getattr(orix_symmetry, "name", "")).strip()
     if not point_group:
         raise ValueError("Unable to derive a point-group name from the orix symmetry object.")
-    return SymmetrySpec.from_point_group(point_group, reference_frame=reference_frame)
+    return SymmetrySpec.from_point_group_operations(
+        point_group,
+        _orix_operations(orix_symmetry),
+        reference_frame=reference_frame,
+        tolerance=1e-6,
+    )
 
 
 def to_orix_rotation(rotations: Rotation | RotationSet) -> Any:

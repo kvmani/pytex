@@ -246,6 +246,10 @@ def _definitions() -> dict[str, _PointGroupDefinition]:
             "6/mmm",
             "32",
             12,
+            # The base orientation: two-folds along the a-axes, which is the
+            # -62m setting. The symbol -6m2 itself (International Tables:
+            # mirrors normal to the a-axes, two-folds along <1-10>) is this
+            # turned by 90 degrees, see _SETTING_VARIANTS.
             (_rotoinversion(_Z, 60.0), _rotation(_X, 180.0)),
         ),
         "6/mmm": define(
@@ -321,9 +325,150 @@ def _symbol_aliases() -> dict[str, str]:
     aliases["43m"] = "-43m"
     aliases["s6"] = "-3"
     aliases["3/m"] = "-6"
-    aliases["-62m"] = "-6m2"
+    for variant, (canonical, _) in _SETTING_VARIANTS.items():
+        aliases[variant.lower()] = canonical
     aliases["62m"] = "-6m2"
     return aliases
+
+
+# Hermann-Mauguin symbols that name a particular orientation (setting) of one of
+# the 32 groups, with the canonical group and the proper rotation Q that carries
+# the base orientation of its generators onto the named one: operators of the
+# variant are Q S Q^T for the base operators S, in the crystal Cartesian frame
+# (a along x, b in the x-y plane). Every symbol not listed is its own base. The
+# base of -6m2 has its two-folds along the a-axes, which is the -62m setting,
+# because the proper subgroup 32 is generated that way; the symbol -6m2 itself
+# is turned by 90 degrees from it. The bare monoclinic symbols "2", "m", "2/m" keep the
+# unique axis along z (c unique); "121" etc. place it along b (y), "211" etc.
+# along a (x). "-4m2", "312", "31m", "-31m" and "-62m" are the settings whose
+# secondary symmetry elements are turned about the principal axis relative to
+# "-42m", "321", "3m1", "-3m1" and "-6m2" (International Tables Vol. A, Table
+# 10.1.2.2; the settings spglib reports for space groups 115-120, 149, 151,
+# 153, 157, 159, 162, 163, 187-190).
+_UNIQUE_Y = _rotation(_X, -90.0)
+_UNIQUE_X = _rotation(_Y, 90.0)
+_TURN_45 = _rotation(_Z, 45.0)
+_TURN_90 = _rotation(_Z, 90.0)
+_IDENTITY = np.eye(3, dtype=np.float64)
+_SETTING_VARIANTS: dict[str, tuple[str, np.ndarray]] = {
+    "112": ("2", _IDENTITY),
+    "121": ("2", _UNIQUE_Y),
+    "211": ("2", _UNIQUE_X),
+    "11m": ("m", _IDENTITY),
+    "1m1": ("m", _UNIQUE_Y),
+    "m11": ("m", _UNIQUE_X),
+    "112/m": ("2/m", _IDENTITY),
+    "12/m1": ("2/m", _UNIQUE_Y),
+    "2/m11": ("2/m", _UNIQUE_X),
+    "m2m": ("mm2", _UNIQUE_Y),
+    "2mm": ("mm2", _UNIQUE_X),
+    "-4m2": ("-42m", _TURN_45),
+    "321": ("32", _IDENTITY),
+    "312": ("32", _TURN_90),
+    "3m1": ("3m", _IDENTITY),
+    "31m": ("3m", _TURN_90),
+    "-3m1": ("-3m", _IDENTITY),
+    "-31m": ("-3m", _TURN_90),
+    "-6m2": ("-6m2", _TURN_90),
+    "-62m": ("-6m2", _IDENTITY),
+}
+for _matrix in (_UNIQUE_Y, _UNIQUE_X, _TURN_45, _TURN_90, _IDENTITY):
+    _matrix.setflags(write=False)
+
+
+def base_point_group_operators(symbol: str) -> np.ndarray:
+    """All operators of a group in the base orientation of its generators.
+
+    The orientation every setting rotation of :func:`point_group_setting` is
+    measured from; it differs from the named setting only for ``-6m2``.
+    """
+
+    return _operators_for_symbol(normalize_point_group_symbol(symbol))
+
+
+def point_group_setting(symbol: str) -> tuple[str, np.ndarray]:
+    """The canonical point group a symbol names, and the rotation to its setting.
+
+    Purpose
+    -------
+    A Hermann-Mauguin symbol such as ``"-4m2"`` or ``"12/m1"`` names one of the
+    32 point groups *and* the orientation of its symmetry elements relative to
+    the crystal axes. This resolves the symbol into the canonical group
+    (``"-42m"``, ``"2/m"``) and the proper rotation ``Q`` that turns the
+    base orientation of the group's generators into the named one, so the
+    operators of the named group are ``Q S Q^T`` for the base operators ``S``
+    of :func:`base_point_group_operators`. The base is the named setting for
+    every canonical symbol except ``-6m2``, whose base is ``-62m``.
+
+    Parameters
+    ----------
+    symbol : str
+        Any accepted point-group symbol.
+
+    Returns
+    -------
+    tuple of (str, numpy.ndarray)
+        The canonical Hermann-Mauguin symbol and the ``(3, 3)`` setting
+        rotation, the identity for a symbol that names the base setting.
+    """
+
+    canonical = normalize_point_group_symbol(symbol)
+    variant = _SETTING_VARIANTS.get(symbol.replace(" ", "").lower())
+    if variant is None:
+        return canonical, _IDENTITY
+    return canonical, variant[1]
+
+
+_MONOCLINIC_UNIQUE_AXIS_SYMBOLS = {
+    "2": {"a": "211", "b": "121"},
+    "m": {"a": "m11", "b": "1m1"},
+    "2/m": {"a": "2/m11", "b": "12/m1"},
+}
+
+
+def point_group_for_cell(
+    symbol: str, alpha_deg: float, beta_deg: float, gamma_deg: float, *, tolerance_deg: float = 1e-3
+) -> str:
+    """The setting symbol a bare monoclinic symbol takes for a given cell.
+
+    Purpose
+    -------
+    The monoclinic two-fold (or mirror normal) lies along the one cell edge
+    perpendicular to the other two, so the cell angles fix the setting that a
+    bare ``"2"``, ``"m"`` or ``"2/m"`` leaves open: ``beta != 90`` puts it along
+    ``b`` (``"12/m1"``), ``alpha != 90`` along ``a`` (``"2/m11"``). A cell with
+    ``gamma != 90`` or with all three angles right keeps the bare symbol, whose
+    unique axis is ``c``. Any other symbol, or a setting symbol, is returned
+    unchanged. Readers whose phase records state only the Laue class and the
+    cell (Oxford ``.ctf``) need this; without it the two-fold of a b-unique
+    cell would be placed along ``c``, where it is not a symmetry of the
+    lattice.
+    """
+
+    bare = symbol.replace(" ", "").lower()
+    options = _MONOCLINIC_UNIQUE_AXIS_SYMBOLS.get(bare)
+    if options is None:
+        return symbol
+    right = [
+        abs(float(angle) - 90.0) <= tolerance_deg for angle in (alpha_deg, beta_deg, gamma_deg)
+    ]
+    if right == [True, False, True]:
+        return options["b"]
+    if right == [False, True, True]:
+        return options["a"]
+    return symbol
+
+
+def point_group_setting_symbols(symbol: str) -> tuple[str, ...]:
+    """Every setting symbol of the canonical group, the canonical one first."""
+
+    canonical = normalize_point_group_symbol(symbol)
+    variants = [
+        name
+        for name, (base, _) in _SETTING_VARIANTS.items()
+        if base == canonical and name != canonical
+    ]
+    return (canonical, *variants)
 
 
 def normalize_point_group_symbol(symbol: str) -> str:
@@ -426,16 +571,21 @@ class PointGroup:
         Accepts the usual spellings (``"m-3m"``, ``"6/mmm"``, ``"432"``) and
         normalizes them, so equivalent notations resolve to the same group.
         Raises for a symbol that is not one of the 32 crystallographic point
-        groups.
+        groups. A setting symbol (``"-4m2"``, ``"12/m1"``, ``"312"``, see
+        :func:`point_group_setting`) gives the operators in that setting, under
+        the canonical Hermann-Mauguin name.
         """
 
-        canonical = normalize_point_group_symbol(symbol)
+        canonical, setting = point_group_setting(symbol)
         definition = _definition_table()[canonical]
+        operators = _operators_for_symbol(canonical)
+        if not np.allclose(setting, np.eye(3), atol=1e-12):
+            operators = np.einsum("ij,njk,lk->nil", setting, operators, setting)
         return cls(
             hermann_mauguin=definition.hermann_mauguin,
             schoenflies=definition.schoenflies,
             crystal_system=definition.crystal_system,
-            operators=_operators_for_symbol(canonical),
+            operators=operators,
         )
 
     @property
@@ -533,17 +683,39 @@ class PointGroup:
 
     def laue_class(self) -> PointGroup:
         """This group's Laue class, as a full :class:`PointGroup`.
+
+        Built from this group's own operators with inversion added, so it is in
+        the same setting.
         """
 
-        return PointGroup.from_symbol(self.laue_class_symbol)
+        laue = _definition_table()[self.laue_class_symbol]
+        operators = np.asarray(self.operators)
+        has_inversion = np.all(
+            np.isclose(operators, _INVERSION, atol=_OPERATOR_TOLERANCE), axis=(1, 2)
+        )
+        if not np.any(has_inversion):
+            operators = np.concatenate([operators, -operators], axis=0)
+        return PointGroup(
+            hermann_mauguin=laue.hermann_mauguin,
+            schoenflies=laue.schoenflies,
+            crystal_system=laue.crystal_system,
+            operators=operators,
+        )
 
     def proper_subgroup(self) -> PointGroup:
         """The rotation subgroup of this group, as a full :class:`PointGroup`.
 
         The group whose operators act on orientations; see :attr:`rotations`.
+        It is this group's own rotations, so it is in the same setting.
         """
 
-        return PointGroup.from_symbol(self.proper_subgroup_symbol)
+        proper = _definition_table()[self.proper_subgroup_symbol]
+        return PointGroup(
+            hermann_mauguin=proper.hermann_mauguin,
+            schoenflies=proper.schoenflies,
+            crystal_system=proper.crystal_system,
+            operators=self.rotations,
+        )
 
     def mirror_normals(self) -> np.ndarray:
         """Unit normals of the mirror planes in this group.
