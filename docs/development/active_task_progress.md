@@ -5,7 +5,7 @@ current enough that work can resume after an interrupted agent session without r
 history. Governed by the cardinal rule in `AGENTS.md`: ledger plus commit-and-push to `main`
 after every substantial increment.
 
-## Code review and EBSD performance program (2026-12-27, Claude; T1 complete 2026-12-28; T2 in progress; T3-T6 open)
+## Code review and EBSD performance program (2026-12-27, Claude; T1 complete, T2 70% on 2026-12-28; T3-T6 open)
 
 Owner request: a thorough multi-session review of the major components for accuracy and
 consistency, bugs fixed, EBSD performance improved, with tranche tracking and a concise summary
@@ -15,6 +15,18 @@ report. The tranches, weights, checklist and coverage live in
 Plan: T1 EBSD (this session), T2 core orientation, T3 OR and reconstruction, T4 texture,
 T5 diffraction and TEM, T6 adapters and app services. Each fix lands with a test that fails on the
 previous code; each optimization lands with a reference-equivalence test.
+
+### T2 step 4 (2026-12-28, Claude): fundamental-region keys and Mackenzie bounds
+
+- Keys under random symmetry operators: 6 of 2,620 cubic and 1 of 2,620 tetragonal rows split by
+  1e-12 at a 12-decimal rounding boundary (random orientations, not only zone boundaries).
+  Users: `fundamental_region_key` and the SO(3) grid deduplication (re-rounded to 10 decimals,
+  so a rare split leaves one extra grid point). Documented in the docstring; no exact hashing
+  scheme exists, so tolerance comparison is recommended for complete grouping.
+- Maximum disorientation over 200,000 random misorientations per group stays below the
+  literature bound (62.80, 93.84, 98.42, 120.0, 104.48 deg): 62.58, 93.62, 97.95, 119.27, 104.18.
+- T2 at 70%; program 30.5%. Remaining T2: symmetry tables, Rodrigues/homochoric near 180 deg,
+  specimen symmetry in projection.
 
 ### T2 step 3 (2026-12-28, Claude): Euler angles at Phi = 180 degrees
 
