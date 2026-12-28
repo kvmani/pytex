@@ -551,12 +551,22 @@ def correct_ghosts(
         # method reaches the same point that alternating projection between the
         # positivity set and the fixed-even-part set converges to, in tens of
         # iterations instead of thousands.
+        # ftol must be far below the objective's own scale. L-BFGS-B stops when
+        # the reduction divided by max(|f|, 1) falls below ftol, and once the
+        # density is feasible f is only the penalty, ~1e-6 |c|^2: the default
+        # 2.2e-9 then stopped after a handful of iterations at a strictly
+        # feasible point (minimum +0.001 m.r.d.) instead of the minimum-norm
+        # one, which touches zero.
         solution = minimize(
             objective,
             start,
             jac=True,
             method="L-BFGS-B",
-            options={"maxiter": settings.max_iterations, "gtol": settings.tolerance},
+            options={
+                "maxiter": settings.max_iterations,
+                "gtol": settings.tolerance,
+                "ftol": 1e-15,
+            },
         )
         coefficients = np.ascontiguousarray(solution.x, dtype=np.float64)
         iterations = int(solution.nit)

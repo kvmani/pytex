@@ -288,31 +288,6 @@ def _model_inputs(request: dict[str, Any], spec: PhaseSpec) -> dict[str, Any]:
     }
 
 
-def _odf_random_reference(phase: Any) -> float:
-    r"""What a random texture reads as from ``ODF.evaluate(normalized=True)``.
-
-    Not 1, which is the trap this function exists to close. The kernel is
-    normalised to integrate to one over the whole of SO(3), but a
-    symmetry-aware evaluation folds every query into the fundamental zone,
-    which is :math:`1/|G|` of SO(3) for a proper rotation group :math:`G`. A
-    uniform distribution therefore reads :math:`|G|`, not 1 — and dividing by
-    :math:`|G|` is what puts an ODF section on the same multiples-of-random
-    scale as the pole figures beside it.
-
-    Measured before it was derived: a random texture reads 23.9 for m-3m and
-    11.9 for 6/mmm, against operator counts of 24 and 12.
-    ``test_app_texture.py::test_a_random_texture_reads_one_mrd_in_every_view``
-    checks both, because a factor of 24 in a quantity labelled "m.r.d." is the
-    kind of error that survives every test that only compares a figure with
-    itself.
-    """
-
-    symmetry = getattr(phase, "symmetry", None)
-    if symmetry is None:
-        return 1.0
-    return float(len(np.asarray(symmetry.operators)))
-
-
 def _crystal_plane(phase: Any, indices: tuple[int, ...]) -> Any:
     from pytex.core.lattice import CrystalPlane, MillerIndex
 
@@ -782,12 +757,10 @@ def _odf_sections(request: dict[str, Any]) -> dict[str, Any]:
 
     phi1 = np.asarray(sections.phi1_deg, dtype=float)
     big_phi = np.asarray(sections.big_phi_deg, dtype=float)
-    # `normalized=True` normalises the kernel over SO(3), not over the
-    # fundamental zone, so a random texture reads |G| rather than 1. Dividing by
-    # the reference is what makes this figure's scale the same m.r.d. scale as
-    # the pole figures beside it, instead of one 24 times larger wearing the
-    # same unit.
-    densities = np.asarray(sections.densities, dtype=float) / _odf_random_reference(phase)
+    # `normalized=True` averages the kernel over the symmetry-equivalent copies
+    # of the support, so the sections are on the same m.r.d. scale as the pole
+    # figures beside them: a random texture reads 1 for every crystal symmetry.
+    densities = np.asarray(sections.densities, dtype=float)
     phi2_values = np.asarray(sections.phi2_deg, dtype=float)
 
     columns: tuple[Column, ...] = (
@@ -958,10 +931,9 @@ def _harmonic_sections(odf: Any, *, resolution_deg: float) -> list[dict[str, Any
     """Slice a harmonic ODF at the three phi-2 sections texture papers print.
 
     A harmonic ODF has no section method of its own: it is a series, evaluated
-    wherever it is asked. It also needs no ``|G|`` correction of the kind
-    :func:`_odf_random_reference` applies to a discrete ODF, because its
-    densities are already in multiples of a random distribution by
-    construction — its mean density over SO(3) is 1.
+    wherever it is asked. Its densities are in multiples of a random
+    distribution by construction — its mean density over SO(3) is 1 — as a
+    discrete ODF's ``evaluate(normalized=True)`` is.
     """
 
     from pytex.core.orientation import OrientationSet
@@ -1155,8 +1127,7 @@ def _measured_odf(
         resolution_deg=resolution_deg,
         normalized=True,
     )
-    reference = _odf_random_reference(phase)
-    densities = np.asarray(sections.densities, dtype=float) / reference
+    densities = np.asarray(sections.densities, dtype=float)
     phi1_axis = [float(value) for value in np.asarray(sections.phi1_deg, dtype=float)]
     big_phi_axis = [float(value) for value in np.asarray(sections.big_phi_deg, dtype=float)]
     payload = [

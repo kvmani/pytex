@@ -33,6 +33,51 @@ downstream analyses depend on them.
 
 ### Fixed
 
+- `ODF.evaluate(normalized=True)` now returns multiples of a random distribution
+  for every crystal and specimen symmetry. It evaluated the kernel at the single
+  nearest symmetry equivalent, so a random texture read about `|G|` (3.99 for
+  `mmm`, 11.8 for `6/mmm`, 24 for `m-3m`) and callers divided by `|G|`, which
+  is wrong wherever kernel tails overlap (Abel-Poisson, `m-3m`: 14.6 instead of
+  24). The density is now the full symmetrized sum
+  `(1/|G_s||G_c|) sum_i w_i sum_{t,s} K(omega(g, t g_i s))`; random reads
+  1.00 for every group and kernel, and the compensating divisions in the ODF
+  sections, component fitting and the texture workbench are gone. **Changes
+  results**: callers that divided `normalized=True` densities by `|G|` must
+  stop.
+- `ODF.evaluate` now imposes the ODF's `specimen_symmetry`, which it ignored.
+- `ODF.evaluate` with a Gaussian or Abel-Poisson kernel no longer crashes on any
+  query set (a broadcasting error in the kernel series), and the series now
+  evaluates in O(N) memory by the Chebyshev recurrence.
+- The von Mises-Fisher kernel honours `normalized=True`; its SO(3) integral was
+  between 2e-5 and 0.17 depending on halfwidth instead of 1.
+- Pole figures computed from a kernel ODF use the kernel's exact pole response
+  (its Radon transform, `sum_l A_l P_l(cos theta)`) instead of the SO(3)
+  kernel evaluated on the sphere, which is exact only for de la Vallee Poussin:
+  an Abel-Poisson figure peaked at 56.8 m.r.d. against a true 31.3. Gaussian
+  and Abel-Poisson are now exact; von Mises-Fisher remains the documented
+  approximation.
+- Friedel's law in kernel pole figures averages the `h` and `-h` responses,
+  `(K(theta) + K(pi - theta)) / 2`, instead of folding the angle to
+  `arccos|cos|`. Folding was exact only for narrow kernels: at a 50 degree
+  halfwidth the figures were 5-15 % off the fibre integral of the ODF, so no
+  ODF reproduced them and the harmonic inversion of synthetic figures showed
+  inflated ghost lobes (negative over 9 % of orientation space instead of 5 %).
+  `random_pole_density` is unchanged by the averaging, so it now returns the
+  same value for both `antipodal` settings.
+- Ghost correction reaches the minimum-norm odd part it documents. L-BFGS-B's
+  default `ftol` is an absolute test when the objective is below 1, and once
+  the density was feasible the objective was only the 1e-6 penalty, so it
+  stopped after a few iterations at a strictly feasible point (minimum
+  +0.001 m.r.d.) with a larger odd part than necessary.
+- Fitting texture components to a kernel ODF uses the symmetrized component
+  densities: a random cubic texture fitted as 84 % random with 16 % spurious
+  components (now 99.8 % random), and a planted 30 % Copper plus 70 % random
+  failed to converge (now 0.300 Copper, 0.697 random).
+- ODF sections of a discrete ODF are evaluated as orientations under the
+  crystal symmetry. The plotting builder used a Euclidean distance between
+  Euler triplets and no symmetry, so equivalent orientations read different
+  densities. The sections' shared colour-bar label is now "m.r.d.".
+
 - Parent-grain reconstruction no longer depends on which symmetry branch a
   child orientation is stored on. The vote proposed, and the refinement
   aligned, only `C V_0` for each child, which is right only when the child is
@@ -143,6 +188,19 @@ downstream analyses depend on them.
 ### Changed
 
 Performance only; results are unchanged except where noted.
+
+- Kernel ODF evaluation caches the support's symmetry copies on the ODF and
+  prunes them exactly: the half-angle `arccos|p.q|` is a metric, so a copy
+  farther than the kernel's negligible radius (1e-16 of the peak; 1e-10 for the
+  truncated Gaussian and Abel-Poisson series) plus a query group's radius is
+  dropped for the whole group, groups are split along their principal axis and
+  each child filters only its parent's candidates. Against the full sum the
+  result differs by at most 2e-15 of the peak (4e-10 for the series kernels).
+  2,000 queries on 5,000 support orientations under `m-3m`: de la Vallee
+  Poussin 0.96 s (4.65 s before, nearest-equivalent only), Gaussian 3.6 s
+  (crashed before; 64 s for the unpruned symmetrized sum). The axial texture
+  workbench request, which now imposes all 144 operators of its specimen
+  symmetry, takes 11 s.
 
 - Parent reconstruction's vote counts support with a k-d tree search among
   candidate parents instead of an all-pairs comparison: memory grows linearly

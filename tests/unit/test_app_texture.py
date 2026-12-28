@@ -95,11 +95,11 @@ class TestTheRandomBaseline:
     def test_a_random_texture_reads_one_mrd_in_every_view(self, phase: dict) -> None:
         """The ODF sections must be on the same scale as the pole figure.
 
-        They were not. `ODF.evaluate(normalized=True)` normalises the kernel
-        over the whole of SO(3), while a symmetry-aware evaluation folds every
-        query into the fundamental zone — which is 1/|G| of it. So a random
-        texture read |G|: 23.9 for m-3m and 11.9 for 6/mmm, against operator
-        counts of 24 and 12, in a column labelled "m.r.d.".
+        They were not. `ODF.evaluate(normalized=True)` evaluated the kernel at
+        the nearest symmetry equivalent only, so a random texture read |G|:
+        23.9 for m-3m and 11.9 for 6/mmm, against operator counts of 24 and
+        12, in a column labelled "m.r.d.". The workbench first divided by |G|;
+        since 2026-12-28 the evaluation averages over all equivalents itself.
 
         Both symmetries are checked because a single one cannot distinguish a
         correct normalisation from a constant fudge factor.

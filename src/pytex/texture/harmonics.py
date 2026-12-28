@@ -893,9 +893,9 @@ class HarmonicODF:
         # scale error is invisible unless the ODF itself is inspected.
         blocks = []
         for pole_figure in pole_figures:
-            # Friedel folding is a property of the measurement, so it is read
-            # off each figure rather than chosen here; the normalization must
-            # follow it, or the fitted densities carry a factor of two.
+            # Friedel's law is a property of the measurement, so it is read off
+            # each figure rather than chosen here, and the normalization is
+            # stated with the same flag.
             kernel_mean = random_pole_density(
                 inversion_kernel, antipodal=pole_figure.antipodal
             )

@@ -159,11 +159,13 @@ measured directions, which must be at the level of the quadrature error: a corre
 the fit would have bought positivity with data agreement it is not entitled to spend.
 
 **What it recovers.** On an orthorhombic single-component texture whose answer is known by
-construction, the even-only inversion is negative over 9% of orientation space with its maximum
-depressed to 3.74 m.r.d. against a true 4.06. Positivity correction restores the maximum to
-4.24 m.r.d., leaves 0.1% negative, and *halves* the quadrature-weighted distance to the true
-distribution, while changing the predicted pole densities by 1e-3 m.r.d. against measured values of
-order 1 to 4. Those numbers are computed and pinned by `tests/unit/test_ghost_correction.py`.
+construction, the even-only inversion is negative over 5% of orientation space, reaching
+-0.32 m.r.d., with its maximum depressed to 3.73 m.r.d. against a true 3.81. Positivity correction
+restores the maximum to 4.01 m.r.d., leaves 0.2% of orientations negative by at most 4e-5 m.r.d.
+(the minimum-norm correction sits on the positivity boundary), and *halves* the quadrature-weighted
+distance to the true distribution, while changing the predicted pole densities by about 1e-3 m.r.d.,
+the quadrature error. Those numbers are computed and pinned by
+`tests/unit/test_ghost_correction.py`.
 
 ## Assumptions And Limits
 

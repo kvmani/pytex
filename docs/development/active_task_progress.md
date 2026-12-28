@@ -16,6 +16,59 @@ Plan: T1 EBSD (this session), T2 core orientation, T3 OR and reconstruction, T4 
 T5 diffraction and TEM, T6 adapters and app services. Each fix lands with a test that fails on the
 previous code; each optimization lands with a reference-equivalence test.
 
+### T4 texture (2026-12-28, Claude, in progress)
+
+Goal: review `pytex.texture` (ODF models, kernels, harmonic expansion and reconstruction, pole and
+inverse pole figures, sections, components and fibres, sample symmetry, ghosts, Kearns factors)
+for accuracy and consistency, and time the hot paths. Plan: (1) normalization and invariants of
+the ODF and pole figures (integral 1, mean intensity 1 m.r.d., symmetry invariance, Friedel /
+antipodal handling); (2) kernel definitions against Bunge / Hielscher and MTEX (de la Vallee
+Poussin, half-width, Fourier coefficients); (3) harmonic expansion round trips and the
+pole-figure inversion; (4) inverse pole figures and sections; (5) performance of evaluation on
+grids. Each fix lands with a test that fails on the previous code.
+
+- Step 1 (ODF normalization, kernels, pole response, ghosts; landed in this commit):
+  - `ODF.evaluate` took the kernel at the nearest symmetric copy only, so `normalized=True` read a
+    random texture as about `|G|` (`mmm` 3.99, `6/mmm` 11.8, `m-3m` 24; Abel-Poisson `m-3m`
+    14.6, tails lost) and callers divided by `|G|` (sections, component fit, texture workbench,
+    `_odf_random_reference`). Now the full symmetrized sum over `G_s x G_c` copies, specimen
+    symmetry included (it was ignored); random reads 1.00 for every group and kernel; all
+    `/ order` compensations removed.
+  - Gaussian / Abel-Poisson `evaluate` crashed on any set (broadcast in `_character_values`);
+    replaced by an O(N) Chebyshev recurrence (6e-14 of the old formula). vMF ignored
+    `normalized` (SO(3) integral 2e-5..0.17); now divides by `ive(0,k) - ive(1,k)`.
+  - New `KernelSpec.pole_response`: exact Radon transform `sum A_l P_l(cos)` for Gaussian / AP
+    (AP pole figure peaked 56.8 vs true 31.3); vMF keeps the documented approximation.
+  - Friedel: pole responses average `K(theta)` and `K(pi - theta)` instead of folding the angle;
+    folding was 5-15 % off the ODF's fibre integral at 50 deg halfwidth. This is what broke
+    `test_ghost_correction_moves_the_solution_towards_the_true_texture` once the truth was
+    symmetrized: the folded synthetic figures were inconsistent with any ODF. With exact figures
+    the distance ratio is 0.52 (< 0.6) and the even-only inversion is negative over 4.9 % (was
+    9 %); the premise threshold moved from 0.05 to 0.04 with the reason in the test docstring.
+  - Ghost correction: L-BFGS-B's default `ftol` (absolute below |f| = 1) stopped at a strictly
+    feasible point (+0.001 m.r.d.); `ftol=1e-15` reaches the minimum-norm boundary (-4e-5).
+    Worked example `ghost-problem` prose and the theory note numbers updated (regenerated).
+  - Component fit design uses symmetrized single-component ODFs: random cubic texture 84 % ->
+    99.8 % random; planted 30 % Copper + 70 % random now 0.300 / 0.697 (did not converge).
+  - Plotting `_bunge_section_grid` evaluated a discrete ODF with a Euclidean Euler distance and no
+    symmetry; now evaluates orientations; shared label "m.r.d.".
+  - Performance: symmetry copies cached on the ODF (`_support_copies`, init=False); exact
+    hierarchical pruning by the half-angle metric (copies beyond the kernel's negligible radius,
+    1e-16 of peak / 1e-10 for series kernels, plus the group radius); dVP via exp(e log c), dense
+    over survivors; series kernels gather survivors. `odf_component_volume_fractions` passes each
+    ball at once. 2000 x 5000 `m-3m`: dVP 0.96 s (4.65 s before, unsymmetrized), Gaussian 3.6 s
+    (crashed). The axial workbench request (144 specimen operators now imposed, 1728 copies)
+    11 s against 3.9 s before when they were ignored; orthorhombic 3.0 s.
+  - Tests (fail on the previous code): random = 1 m.r.d. per group and kernel; every normalized
+    kernel integrates to 1; specimen symmetry imposed; pole response = Radon transform; pruning
+    matches the full sum (2e-15, 4e-10 series); component fit random / planted; section
+    symmetry.
+  - Evidence: texture lane 625 passed (20 files incl. plotting, app texture / Kearns, ghosts,
+    harmonics, preferred orientation); worked examples 183 passed; ruff, mypy (213 files), repo
+    integrity clean.
+  - Next: harmonic ODF against the kernel ODF (same density on a grid), inverse pole figures and
+    sectors, volume fractions, Kearns factors; then the T4 summary report.
+
 ### T2 session 3 + T3 (2026-12-28, Claude; T2 and T3 complete)
 
 Plan: finish T2 (representation conversions near 180 degrees, symmetry-group tables, specimen

@@ -494,10 +494,11 @@ def odf_derivation(
             f"f(g) = {density:.5g} on the scale where the kernel integrates to one over SO(3).",
             eq,
             explanation=(
-                "Only the minimum-angle symmetry equivalent of each grain enters the sum. For a "
-                "kernel much narrower than the angular distance between symmetry equivalents "
-                "this is the full symmetrized sum divided by |G|; with very wide kernels the "
-                "two begin to differ."
+                "This derivation keeps only the nearest symmetry equivalent of each grain. "
+                "The ODF itself sums the kernel over all |G| equivalents and divides by |G|; "
+                "for a kernel much narrower than the angular distance between equivalents "
+                "the nearest term carries the whole sum, so the two agree, and with very "
+                "wide kernels they begin to differ."
             ),
         )
     )

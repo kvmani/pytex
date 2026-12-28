@@ -192,7 +192,7 @@ result = min(
 
 ## Ghost correction removes the negative density the even part leaves
 
-The even-degree half of an ODF is all a pole figure determines, and on its own it is not a density: here it falls to about -0.46 multiples of random over part of orientation space, which is the classical ghost artefact. Correction holds that even part fixed - it is what the data say - and adds the smallest odd part that makes the whole non-negative. Because the added part is the smallest one that works, the constraint ends up exactly tight: the minimum density of the corrected distribution sits on zero rather than comfortably above it. The maximum rises at the same time, from 3.75 to 4.22 m.r.d., which is the other half of the ghost signature: the even-only solution pays for its false lobes by depressing the true peak.
+The even-degree half of an ODF is all a pole figure determines, and on its own it is not a density: here it falls to about -0.31 multiples of random over part of orientation space, which is the classical ghost artefact. Correction holds that even part fixed - it is what the data say - and adds the smallest odd part that makes the whole non-negative. Because the added part is the smallest one that works, the constraint ends up exactly tight: the minimum density of the corrected distribution sits on zero rather than comfortably above it. The maximum rises at the same time, from 3.73 to 4.01 m.r.d., which is the other half of the ghost signature: the even-only solution pays for its false lobes by depressing the true peak.
 
 **Symbols**
 
@@ -290,7 +290,7 @@ result = float(np.min(correction.odf.quadrature_densities))
 
 | Quantity | Computed (live) | Expected (reference) | Unit | Deviation | Tolerance | Status |
 | --- | --- | --- | --- | --- | --- | --- |
-| `ghost-correction-restores-a-non-negative-density` | -0.0000 | 0.0000 | m.r.d. | 3.52e-05 | 1e-03 | ✅ pass |
+| `ghost-correction-restores-a-non-negative-density` | -0.0000 | 0.0000 | m.r.d. | 3.98e-05 | 1e-03 | ✅ pass |
 
 **Why this value**: Analytic: an orientation distribution is a probability density and cannot be negative, and the correction minimizes the norm of the odd part subject to that constraint. A minimum-norm feasible point lies on the boundary of the feasible set whenever the unconstrained point is infeasible, so the minimum density is zero to within the quadrature resolution.
 
@@ -399,7 +399,7 @@ result = float(correction.pole_figure_max_change)
 
 | Quantity | Computed (live) | Expected (reference) | Unit | Deviation | Tolerance | Status |
 | --- | --- | --- | --- | --- | --- | --- |
-| `ghost-correction-leaves-the-measured-fit-untouched` | 0.000878 | 0.000000 | m.r.d. | 8.78e-04 | 5e-03 | ✅ pass |
+| `ghost-correction-leaves-the-measured-fit-untouched` | 0.001135 | 0.000000 | m.r.d. | 1.13e-03 | 5e-03 | ✅ pass |
 
 **Why this value**: Analytic: a Friedel-symmetric pole figure is the integral of the ODF over a kernel even under h -> -h, and an odd-degree generalized spherical harmonic integrates to zero against an even kernel. The change is therefore exactly zero in the continuum; the tolerance is the quadrature discretization error at a 15 degree Bunge step.
 

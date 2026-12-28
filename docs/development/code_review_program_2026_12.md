@@ -17,12 +17,12 @@ tranche's review checklist completed, not a claim that the area is free of defec
 | T1 | EBSD: maps, segmentation, grain statistics, boundaries, cleanup, CSL, GND, import, overlays | 20% | 100% | complete (sessions 1-2) |
 | T2 | Core: orientation, symmetry, Euler conventions, misorientation, fundamental regions | 15% | 100% | complete (session 2) |
 | T3 | Orientation relationships, transformation, parent reconstruction (Collins gap) | 20% | 100% | complete (session 3) |
-| T4 | Texture: ODF, kernels, harmonics, pole and inverse pole figures | 15% | 0% | planned |
+| T4 | Texture: ODF, kernels, harmonics, pole and inverse pole figures | 15% | 60% | in progress (session 4) |
 | T5 | Diffraction and TEM: XRD, SAED, CBED, Kikuchi, stage geometry | 15% | 0% | planned |
 | T6 | Adapters, file readers, app services and workbench consistency | 15% | 0% | planned |
-| | **Program total** | 100% | **55%** | |
+| | **Program total** | 100% | **64%** | |
 
-Program total is the weighted sum: 0.20 x 100% + 0.15 x 100% + 0.20 x 100% = 55%.
+Program total is the weighted sum: 0.20 x 100% + 0.15 x 100% + 0.20 x 100% + 0.15 x 60% = 64%.
 
 ### T1 checklist
 
@@ -79,6 +79,22 @@ Program total is the weighted sum: 0.20 x 100% + 0.15 x 100% + 0.20 x 100% = 55%
 | Pixel-level parent assignment (Collins twin gap) | tried: naive best-neighbour per pixel is worse (30-36 % vs 37-43 % within 3 deg); a spatially regularized method is a new capability, moved to the roadmap |
 | GT and Pitsch definitions | pinned by their parallelisms and the published 2.40 / 5.26 deg distances from KS in `test_transformation.py`; intervariant sets follow |
 | Variant selection and transformation-texture prediction | no such surface exists; the workbench's variant-list parser silently accepted reversed ranges (**bug fixed**, failing-before test) |
+
+### T4 checklist
+
+| Item | State |
+| --- | --- |
+| ODF m.r.d. normalization under crystal symmetry | **bug fixed**: nearest-equivalent kernel read a random texture as the group order (24 for `m-3m`), and callers divided by it; full symmetrized sum, random = 1.00 for 4 groups x 3 kernels; failing-before tests |
+| Specimen symmetry in `ODF.evaluate` | **bug fixed**: ignored; now imposed (failing-before test) |
+| Gaussian / Abel-Poisson evaluation on query sets | **bug fixed**: crashed (broadcasting); O(N) Chebyshev recurrence, 6e-14 of the old formula |
+| Kernel normalization over SO(3) | **bug fixed** for von Mises-Fisher (integral 2e-5 to 0.17); all four integrate to 1 at 3-60 deg, K(hw) = K(0)/2 |
+| Pole response of a kernel ODF | **bug fixed**: SO(3) kernel used on the sphere; exact Radon transform for Gaussian and Abel-Poisson (AP peak 56.8 vs true 31.3 before); test against the fibre integral |
+| Friedel's law in pole figures | **bug fixed**: folding the angle into [0, 90] deg was 5-15 % off at 50 deg halfwidth; exact h / -h average |
+| Ghost correction optimizer | **bug fixed**: default `ftol` stopped at a strictly feasible point (+0.001 m.r.d.); now reaches the minimum-norm boundary |
+| Component fitting against a kernel ODF | **bug fixed**: random cubic texture read 16 % spurious components; planted 30 % Copper failed to converge; failing-before test |
+| ODF sections (plotting builder) | **bug fixed**: Euclidean Euler distance without symmetry; failing-before test |
+| Evaluation cost | exact pruning of symmetry copies; 2,000 x 5,000 `m-3m`: dVP 0.96 s (was 4.65 s without the symmetrized sum), Gaussian 3.6 s (crashed) |
+| Harmonic ODF against the kernel ODF; inverse pole figures; volume fractions; Kearns factors | open |
 
 ## Summary report: T3, session 3 (2026-12-28)
 

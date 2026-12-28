@@ -92,7 +92,7 @@ The complete set of computed-versus-expected values at a glance:
 | `ghost-odd-degrees-are-half-the-harmonic-basis` | 0.46740 | 0.46739 | &mdash; | ✅ |
 | `ghost-cubic-first-odd-invariant-is-degree-nine` | 9 | 9 | &mdash; | ✅ |
 | `ghost-correction-restores-a-non-negative-density` | -0.0000 | 0.0000 | m.r.d. | ✅ |
-| `ghost-correction-leaves-the-measured-fit-untouched` | 0.000878 | 0.000000 | m.r.d. | ✅ |
+| `ghost-correction-leaves-the-measured-fit-untouched` | 0.001135 | 0.000000 | m.r.d. | ✅ |
 | `texture-pole-figure-mrd-unit-mean-density` | [1.000000000000, -0.000000000000] | [1.000000000000, 0.000000000000] | m.r.d. | ✅ |
 | `texture-pole-figure-resampling-and-addition-identities` | [0.000000000000, 2.000000000000] | [0.000000000000, 2.000000000000] | m.r.d. | ✅ |
 | `kearns-random-texture-is-one-third` | 0.001800 | 0.000000 | &mdash; | ✅ |

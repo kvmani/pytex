@@ -133,10 +133,9 @@ def _odf_frames(odf: Any) -> tuple[Any, Any, Any, Any]:
 def _evaluate_mrd(odf: Any, euler_deg: np.ndarray) -> np.ndarray:
     """Density in multiples of random at Bunge angles, for either ODF representation.
 
-    A harmonic ODF evaluates in m.r.d. already. A discrete ODF's
-    ``evaluate(normalized=True)`` folds each query into the fundamental zone,
-    which is ``1/|G|`` of SO(3), so a random texture reads ``|G|``; dividing by
-    the crystal symmetry order puts it on the same scale.
+    Both representations evaluate in m.r.d.: a harmonic ODF by construction,
+    a discrete ODF through ``evaluate(normalized=True)``, which averages the
+    kernel over the symmetry-equivalent copies of its support.
     """
 
     crystal_frame, specimen_frame, symmetry, phase = _odf_frames(odf)
@@ -159,9 +158,7 @@ def _evaluate_mrd(odf: Any, euler_deg: np.ndarray) -> np.ndarray:
         if harmonic:
             values[start:stop] = np.asarray(odf.evaluate(query), dtype=np.float64)
         else:
-            values[start:stop] = (
-                np.asarray(odf.evaluate(query, normalized=True), dtype=np.float64) / order
-            )
+            values[start:stop] = np.asarray(odf.evaluate(query, normalized=True), dtype=np.float64)
     return values
 
 

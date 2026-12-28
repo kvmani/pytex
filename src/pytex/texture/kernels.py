@@ -155,22 +155,31 @@ class DeLaValleePoussinKernel:
 
 
 
-def _character_values(orders: np.ndarray, omega: np.ndarray) -> np.ndarray:
-    """SO(3) characters chi_l(omega) = sin((2l+1) omega/2) / sin(omega/2)."""
-
-    half = omega / 2.0
-    sin_half = np.sin(half)
-    numerators = np.sin((2.0 * orders[:, None] + 1.0) * half[None, :])
-    limits = np.broadcast_to((2.0 * orders[:, None] + 1.0), numerators.shape)
-    with np.errstate(divide="ignore", invalid="ignore"):
-        ratio = numerators / sin_half[None, :]
-    return np.asarray(np.where(np.abs(sin_half)[None, :] > 1e-12, ratio, limits))
-
-
 def _series_evaluate(coefficients: np.ndarray, omega: np.ndarray) -> np.ndarray:
-    orders = np.arange(coefficients.shape[0], dtype=np.float64)
-    characters = _character_values(orders, omega)
-    return np.asarray(coefficients @ characters, dtype=np.float64)
+    """``sum_l A_l chi_l(omega)`` with ``chi_l = sin((2l+1) omega/2) / sin(omega/2)``.
+
+    Accepts angles of any shape and returns the same shape. The numerators
+    ``x_l = sin((2l+1) h)`` follow the three-term recurrence
+    ``x_{l+1} = 2 cos(2h) x_l - x_{l-1}``, so memory stays linear in the number
+    of angles; forming every character at once took ``(L + 1)`` times the
+    angle array, which an ODF evaluated on a map-sized support cannot afford.
+    Where ``sin h`` vanishes the characters take their limit ``2l + 1``.
+    """
+
+    angles = np.asarray(omega, dtype=np.float64)
+    half = angles.reshape(-1) / 2.0
+    sin_half = np.sin(half)
+    twice_cos = 2.0 * np.cos(2.0 * half)
+    previous = -sin_half  # x_{-1} = sin(-h)
+    current = sin_half.copy()  # x_0 = sin(h)
+    total = np.zeros_like(half)
+    for coefficient in np.asarray(coefficients, dtype=np.float64):
+        total += coefficient * current
+        previous, current = current, twice_cos * current - previous
+    limit = float(np.sum(np.asarray(coefficients) * (2.0 * np.arange(len(coefficients)) + 1.0)))
+    with np.errstate(divide="ignore", invalid="ignore"):
+        values = np.where(np.abs(sin_half) > 1e-12, total / sin_half, limit)
+    return np.asarray(values, dtype=np.float64).reshape(angles.shape)
 
 
 def _truncated_coefficients(
@@ -283,7 +292,7 @@ class GaussianSO3Kernel:
         omega = np.asarray(omega_rad, dtype=np.float64)
         if np.any(np.abs(omega) > np.pi + 1e-12):
             raise ValueError("Kernel angles must lie in [-pi, pi] radians.")
-        values = _series_evaluate(self._coefficients, np.atleast_1d(omega)).reshape(omega.shape)
+        values = _series_evaluate(self._coefficients, omega)
         values = np.ascontiguousarray(values)
         values.setflags(write=False)
         return values
@@ -412,7 +421,7 @@ class AbelPoissonKernel:
         omega = np.asarray(omega_rad, dtype=np.float64)
         if np.any(np.abs(omega) > np.pi + 1e-12):
             raise ValueError("Kernel angles must lie in [-pi, pi] radians.")
-        values = _series_evaluate(self._coefficients, np.atleast_1d(omega)).reshape(omega.shape)
+        values = _series_evaluate(self._coefficients, omega)
         values = np.ascontiguousarray(values)
         values.setflags(write=False)
         return values

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Literal
 
@@ -96,12 +96,13 @@ def random_pole_density(kernel: KernelSpec, *, antipodal: bool = False) -> float
         The kernel the ODF was estimated with.
     antipodal : bool
         Match a response that identifies opposite poles. Friedel's law makes a
-        diffraction pole figure blind to the sign of a normal, and a response
-        evaluated at ``arccos|cos|`` therefore has a *different* random level:
-        the kernel's near lobe is counted for both members of every antipodal
-        pair, which asymptotically doubles it. Normalizing a folded response by
-        the unfolded mean is a factor-of-two scale error, so this flag must
-        match the response being normalized.
+        diffraction pole figure the mean of the ``h`` and ``-h`` figures, and
+        the response averages the kernel at ``theta`` and ``pi - theta``
+        accordingly. Averaging leaves the spherical mean unchanged, so both
+        settings return the same value; the flag is kept so a caller states
+        the convention of the response it normalizes. (Before 2026-12-28 the
+        antipodal response folded the angle instead, which roughly doubled its
+        random level and was exact only for narrow kernels.)
 
     Returns
     -------
@@ -110,9 +111,10 @@ def random_pole_density(kernel: KernelSpec, *, antipodal: bool = False) -> float
     """
 
     nodes, weights = np.polynomial.legendre.leggauss(_KERNEL_MEAN_NODES)
-    cosines = np.abs(nodes) if antipodal else nodes
-    angles = np.arccos(np.clip(cosines, -1.0, 1.0))
-    values = np.asarray(kernel.evaluate(angles), dtype=np.float64)
+    angles = np.arccos(np.clip(nodes, -1.0, 1.0))
+    values = np.asarray(kernel.pole_response(angles), dtype=np.float64)
+    if antipodal:
+        values = 0.5 * (values + np.asarray(kernel.pole_response(np.pi - angles)))
     mean = 0.5 * float(np.sum(values * weights))
     if not np.isfinite(mean) or mean <= 0.0:
         raise ValueError(
@@ -223,13 +225,16 @@ def _pole_density_response_matrix(
 ) -> np.ndarray:
     """Kernel response of every support orientation at every specimen direction.
 
-    ``antipodal`` folds opposite normals together, which is Friedel's law: a
-    diffraction pole figure cannot tell ``h`` from ``-h``, so the response must
-    not either. Folding is what makes odd-degree harmonics invisible to the
-    forward model, and leaving it out lets an inversion appear to determine an
-    odd part that no diffraction measurement can carry. It changes the scale of
-    the response, so :func:`random_pole_density` must be called with the same
-    flag when converting to multiples of a random distribution.
+    ``antipodal`` identifies opposite normals, which is Friedel's law: a
+    diffraction pole figure cannot tell ``h`` from ``-h``, so the response is
+    the mean of the two, ``(K(theta) + K(pi - theta)) / 2``. That is what makes
+    odd-degree harmonics invisible to the forward model, and leaving it out
+    lets an inversion appear to determine an odd part that no diffraction
+    measurement can carry. The mean is exact for any kernel width and leaves the
+    spherical mean, hence :func:`random_pole_density`, unchanged. (Folding the
+    angle to ``arccos|cos|`` instead, as before 2026-12-28, also hides odd
+    harmonics but is exact only for kernels too narrow to reach the far
+    hemisphere.)
     """
 
     direction_array = normalize_vectors(sample_directions)
@@ -259,10 +264,15 @@ def _pole_density_response_matrix(
         mapped_families,
         optimize=True,
     )
-    if antipodal:
-        cos_angles = np.abs(cos_angles)
     angles = np.arccos(np.clip(cos_angles, -1.0, 1.0))
-    response = kernel.evaluate(angles)
+    response = kernel.pole_response(angles)
+    if antipodal:
+        # Friedel's law: the measured figure is the mean of the h and -h
+        # figures, so the exact response is the average of the kernel at theta
+        # and pi - theta. Folding the angle instead (kernel at arccos|cos|) is
+        # the same only for kernels too narrow to reach the far hemisphere; at
+        # a 50-degree halfwidth it was 5-15 % off the fibre integral of the ODF.
+        response = 0.5 * (response + kernel.pole_response(np.pi - angles))
     block = np.mean(response, axis=2)
     block = np.ascontiguousarray(block)
     block.setflags(write=False)
@@ -453,6 +463,13 @@ class KernelSpec:
         elif self.name == "von_mises_fisher":
             kappa = float(np.log(2.0) / (1.0 - np.cos(halfwidth_rad)))
             values = np.exp(kappa * (np.cos(angle_array) - 1.0))
+            if normalized:
+                # Over SO(3) with the normalized Haar measure the angle density
+                # is (2/pi) sin^2(omega/2), so the integral of
+                # exp(kappa (cos omega - 1)) is exp(-kappa) (I_0 - I_1)(kappa).
+                from scipy.special import ive
+
+                values = values / float(ive(0, kappa) - ive(1, kappa))
         else:
             kernel = self.as_so3_kernel()
             values = np.asarray(kernel.evaluate(angle_array), dtype=np.float64)
@@ -461,6 +478,92 @@ class KernelSpec:
         values = np.ascontiguousarray(values)
         values.setflags(write=False)
         return values
+
+    def _half_cosine_function(self, *, normalized: bool) -> Callable[[np.ndarray], np.ndarray]:
+        """Kernel as a function of ``c = cos(omega / 2)`` in [0, 1], constants bound once.
+
+        Same scale as :meth:`evaluate`. For de la Vallee Poussin it is
+        ``c ** (2 kappa)``, with no round trip through the angle.
+        """
+
+        if self.name == "de_la_vallee_poussin":
+            exponent = self._dvp_exponent()
+            scale = 1.0
+            if normalized:
+                dlvp_kernel = self.as_so3_kernel()
+                assert isinstance(dlvp_kernel, DeLaValleePoussinKernel)
+                scale = float(dlvp_kernel.normalization)
+
+            def dvp(c: np.ndarray) -> np.ndarray:
+                # exp(e log c) is several times faster than a float power and
+                # equal to it to rounding; c = 0 gives exp(-inf) = 0 exactly.
+                with np.errstate(divide="ignore"):
+                    return np.asarray(scale * np.exp(exponent * np.log(c)), dtype=np.float64)
+
+            return dvp
+
+        def general(c: np.ndarray) -> np.ndarray:
+            angles = 2.0 * np.arccos(np.clip(c, 0.0, 1.0))
+            return np.asarray(self.evaluate(angles, normalized=normalized), dtype=np.float64)
+
+        return general
+
+    def _dvp_exponent(self) -> float:
+        denominator = float(np.cos(np.deg2rad(self.halfwidth_deg) / 2.0))
+        exponent = 1.0 if np.isclose(denominator, 1.0) else float(np.log(0.5) / np.log(denominator))
+        return max(1.0, exponent)
+
+    def _negligible_half_cosine(self) -> float:
+        """Largest ``c = cos(omega/2)`` beyond which the kernel is negligible.
+
+        Negligible means below ``1e-16`` of the peak for the closed-form
+        kernels, and below ``1e-10`` for the series kernels, whose coefficients
+        are truncated at a ``1e-10`` tail and so are no more accurate than that
+        anyway (the Gaussian series has a noise floor near ``1.4e-11``). Pairs
+        with a smaller half-cosine are skipped by the ODF evaluation; ``0.0``
+        means nothing can be skipped (heavy tails).
+        """
+
+        relative = 1e-10 if self.name in {"gaussian", "abel_poisson"} else 1e-16
+        if self.name == "de_la_vallee_poussin":
+            return float(relative ** (1.0 / self._dvp_exponent()))
+        omega = np.linspace(0.0, np.pi, 4097)
+        values = np.abs(np.asarray(self.evaluate(omega), dtype=np.float64))
+        significant = np.flatnonzero(values >= relative * values[0])
+        last = int(significant[-1])
+        if last + 1 >= omega.size:
+            return 0.0
+        return float(np.cos(omega[last + 1] / 2.0))
+
+    def pole_response(self, angles_rad: ArrayLike) -> np.ndarray:
+        r"""The kernel's pole-figure profile at polar angles, peak 1.
+
+        A pole figure is the Radon transform of the ODF, so a kernel ODF's pole
+        figure is a sum of the Radon transforms of its kernels. For a kernel
+        :math:`K(\omega) = \sum_l A_l \chi_l(\omega)` that transform is
+        :math:`\sum_l A_l P_l(\cos\theta)` (Bunge 1982, sec. 4.4; MTEX's
+        ``K.radon``): the characters become Legendre polynomials. For de la
+        Vallee Poussin it keeps the closed form :math:`\cos^{2\kappa}(\theta/2)`,
+        so ``evaluate`` and ``pole_response`` coincide; for Gaussian and
+        Abel-Poisson they do not, and using ``K(theta)`` on the sphere made an
+        Abel-Poisson pole figure peak 1.8 times too high. The von Mises-Fisher
+        spec has no SO(3) series and keeps ``K(theta)``, within 0.5 % of its
+        transform at a 10-degree halfwidth.
+
+        Values are scaled to 1 at ``theta = 0``, the "response" scale that
+        :func:`random_pole_density` converts to multiples of random.
+        """
+
+        angle_array = np.asarray(angles_rad, dtype=np.float64)
+        if self.name not in {"gaussian", "abel_poisson"}:
+            return np.asarray(self.evaluate(angle_array), dtype=np.float64)
+        series_kernel = self.as_so3_kernel()
+        assert isinstance(series_kernel, GaussianSO3Kernel | AbelPoissonKernel)
+        coefficients = np.asarray(series_kernel._coefficients, dtype=np.float64)
+        cosines = np.clip(np.cos(angle_array), -1.0, 1.0)
+        values = np.polynomial.legendre.legval(cosines, coefficients)
+        peak = float(np.sum(coefficients))
+        return np.ascontiguousarray(np.asarray(values, dtype=np.float64) / peak)
 
     def as_so3_kernel(
         self,
@@ -1771,6 +1874,125 @@ class ODFSectionData:
         return float(np.max(self.densities))
 
 
+#: Largest query group pruned against one centre in the symmetrized ODF sum.
+_QUERY_GROUP = 64
+#: Half-angle radius (rad) below which a query group is not split further.
+_QUERY_GROUP_RADIUS = 0.05
+
+
+def _symmetric_support_copies(
+    support_matrices: np.ndarray,
+    *,
+    crystal_operators: np.ndarray,
+    specimen_operators: np.ndarray,
+) -> np.ndarray:
+    """``(copies, n, 4)`` quaternions of ``t g_i s`` for every ``t`` and ``s``."""
+
+    from pytex.core.orientation import matrices_to_quaternions
+
+    return np.stack(
+        [
+            matrices_to_quaternions(
+                np.einsum("ij,njk,kl->nil", left, support_matrices, right, optimize=True)
+            )
+            for left in specimen_operators
+            for right in crystal_operators
+        ],
+        axis=0,
+    )
+
+
+def _symmetrized_kernel_density(
+    query_quaternions: np.ndarray,
+    copies: np.ndarray,
+    weights: np.ndarray,
+    kernel: KernelSpec,
+    *,
+    normalized: bool,
+    max_block_elements: int = 4_000_000,
+) -> np.ndarray:
+    """``(1/|G_s||G_c|) sum_i w_i sum_{t,s} K(omega(g, t g_i s))`` at each query.
+
+    ``copies`` holds the support's symmetry copies from
+    :func:`_symmetric_support_copies`. Queries are processed in blocks, so
+    memory stays at about ``max_block_elements`` floats however large the
+    support. The rotation angle of ``g^T t g_i s`` comes from
+    ``|q_g . q_{t g_i s}| = cos(omega / 2)``.
+    """
+
+    queries = np.asarray(query_quaternions, dtype=np.float64)
+    query_count = queries.shape[0]
+    copy_count = copies.shape[0]
+    stacked = np.ascontiguousarray(copies.reshape(-1, 4))
+    stacked_weights = np.tile(np.asarray(weights, dtype=np.float64), copy_count)
+    kernel_of = kernel._half_cosine_function(normalized=normalized)
+    density = np.zeros(query_count, dtype=np.float64)
+    # Terms below the kernel's negligible level (1e-16 of the peak, 1e-10 for
+    # the truncated series kernels) are skipped: they change a density by less
+    # than the kernel's own accuracy, and for a narrow kernel they are almost
+    # all pairs.
+    threshold = kernel._negligible_half_cosine()
+    cutoff = float(np.arccos(np.clip(threshold, 0.0, 1.0)))
+
+    # A cheap closed-form kernel is evaluated on every surviving candidate,
+    # which avoids a per-pair gather; a series kernel costs far more per value,
+    # so only the pairs above its negligible level are evaluated.
+    dense = kernel.name in {"de_la_vallee_poussin", "von_mises_fisher"}
+
+    def accumulate(indices: np.ndarray, candidates: np.ndarray, weights_: np.ndarray) -> None:
+        if candidates.shape[0] == 0:
+            return
+        rows_per_block = max(1, max_block_elements // candidates.shape[0])
+        for start in range(0, indices.size, rows_per_block):
+            part = indices[start : start + rows_per_block]
+            half_cosines = np.abs(queries[part] @ candidates.T)
+            np.minimum(half_cosines, 1.0, out=half_cosines)
+            if dense:
+                density[part] = kernel_of(half_cosines) @ weights_
+                continue
+            rows, columns = np.nonzero(half_cosines > threshold)
+            values = kernel_of(half_cosines[rows, columns])
+            density[part] = np.bincount(
+                rows, weights=values * weights_[columns], minlength=part.size
+            )
+
+    if cutoff >= 0.5 * np.pi - 1e-9:
+        # Heavy-tailed kernel: nothing can be pruned.
+        accumulate(np.arange(query_count), stacked, stacked_weights)
+        return np.asarray(density / copy_count, dtype=np.float64)
+
+    # Hierarchical pruning. theta(p, q) = arccos|p . q| is a metric (half the
+    # rotation angle), so a copy farther than cutoff + radius from a group's
+    # centre is farther than cutoff from every query in the group: dropping it
+    # is exact. Groups are split at the median along their principal axis, and
+    # each child filters only the candidates its parent kept, so the pruning
+    # cost shrinks with the candidate set instead of rescanning every copy.
+    pending = [(np.arange(query_count), stacked, stacked_weights)]
+    while pending:
+        indices, candidates, candidate_weights = pending.pop()
+        if indices.size == 0 or candidates.shape[0] == 0:
+            continue
+        group = queries[indices]
+        aligned = np.where((group @ group[0])[:, None] < 0.0, -group, group)
+        centre = aligned.sum(axis=0)
+        centre /= max(float(np.linalg.norm(centre)), 1e-300)
+        radius = float(np.max(np.arccos(np.clip(np.abs(group @ centre), 0.0, 1.0))))
+        if cutoff + radius < 0.5 * np.pi:
+            near = np.abs(candidates @ centre) >= np.cos(cutoff + radius) - 1e-12
+            candidates, candidate_weights = candidates[near], candidate_weights[near]
+        compact = radius <= _QUERY_GROUP_RADIUS or indices.size <= _QUERY_GROUP // 4
+        if indices.size <= _QUERY_GROUP and compact:
+            accumulate(indices, candidates, candidate_weights)
+            continue
+        offsets = aligned - aligned.mean(axis=0)
+        axis = np.linalg.svd(offsets, full_matrices=False)[2][0]
+        order = np.argsort(offsets @ axis, kind="stable")
+        half = indices.size // 2
+        pending.append((indices[order[:half]], candidates, candidate_weights))
+        pending.append((indices[order[half:]], candidates, candidate_weights))
+    return np.asarray(density / copy_count, dtype=np.float64)
+
+
 @dataclass(frozen=True, slots=True)
 class ODF:
     """A discrete kernel-density orientation distribution function.
@@ -1807,6 +2029,9 @@ class ODF:
     kernel: KernelSpec = field(default_factory=KernelSpec)
     specimen_symmetry: SymmetrySpec | None = None
     provenance: ProvenanceRecord | None = None
+    _support_copies: np.ndarray | None = field(
+        default=None, init=False, repr=False, compare=False
+    )
 
     def __post_init__(self) -> None:
         weights = as_float_array(self.weights, shape=(len(self.orientations),))
@@ -1876,6 +2101,31 @@ class ODF:
             provenance=orientations.provenance if provenance is None else provenance,
         )
 
+    def _symmetry_copies(self) -> np.ndarray:
+        """The support's crystal- and specimen-symmetry copies, computed once."""
+
+        if self._support_copies is None:
+            identity = np.eye(3, dtype=np.float64)[None]
+            crystal = (
+                identity
+                if self.orientations.symmetry is None
+                else np.asarray(self.orientations.symmetry.operators, dtype=np.float64)
+            )
+            specimen = (
+                identity
+                if self.specimen_symmetry is None
+                else np.asarray(self.specimen_symmetry.operators, dtype=np.float64)
+            )
+            copies = _symmetric_support_copies(
+                self.orientations.as_matrices(),
+                crystal_operators=crystal,
+                specimen_operators=specimen,
+            )
+            copies.setflags(write=False)
+            object.__setattr__(self, "_support_copies", copies)
+        assert self._support_copies is not None
+        return self._support_copies
+
     @property
     def normalized_weights(self) -> np.ndarray:
         """Support weights normalized to sum to one, read-only.
@@ -1896,7 +2146,7 @@ class ODF:
         symmetry_aware: bool = True,
         normalized: bool = False,
     ) -> np.ndarray | float:
-        """Evaluate the ODF density at given orientations.
+        r"""Evaluate the ODF density at given orientations.
 
         Purpose
         -------
@@ -1909,13 +2159,26 @@ class ODF:
             Query orientations. Must share the ODF support's crystal and specimen
             frames. A single orientation returns a scalar.
         symmetry_aware : bool
-            Reduce query-to-support misorientations by crystal symmetry
-            (default). Turning it off makes the density depend on which symmetry
-            branch the query happens to be written in, so leave it on unless both
-            sides are already reduced.
+            Average the kernel over every symmetry-equivalent copy of each
+            support orientation (default): crystal symmetry, and specimen
+            symmetry when the ODF imposes one. Turning it off evaluates the
+            kernel against the support as written, which makes the density
+            depend on which symmetry branch the query happens to be in.
         normalized : bool
             Use the SO(3)-normalized kernel, so densities are in multiples of
-            random rather than in arbitrary units.
+            a random distribution (m.r.d.): a uniform texture reads 1 whatever
+            the symmetry.
+
+        Notes
+        -----
+        The density is the symmetrized kernel sum
+        :math:`f(g) = \frac{1}{|G_s||G_c|} \sum_i w_i \sum_{t \in G_s}
+        \sum_{s \in G_c} K(\omega(g, t\, g_i\, s))`, which integrates to one
+        over SO(3) (Bunge 1982, ch. 4; the MTEX convention). Evaluating the
+        kernel only at the smallest symmetry-reduced angle, as PyTex did
+        before 2026-12-28, read a random texture as about :math:`|G_c|`
+        m.r.d. and dropped the overlapping tails of broad or heavy-tailed
+        kernels.
 
         Returns
         -------
@@ -1945,12 +2208,13 @@ class ODF:
             raise ValueError(
                 "Symmetry-aware ODF queries must use the same symmetry as the support."
             )
-        angles = query_set.misorientation_angles_to(
-            self.orientations,
-            symmetry_aware=symmetry_aware,
+        density = _symmetrized_kernel_density(
+            query_set.quaternions,
+            self._symmetry_copies() if symmetry_aware else self.orientations.quaternions[None],
+            self.normalized_weights,
+            self.kernel,
+            normalized=normalized,
         )
-        kernel_values = self.kernel.evaluate(angles, normalized=normalized)
-        density = kernel_values @ self.normalized_weights
         density = np.ascontiguousarray(density)
         density.setflags(write=False)
         if scalar_output:
@@ -2148,11 +2412,11 @@ class ODF:
         include_symmetry_family : bool
             Include the whole ``{hkl}`` family (default).
         antipodal : bool
-            Identify opposite normals, as Friedel's law does. Off by default,
-            because this method returns the raw kernel response and the caller
-            owns the normalization: switching it on without also passing
-            ``antipodal=True`` to :func:`random_pole_density` is a
-            factor-of-two scale error.
+            Identify opposite normals, as Friedel's law does: the response is
+            the mean of the ``h`` and ``-h`` responses. Off by default, because
+            this method returns the raw kernel response and the caller owns
+            the normalization through :func:`random_pole_density`, whose value
+            the averaging does not change.
             :meth:`~pytex.texture.HarmonicODF.evaluate_pole_density`, which
             normalizes internally and therefore owns the convention itself,
             folds by default.

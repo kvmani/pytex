@@ -314,14 +314,14 @@ CORRECTION_RESTORES_POSITIVITY = WorkedExample(
     domain="texture",
     scenario=(
         "The even-degree half of an ODF is all a pole figure determines, and "
-        "on its own it is not a density: here it falls to about -0.46 multiples "
+        "on its own it is not a density: here it falls to about -0.31 multiples "
         "of random over part of orientation space, which is the classical ghost "
         "artefact. Correction holds that even part fixed - it is what the data "
         "say - and adds the smallest odd part that makes the whole "
         "non-negative. Because the added part is the smallest one that works, "
         "the constraint ends up exactly tight: the minimum density of the "
         "corrected distribution sits on zero rather than comfortably above it. "
-        "The maximum rises at the same time, from 3.75 to 4.22 m.r.d., which is "
+        "The maximum rises at the same time, from 3.73 to 4.01 m.r.d., which is "
         "the other half of the ghost signature: the even-only solution pays for "
         "its false lobes by depressing the true peak."
     ),

@@ -166,49 +166,40 @@ def _bunge_section_grid(
     phi1 = np.linspace(0.0, 360.0, phi1_steps, dtype=np.float64)
     big_phi = np.linspace(0.0, 90.0, big_phi_steps, dtype=np.float64)
     phi1_mesh, big_phi_mesh = np.meshgrid(phi1, big_phi, indexing="xy")
+    angles_deg = np.column_stack(
+        [
+            phi1_mesh.reshape(-1),
+            big_phi_mesh.reshape(-1),
+            np.full(phi1_mesh.size, float(phi2_deg), dtype=np.float64),
+        ]
+    )
     if isinstance(odf, HarmonicODF):
-        angles_deg = np.column_stack(
-            [
-                phi1_mesh.reshape(-1),
-                big_phi_mesh.reshape(-1),
-                np.full(phi1_mesh.size, float(phi2_deg), dtype=np.float64),
-            ]
-        )
-        section_orientations = OrientationSet.from_euler_angles(
-            angles_deg,
-            crystal_frame=odf.crystal_frame,
-            specimen_frame=odf.specimen_frame,
-            symmetry=odf.crystal_symmetry,
-            phase=odf.phase,
-            convention="bunge",
-            degrees=True,
-            provenance=odf.provenance,
-        )
-        values = np.asarray(odf.evaluate(section_orientations), dtype=np.float64).reshape(
-            big_phi_steps,
-            phi1_steps,
-        )
-        values = np.ascontiguousarray(values, dtype=np.float64)
-        values.setflags(write=False)
-        return phi1, big_phi, values
-    support = odf.orientations.as_euler_set(convention="bunge", degrees=True).angles
-    support_phi1 = support[:, 0][None, None, :]
-    support_big_phi = support[:, 1][None, None, :]
-    support_phi2 = support[:, 2][None, None, :]
-    delta_phi1 = np.minimum(
-        np.abs(phi1_mesh[:, :, None] - support_phi1),
-        360.0 - np.abs(phi1_mesh[:, :, None] - support_phi1),
+        frames = (odf.crystal_frame, odf.specimen_frame, odf.crystal_symmetry, odf.phase)
+    else:
+        support = odf.orientations
+        frames = (support.crystal_frame, support.specimen_frame, support.symmetry, support.phase)
+    section_orientations = OrientationSet.from_euler_angles(
+        angles_deg,
+        crystal_frame=frames[0],
+        specimen_frame=frames[1],
+        symmetry=frames[2],
+        phase=frames[3],
+        convention="bunge",
+        degrees=True,
+        provenance=odf.provenance,
     )
-    delta_big_phi = np.abs(big_phi_mesh[:, :, None] - support_big_phi)
-    delta_phi2 = np.minimum(
-        np.abs(float(phi2_deg) - support_phi2),
-        360.0 - np.abs(float(phi2_deg) - support_phi2),
+    # Both representations are evaluated as orientations, in m.r.d. The
+    # discrete branch used to apply the kernel to a Euclidean distance in
+    # Euler angles, which is not a misorientation: it ignored crystal symmetry
+    # and the phi1 + phi2 degeneracy at Phi = 0, so a cube component appeared
+    # once instead of at each of its equivalent positions.
+    raw = (
+        odf.evaluate(section_orientations)
+        if isinstance(odf, HarmonicODF)
+        else odf.evaluate(section_orientations, normalized=True)
     )
-    angular_distance_deg = np.sqrt(delta_phi1**2 + delta_big_phi**2 + delta_phi2**2)
-    angular_distance_rad = np.deg2rad(angular_distance_deg)
-    kernel_values = odf.kernel.evaluate(angular_distance_rad)
-    values = np.tensordot(kernel_values, odf.normalized_weights, axes=([2], [0]))
-    values = np.ascontiguousarray(values)
+    values = np.asarray(raw, dtype=np.float64).reshape(big_phi_steps, phi1_steps)
+    values = np.ascontiguousarray(values, dtype=np.float64)
     values.setflags(write=False)
     return phi1, big_phi, values
 
@@ -693,7 +684,7 @@ def build_odf_figure_spec(
             panels=tuple(panels),
             ncols=3,
             suptitle=title or "ODF Bunge Sections",
-            shared_colorbar_label="density",
+            shared_colorbar_label="m.r.d.",
         )
     raise ValueError("ODF kind must be 'scatter', 'contour', or 'sections'.")
 

@@ -355,10 +355,27 @@ def fit_odf_components(
         )
         for component in resolved
     ]
-    component_set = OrientationSet.from_orientations(component_orientations)
-    angles = query.misorientation_angles_to(component_set, symmetry_aware=True)
     component_kernel = odf.kernel if kernel is None else kernel
-    design = np.asarray(component_kernel.evaluate(angles, normalized=True), dtype=np.float64)
+    # Each column is one component's density in m.r.d. at unit volume
+    # fraction: the same symmetrized kernel sum ``ODF.evaluate`` uses, so the
+    # columns, the observed density and the constant random column all share
+    # one scale. Evaluating the kernel at the smallest symmetry-reduced angle
+    # put the components and the observation on a |G|-times larger scale than
+    # the random term, so a random cubic texture fitted as 16 % components.
+    design = np.column_stack(
+        [
+            np.asarray(
+                ODF(
+                    orientations=OrientationSet.from_orientations([orientation]),
+                    weights=np.ones(1),
+                    kernel=component_kernel,
+                    specimen_symmetry=odf.specimen_symmetry,
+                ).evaluate(query, normalized=True),
+                dtype=np.float64,
+            )
+            for orientation in component_orientations
+        ]
+    )
     if include_random:
         design = np.column_stack([design, np.ones(len(query), dtype=np.float64)])
     parameter_count = design.shape[1]
@@ -576,30 +593,24 @@ def odf_component_volume_fractions(
     order = 1 if symmetry is None else int(np.asarray(symmetry.operators).shape[0])
     perturbations = _ball_perturbations(float(tolerance_deg), int(sample_count), int(seed))
     random_fraction = random_component_fraction(float(tolerance_deg), order)
-    block = 1 if harmonic else max(1, 400_000 // max(len(odf.orientations) * order, 1))
     results: list[dict[str, Any]] = []
     for component in components:
         centre = Rotation.from_euler(
             *component.bunge_euler_deg, convention="bunge", degrees=True
         ).as_matrix()
         matrices = np.einsum("ij,njk->nik", centre, perturbations)
-        densities = np.empty(matrices.shape[0], dtype=np.float64)
-        step = matrices.shape[0] if harmonic else block
-        for start in range(0, matrices.shape[0], step):
-            stop = min(start + step, matrices.shape[0])
-            query = OrientationSet.from_matrices(
-                matrices[start:stop],
-                crystal_frame=crystal_frame,
-                specimen_frame=specimen_frame,
-                symmetry=symmetry,
-                phase=phase,
-            )
-            if harmonic:
-                densities[start:stop] = np.asarray(odf.evaluate(query), dtype=np.float64)
-            else:
-                densities[start:stop] = (
-                    np.asarray(odf.evaluate(query, normalized=True), dtype=np.float64) / order
-                )
+        # Both evaluators bound their own memory, so the whole ball goes at once.
+        query = OrientationSet.from_matrices(
+            matrices,
+            crystal_frame=crystal_frame,
+            specimen_frame=specimen_frame,
+            symmetry=symmetry,
+            phase=phase,
+        )
+        if harmonic:
+            densities = np.asarray(odf.evaluate(query), dtype=np.float64)
+        else:
+            densities = np.asarray(odf.evaluate(query, normalized=True), dtype=np.float64)
         mean_density = float(np.mean(densities))
         results.append(
             {

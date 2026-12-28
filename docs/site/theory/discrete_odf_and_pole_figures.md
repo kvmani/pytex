@@ -19,24 +19,51 @@ Given a pole normal in the crystal frame and an orientation set $\{g_i\}$, the c
 
 ## ODF Evaluation
 
-PyTex currently treats the ODF as a weighted orientation set together with an angular kernel. This is a foundational representation rather than a final inversion framework. Two kernels are presently supported:
+PyTex treats a discrete ODF as a weighted orientation set $\{g_i, w_i\}$, $\sum_i w_i = 1$,
+together with an angular kernel $K$ on $\mathrm{SO}(3)$: `de_la_vallee_poussin`, `gaussian`,
+`abel_poisson` or `von_mises_fisher`, each calibrated so that $K(\text{halfwidth}) = K(0)/2$. A
+density must be invariant under the crystal symmetry $G_c$ (acting on the right) and the specimen
+symmetry $G_s$ (acting on the left), so the kernel is summed over every symmetric copy of the
+support:
 
-- a halfwidth-calibrated cosine-power kernel exposed as `de_la_vallee_poussin`,
-- a von Mises–Fisher style kernel.
+$$
+f(g) = \frac{1}{|G_s|\,|G_c|}\sum_i w_i \sum_{s \in G_s}\sum_{t \in G_c}
+K\!\left(\omega(g,\ s\, g_i\, t)\right).
+$$
 
-The current ODF representation utilizes an explicit discrete support together with non-negative
-weights. This formulation enables transparent numerical estimation, regularized dictionary inversion,
-and localized inspection, complementary to continuous harmonic series representations on $\mathrm{SO}(3)$.
+With `normalized=True` each kernel integrates to one over $\mathrm{SO}(3)$ under the Haar measure,
+and the prefactor makes $f$ integrate to one as well, so the value is in multiples of a random
+distribution: a uniform support reads 1 m.r.d. for every symmetry and kernel
+(`tests/unit/test_texture.py` pins this for $1$, $mmm$, $6/mmm$ and $m\bar{3}m$). Evaluating only
+the nearest symmetric copy is not the same thing: it misses every other copy's tail, which matters
+for broad or heavy-tailed kernels, and its scale is $|G|$ times too large.
+
+The sum is evaluated exactly up to the kernel's negligible level ($10^{-16}$ of the peak,
+$10^{-10}$ for the truncated Gaussian and Abel-Poisson series): copies farther from a group of
+queries than that radius are skipped, which the triangle inequality for the half-angle
+$\arccos\lvert p \cdot q \rvert$ makes exact.
+
+**Pole figures from the ODF.** The pole density at specimen direction $\mathbf{y}$ is the integral
+of $f$ over the fibre of orientations taking $\mathbf{h}$ to $\mathbf{y}$. For a kernel
+$K = \sum_l A_l\,\chi_l$ that integral is the kernel's Radon transform,
+$R_K(\theta) = \sum_l A_l\,P_l(\cos\theta)$, with $\theta$ the angle between $\mathbf{y}$ and
+$g_i \mathbf{h}$. PyTex uses $R_K$ (`KernelSpec.pole_response`); for de la Vallee Poussin it has
+the same closed form as the kernel, and for von Mises-Fisher the kernel itself is used as a
+documented approximation. A diffraction pole figure cannot tell $\mathbf{h}$ from $-\mathbf{h}$
+(Friedel's law), so with `antipodal=True` the response is
+$\tfrac{1}{2}\left[R_K(\theta) + R_K(\pi - \theta)\right]$, which annihilates every odd-degree term
+and leaves the random level, `random_pole_density`, unchanged.
 
 ## Discrete Pole-Figure Inversion
 
 The current inversion path is deliberately explicit. Given measurement directions $\mathbf{s}_m$, an orientation dictionary $\{g_j\}$, a pole family $\mathcal{H}$, and an angular kernel $K$, PyTex builds
 
 $$
-A_{mj} = \frac{1}{|\mathcal{H}|}\sum_{h \in \mathcal{H}} K\!\left(\angle(\mathbf{s}_m, g_j h)\right)
+A_{mj} = \frac{1}{|\mathcal{H}|}\sum_{h \in \mathcal{H}} R_K\!\left(\angle(\mathbf{s}_m, g_j h)\right)
 $$
 
-then solves a regularized nonnegative least-squares problem
+with $R_K$ the pole response above (Friedel-averaged for an antipodal figure), and then solves a
+regularized nonnegative least-squares problem
 
 $$
 \min_{\mathbf{w} \ge 0}\ \frac{1}{2}\lVert A\mathbf{w} - \mathbf{b}\rVert_2^2 + \frac{\lambda}{2}\lVert \mathbf{w}\rVert_2^2

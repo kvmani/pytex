@@ -336,7 +336,7 @@ def test_odf_sections_share_one_ladder_across_the_whole_set() -> None:
         assert_allclose(ladder, ladders[0])
     # One bar for the set, not one per panel: a bar each would say, wrongly,
     # that each panel had its own scale.
-    assert spec.shared_colorbar_label == "density"
+    assert spec.shared_colorbar_label == "m.r.d."
     assert all(panel.contour_layers[0].colorbar_label is None for panel in spec.panels)
     # The ladder covers the strongest section, so the weaker ones read as weaker.
     peaks = [float(np.max(panel.contour_layers[0].values)) for panel in spec.panels]
@@ -372,3 +372,37 @@ def test_odf_sections_accept_a_stated_contour_ladder() -> None:
         assert_allclose(layer.levels, np.array([1.0, 2.0, 4.0, 8.0]))
         assert layer.filled is False
         assert layer.line_color == "black"
+
+
+def test_discrete_odf_sections_respect_crystal_symmetry() -> None:
+    """A cube component appears at every symmetry-equivalent point of a section.
+
+    The discrete branch applied the kernel to a Euclidean distance in Euler
+    angles, so at Phi = 0 a cube grain lit (0, 0) and not (90, 0) or (180, 0),
+    which are the same orientation under cubic symmetry.
+    """
+
+    crystal, specimen, phase = _context()
+    odf = ODF(
+        orientations=OrientationSet.from_euler_angles(
+            np.zeros((1, 3)),
+            crystal_frame=crystal,
+            specimen_frame=specimen,
+            symmetry=phase.symmetry,
+            phase=phase,
+        ),
+        weights=np.ones(1),
+        kernel=KernelSpec(name="de_la_vallee_poussin", halfwidth_deg=10.0),
+    )
+    spec = build_odf_figure_spec(
+        odf,
+        kind="sections",
+        section_phi2_deg=(0.0,),
+        section_phi1_steps=5,
+        section_big_phi_steps=3,
+    )
+    assert isinstance(spec, MultiFigureSpec2D)
+    values = spec.panels[0].contour_layers[0].values
+    # phi1 = 0, 90, 180, 270, 360 at Phi = 0 (first row), and Phi = 90 (last row).
+    assert_allclose(values[0], np.full(5, values[0, 0]), rtol=1e-9)
+    assert_allclose(values[-1, [0, 2, 4]], np.full(3, values[0, 0]), rtol=1e-9)

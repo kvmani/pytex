@@ -636,3 +636,151 @@ def test_pole_density_still_refuses_a_genuinely_different_phase() -> None:
 
     with pytest.raises(ValueError, match="same phase"):
         odf.evaluate_pole_density(pole, np.array([[0.0, 0.0, 1.0]]))
+
+
+def _random_support(group: str, count: int, seed: int) -> OrientationSet:
+    from pytex.core.misorientation_distribution import _haar_uniform_quaternions
+
+    crystal, specimen, _ = make_orientation_context()
+    return OrientationSet.from_quaternions(
+        _haar_uniform_quaternions(count, np.random.default_rng(seed)),
+        crystal_frame=crystal,
+        specimen_frame=specimen,
+        symmetry=SymmetrySpec.from_point_group(group, reference_frame=crystal),
+    )
+
+
+@pytest.mark.parametrize("group", ["1", "mmm", "6/mmm", "m-3m"])
+@pytest.mark.parametrize("name", ["de_la_vallee_poussin", "gaussian", "abel_poisson"])
+def test_a_random_texture_reads_one_mrd_for_every_symmetry_and_kernel(
+    group: str, name: str
+) -> None:
+    """``normalized=True`` means multiples of random: a uniform texture reads 1.
+
+    The kernel was evaluated only at the smallest symmetry-reduced angle, so a
+    random texture read about |G| (24 for m-3m) and a heavy-tailed kernel lost
+    its overlapping tails (Abel-Poisson read 14.6 for m-3m). The Gaussian and
+    Abel-Poisson kernels could not evaluate a set of queries at all.
+    """
+
+    support = _random_support(group, 1500, seed=1)
+    queries = _random_support(group, 300, seed=2)
+    odf = ODF.from_orientations(support, kernel=KernelSpec(name=name, halfwidth_deg=15.0))
+    density = np.asarray(odf.evaluate(queries, normalized=True))
+    assert density.shape == (300,)
+    assert float(density.mean()) == pytest.approx(1.0, abs=0.05)
+
+
+@pytest.mark.parametrize(
+    "name", ["de_la_vallee_poussin", "gaussian", "abel_poisson", "von_mises_fisher"]
+)
+@pytest.mark.parametrize("halfwidth", [3.0, 10.0, 30.0, 60.0])
+def test_every_normalized_kernel_integrates_to_one_over_so3(name: str, halfwidth: float) -> None:
+    """The angle density of Haar measure is (2/pi) sin^2(omega/2); each kernel integrates to 1.
+
+    The von Mises-Fisher kernel ignored ``normalized`` and integrated to 2e-5
+    at a 3-degree halfwidth.
+    """
+
+    from scipy.integrate import quad
+
+    kernel = KernelSpec(name=name, halfwidth_deg=halfwidth)
+
+    def integrand(omega: float) -> float:
+        value = kernel.evaluate(np.array([omega]), normalized=True)[0]
+        return float(value) * (2.0 / np.pi) * np.sin(omega / 2.0) ** 2
+
+    total, _ = quad(integrand, 0.0, np.pi, limit=400, points=[np.deg2rad(halfwidth)])
+    assert total == pytest.approx(1.0, abs=1e-6)
+
+
+def test_specimen_symmetry_is_imposed_on_the_density() -> None:
+    """An ODF declaring orthorhombic specimen symmetry is invariant under it."""
+
+    support = _random_support("m-3m", 5, seed=4)
+    specimen_symmetry = SymmetrySpec.from_point_group(
+        "mmm", reference_frame=support.specimen_frame
+    )
+    odf = ODF.from_orientations(
+        support, kernel=KernelSpec(halfwidth_deg=12.0), specimen_symmetry=specimen_symmetry
+    )
+    queries = _random_support("m-3m", 50, seed=5)
+    base = np.asarray(odf.evaluate(queries, normalized=True))
+    for operator in specimen_symmetry.operators:
+        turned = OrientationSet.from_matrices(
+            np.einsum("ij,njk->nik", operator, queries.as_matrices()),
+            crystal_frame=queries.crystal_frame,
+            specimen_frame=queries.specimen_frame,
+            symmetry=queries.symmetry,
+        )
+        assert_allclose(np.asarray(odf.evaluate(turned, normalized=True)), base, rtol=1e-9)
+
+
+@pytest.mark.parametrize("name", ["de_la_vallee_poussin", "gaussian", "abel_poisson"])
+def test_pole_response_is_the_radon_transform_of_the_kernel(name: str) -> None:
+    """A single-orientation ODF's pole figure equals its fibre integral.
+
+    ``K(theta)`` on the sphere is exact only for de la Vallee Poussin; the
+    Abel-Poisson pole figure peaked 1.8 times too high before ``pole_response``
+    used the Legendre series.
+    """
+
+    from pytex.texture.models import random_pole_density
+
+    crystal, specimen, _ = make_orientation_context()
+    triclinic = SymmetrySpec.from_point_group("1", reference_frame=crystal)
+    support = OrientationSet.from_quaternions(
+        np.array([[1.0, 0.0, 0.0, 0.0]]),
+        crystal_frame=crystal,
+        specimen_frame=specimen,
+        symmetry=triclinic,
+    )
+    kernel = KernelSpec(name=name, halfwidth_deg=10.0)
+    odf = ODF(orientations=support, weights=np.ones(1), kernel=kernel)
+    spins = np.linspace(0.0, 2.0 * np.pi, 360, endpoint=False)
+    for theta in np.deg2rad([0.0, 10.0, 20.0]):
+        direction = np.array([np.sin(theta), 0.0, np.cos(theta)])
+        tilt = Rotation.from_axis_angle(np.array([0.0, 1.0, 0.0]), theta).as_matrix()
+        fibre = OrientationSet.from_matrices(
+            np.stack(
+                [Rotation.from_axis_angle(direction, spin).as_matrix() @ tilt for spin in spins]
+            ),
+            crystal_frame=crystal,
+            specimen_frame=specimen,
+            symmetry=triclinic,
+        )
+        exact = float(np.mean(odf.evaluate(fibre, normalized=True)))
+        pole = float(kernel.pole_response(np.array([theta]))[0]) / random_pole_density(kernel)
+        assert pole == pytest.approx(exact, rel=1e-6)
+
+
+@pytest.mark.parametrize(
+    ("name", "tolerance"),
+    [
+        ("de_la_vallee_poussin", 1e-14),
+        ("von_mises_fisher", 1e-14),
+        ("gaussian", 1e-9),
+        ("abel_poisson", 1e-9),
+    ],
+)
+def test_skipping_negligible_kernel_terms_matches_the_full_sum(
+    name: str, tolerance: float, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The evaluation skips pairs whose kernel value is negligible; that is exact enough.
+
+    Negligible is 1e-16 of the peak for closed-form kernels and 1e-10 for the
+    truncated series kernels, the accuracy their coefficients already have.
+    """
+
+    support = _random_support("m-3m", 200, seed=6)
+    queries = _random_support("m-3m", 300, seed=7)
+    kernel = KernelSpec(name=name, halfwidth_deg=8.0)
+
+    def density() -> np.ndarray:
+        odf = ODF.from_orientations(support, kernel=kernel)
+        return np.asarray(odf.evaluate(queries, normalized=True))
+
+    fast = density()
+    monkeypatch.setattr(KernelSpec, "_negligible_half_cosine", lambda self: -1.0)
+    full = density()
+    assert np.max(np.abs(fast - full)) <= tolerance * np.max(full)

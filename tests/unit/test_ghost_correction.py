@@ -236,8 +236,12 @@ def test_ghost_correction_moves_the_solution_towards_the_true_texture(
     """The headline claim, against a texture whose answer is known by construction.
 
     The even-only inversion of a texture built from a single broad component
-    reports a density that is negative over ~9% of orientation space and a
-    maximum well below the true one. Both are the classical ghost signature.
+    reports a density that is negative over ~5% of orientation space and a
+    maximum below the true one. Both are the classical ghost signature. (The 5%
+    floor was 9% until 2026-12-28, when the synthetic figures were built from a
+    folded antipodal response that no ODF produces; that inconsistency inflated
+    the negativity. With the exact Friedel average the figures are consistent
+    and the ghost lobes are what remains of the missing odd part.)
     Correcting must reduce the distance to the true distribution substantially,
     not merely make the picture prettier.
     """
@@ -249,7 +253,7 @@ def test_ghost_correction_moves_the_solution_towards_the_true_texture(
 
     # The even-only solution shows the ghost problem in the first place.
     assert report.minimum_density < -0.3
-    assert report.negative_density_fraction > 0.05
+    assert report.negative_density_fraction > 0.04
     assert report.maximum_density < float(np.max(true_density))
 
     corrected = correct_ghosts(odf, pole_figures=pole_figures)
