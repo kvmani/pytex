@@ -84,31 +84,25 @@ def _euler_axes_for_convention(convention: str) -> tuple[str, str, str]:
     return ("z", "y", "z")
 
 
+_EULER_DEGENERATE_SIN = 1e-8
+"""Below this ``|sin Phi|`` the outer Euler angles are taken as one combined angle.
+
+There only ``phi1 + phi2`` (at ``Phi = 0``) or ``phi1 - phi2`` (at ``Phi = pi``)
+is determined; splitting it from matrix entries of size ``sin Phi`` would amplify
+their rounding error by ``1 / sin Phi``. The threshold is ``sqrt(eps)``-sized, so
+either branch is accurate to about 1e-8 rad.
+"""
+
+
 def _matrix_to_repeated_axis_euler(
     matrix: np.ndarray,
     *,
     convention: str,
 ) -> tuple[float, float, float]:
-    normalized = _normalize_euler_convention(convention)
-    phi_rad = float(_safe_arccos(matrix[2, 2]))
-    if normalized == "bunge":
-        if np.isclose(phi_rad, 0.0, atol=1e-10):
-            first = float(np.arctan2(matrix[1, 0], matrix[0, 0]))
-            third = 0.0
-        elif np.isclose(phi_rad, np.pi, atol=1e-10):
-            first = float(np.arctan2(matrix[0, 1], matrix[0, 0]))
-            third = 0.0
-        else:
-            first = float(np.arctan2(matrix[0, 2], -matrix[1, 2]))
-            third = float(np.arctan2(matrix[2, 0], matrix[2, 1]))
-    else:
-        if np.isclose(phi_rad, 0.0, atol=1e-10) or np.isclose(phi_rad, np.pi, atol=1e-10):
-            first = float(np.arctan2(matrix[1, 0], matrix[0, 0]))
-            third = 0.0
-        else:
-            first = float(np.arctan2(matrix[1, 2], matrix[0, 2]))
-            third = float(np.arctan2(matrix[2, 1], -matrix[2, 0]))
-    return (first, phi_rad, third)
+    angles = _matrices_to_repeated_axis_euler(
+        np.asarray(matrix, dtype=np.float64)[None, :, :], convention=convention
+    )[0]
+    return (float(angles[0]), float(angles[1]), float(angles[2]))
 
 
 def _safe_arccos(value: ArrayLike) -> np.ndarray:
@@ -121,28 +115,39 @@ def _matrices_to_repeated_axis_euler(
     *,
     convention: str,
 ) -> np.ndarray:
-    """Vectorised counterpart of `_matrix_to_repeated_axis_euler` (shape (n, 3)).
+    """Euler angles ``(first, Phi, third)`` of each matrix, shape ``(n, 3)``.
 
-    Reproduces the scalar function's gimbal-lock branching exactly via masks so
-    per-orientation results are identical.
+    ``Phi`` comes from ``atan2(sin Phi, cos Phi)`` with ``sin Phi`` the length of
+    the third column's in-plane part, which stays accurate near ``0`` and ``pi``
+    where ``arccos`` of the ``(3, 3)`` entry loses half the digits. When
+    ``sin Phi`` is below :data:`_EULER_DEGENERATE_SIN` the rotation is a single
+    turn about ``z`` combined with ``Phi = 0`` or ``pi``; ``Phi`` is then
+    reported as exactly ``0`` or ``pi``, the third angle as ``0``, and the
+    combined angle as the first, read from the entries that carry it in that
+    convention (they differ between ``Phi = 0`` and ``Phi = pi``).
     """
 
     normalized = _normalize_euler_convention(convention)
-    phi = _safe_arccos(matrices[:, 2, 2])
-    near_zero = np.isclose(phi, 0.0, atol=1e-10)
-    near_pi = np.isclose(phi, np.pi, atol=1e-10)
+    matrices = np.asarray(matrices, dtype=np.float64)
+    sin_phi = np.hypot(matrices[:, 0, 2], matrices[:, 1, 2])
+    phi = np.arctan2(sin_phi, matrices[:, 2, 2])
+    degenerate = sin_phi < _EULER_DEGENERATE_SIN
+    near_zero = degenerate & (matrices[:, 2, 2] > 0.0)
+    near_pi = degenerate & ~near_zero
+    regular = ~degenerate
+    phi[near_zero] = 0.0
+    phi[near_pi] = np.pi
     first = np.empty(matrices.shape[0], dtype=np.float64)
     third = np.zeros(matrices.shape[0], dtype=np.float64)
+    first[near_zero] = np.arctan2(matrices[near_zero, 1, 0], matrices[near_zero, 0, 0])
     if normalized == "bunge":
-        regular = ~near_zero & ~near_pi
-        first[near_zero] = np.arctan2(matrices[near_zero, 1, 0], matrices[near_zero, 0, 0])
+        # Bunge zxz at Phi = pi: g = [[c, s, 0], [s, -c, 0], [0, 0, -1]] for phi1.
         first[near_pi] = np.arctan2(matrices[near_pi, 0, 1], matrices[near_pi, 0, 0])
         first[regular] = np.arctan2(matrices[regular, 0, 2], -matrices[regular, 1, 2])
         third[regular] = np.arctan2(matrices[regular, 2, 0], matrices[regular, 2, 1])
     else:
-        degenerate = near_zero | near_pi
-        regular = ~degenerate
-        first[degenerate] = np.arctan2(matrices[degenerate, 1, 0], matrices[degenerate, 0, 0])
+        # zyz at Phi = pi: g = [[-c, -s, 0], [-s, c, 0], [0, 0, -1]] for the first angle.
+        first[near_pi] = np.arctan2(-matrices[near_pi, 0, 1], -matrices[near_pi, 0, 0])
         first[regular] = np.arctan2(matrices[regular, 1, 2], matrices[regular, 0, 2])
         third[regular] = np.arctan2(matrices[regular, 2, 1], -matrices[regular, 2, 0])
     return np.column_stack([first, phi, third])

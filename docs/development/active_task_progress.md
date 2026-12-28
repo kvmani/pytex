@@ -16,6 +16,20 @@ Plan: T1 EBSD (this session), T2 core orientation, T3 OR and reconstruction, T4 
 T5 diffraction and TEM, T6 adapters and app services. Each fix lands with a test that fails on the
 previous code; each optimization lands with a reference-equivalence test.
 
+### T2 step 3 (2026-12-28, Claude): Euler angles at Phi = 180 degrees
+
+- Probe: angles -> rotation -> angles -> rotation over Phi in {0, 1e-12 .. 1e-5, 0.3, 90,
+  180-1e-5 .. 180} degrees, random outer angles. Worst error: Matthies/zyz 180 degrees (wrong
+  orientation), Bunge 2e-5 degrees. Cause: `np.isclose(phi, pi, atol=1e-10)` keeps the default
+  rtol=1e-5, so the "degenerate" window at pi was 3.1e-5 rad while at 0 it was 1e-10 rad; and the
+  zyz branch at pi reused the Phi = 0 entries (atan2(m10, m00) gives alpha + 180 degrees).
+- Fix: one routine (`_matrices_to_repeated_axis_euler`; the scalar form delegates to it),
+  Phi = atan2(hypot(m02, m12), m22), symmetric threshold |sin Phi| < 1e-8 (sqrt-eps), Phi snapped
+  to exactly 0 / pi in that window, zyz first angle at pi = atan2(-m01, -m00). Worst error after:
+  1e-7 degrees (inside the window, by design).
+- Tests: 15 new (7 fail on the previous code). Orientation/batches/representations/app-variant/
+  ghost/plotting/texture/OR/manifest/worked-example lane: 803 passed. Ruff, mypy clean.
+
 ### T2 step 2 (2026-12-28, Claude): disorientation axis convention and speed
 
 - Probe: 300 random misorientations per group. `disorientation()` reduces by both crystal

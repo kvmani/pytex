@@ -527,3 +527,35 @@ def test_empty_representation_set_describes_itself_without_crashing() -> None:
     batch = OrientationRepresentationSet.from_quaternions(np.zeros((0, 4)))
     assert len(batch) == 0
     assert "empty" in batch.describe()
+
+
+@pytest.mark.parametrize("convention", ["bunge", "matthies"])
+@pytest.mark.parametrize("phi_deg", [0.0, 1e-4, 1e-3, 90.0, 180.0 - 1e-3, 180.0 - 1e-4, 180.0])
+def test_euler_round_trip_holds_at_and_near_both_poles(convention: str, phi_deg: float) -> None:
+    """Angles -> rotation -> angles -> rotation must return the same rotation.
+
+    The degenerate test used ``np.isclose`` with its default relative tolerance,
+    which made every ``Phi`` within 0.0018 degrees of 180 degrees "degenerate":
+    the zyz (Matthies) branch at ``Phi = pi`` then read the ``Phi = 0`` entries
+    and came back 180 degrees off, and Bunge discarded ``phi2`` for an error of
+    ``2e-5`` degrees.
+    """
+
+    rng = np.random.default_rng(int(phi_deg * 1000) % 1000)
+    for first, third in rng.uniform(0.0, 360.0, size=(40, 2)):
+        rotation = Rotation.from_euler(first, phi_deg, third, convention=convention)
+        angles = rotation.to_euler(convention=convention)
+        recovered = Rotation.from_euler(*angles, convention=convention)
+        error_deg = np.degrees(rotation.inverse().compose(recovered).angle_rad)
+        assert error_deg < 1e-9
+        if 0.0 < phi_deg < 180.0:
+            assert angles[1] == pytest.approx(phi_deg, abs=1e-9)
+
+
+def test_euler_degenerate_threshold_is_the_same_at_both_poles() -> None:
+    """``Phi`` a millidegree from either pole is regular, so ``phi2`` is kept."""
+
+    near_zero = Rotation.from_euler(10.0, 1e-3, 20.0).to_euler()
+    near_pi = Rotation.from_euler(10.0, 180.0 - 1e-3, 20.0).to_euler()
+    assert near_zero[2] == pytest.approx(20.0, abs=1e-6)
+    assert near_pi[2] == pytest.approx(20.0, abs=1e-6)

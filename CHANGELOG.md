@@ -33,6 +33,15 @@ downstream analyses depend on them.
 
 ### Fixed
 
+- Euler angles from a rotation (`Rotation.to_euler`, `OrientationSet.as_euler`,
+  `quaternions_to_euler_angles`) are correct at and near `Phi = 180` degrees.
+  The degenerate test inherited `np.isclose`'s relative tolerance, so every
+  `Phi` within 0.0018 degrees of 180 was treated as degenerate: zyz (Matthies)
+  angles there came back 180 degrees off (a different orientation), and Bunge
+  dropped `phi2` for an error up to 2e-5 degrees. `Phi` now comes from
+  `atan2`, accurate near both poles, and both poles share one threshold
+  (`|sin Phi| < 1e-8`); the worst round-trip error over all tested angles is
+  1e-7 degrees, inside that window.
 - `OrientationSet.mean_orientation` no longer depends on the order of the
   members. The branch iteration started at member 0, and with stray members
   present different starts settle on different branch assignments: reordering
