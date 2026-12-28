@@ -16,6 +16,29 @@ Plan: T1 EBSD (this session), T2 core orientation, T3 OR and reconstruction, T4 
 T5 diffraction and TEM, T6 adapters and app services. Each fix lands with a test that fails on the
 previous code; each optimization lands with a reference-equivalence test.
 
+### T2 session 3 + T3 (2026-12-28, Claude, in progress)
+
+Plan: finish T2 (representation conversions near 180 degrees, symmetry-group tables, specimen
+symmetry in fundamental-region projection), then T3 (OR, transformation, parent reconstruction,
+Collins measured-parent gap).
+
+- T2.5 representations: round-trip probe of every `RepresentationKind` over 0..180 deg incl.
+  1e-12 deg and 180-1e-12 deg. Defects: Rodrigues-Frank `np.isclose(angles, pi, atol=1e-12)`
+  (default rtol 1e-5 -> 0.0018 deg window collapsed onto the half-turn, error 1e-3 deg);
+  homochoric/cubochoric `omega - sin(omega)` cancellation (identity below ~1e-6 deg);
+  `Rotation.axis` via sqrt(1 - w^2) (axis lost below 2e-8 rad). Fixes: Frank scale |v|/w with an
+  absolute half-turn test (w <= 5e-13, keeps float-pi half-turns infinite as
+  `test_batches` requires); Taylor series below 0.01 rad and series inverse below r = 1e-4;
+  |v| for the axis. After: worst 2e-12 deg for all non-Euler kinds.
+- Audit of all 90 `isclose/allclose(..., atol=...)` without rtol: only the two pi comparisons
+  (Euler, Frank) changed results; integer and parallel checks are only more lenient (1e-5).
+  The two mean-convergence tests (`|q.q'| ~ 1`, scalar and batched) were effectively 1e-5
+  (~0.5 deg movement); now rtol=0 as written.
+- Tests: 22 new (8 fail on the previous code). Broad lane (37 files: orientation, batches,
+  representations, EBSD, texture, app EBSD/texture, worked examples, parent, GND, CSL, OR,
+  variant, transformation): 1,156 passed + the one Frank contract test after the absolute
+  threshold. Ruff, mypy clean.
+
 ### T2 step 4 (2026-12-28, Claude): fundamental-region keys and Mackenzie bounds
 
 - Keys under random symmetry operators: 6 of 2,620 cubic and 1 of 2,620 tetragonal rows split by

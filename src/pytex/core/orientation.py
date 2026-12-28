@@ -554,7 +554,16 @@ def quaternions_to_rodrigues(quaternions: ArrayLike, *, frank: bool = False) -> 
     if not frank:
         rodrigues = axes * tan_half[:, None]
     else:
-        frank_scale = np.where(np.isclose(angles, np.pi, atol=1e-12), np.inf, tan_half)
+        # tan(omega / 2) = |v| / w for the canonical (w >= 0) quaternion. Only a
+        # half-turn, to within 1e-12 rad of omega (w <= 5e-13, which also
+        # catches one built from floating-point pi), is the projective point at
+        # infinity. The test is absolute: np.isclose's default relative
+        # tolerance had collapsed everything within 0.0018 degrees of 180.
+        canonical = normalize_quaternions(quaternions)
+        canonical = np.where(canonical[:, :1] < 0.0, -canonical, canonical)
+        sin_half = np.linalg.norm(canonical[:, 1:], axis=1)
+        frank_scale = np.full(canonical.shape[0], np.inf, dtype=np.float64)
+        np.divide(sin_half, canonical[:, 0], out=frank_scale, where=canonical[:, 0] > 5e-13)
         rodrigues = np.column_stack([axes, frank_scale])
     rodrigues = np.ascontiguousarray(rodrigues, dtype=np.float64)
     rodrigues.setflags(write=False)
@@ -1827,9 +1836,11 @@ class Rotation:
         vector.
         """
 
-        scalar = float(np.clip(self.quaternion[0], -1.0, 1.0))
-        sin_half = np.sqrt(max(0.0, 1.0 - scalar * scalar))
-        if np.isclose(sin_half, 0.0):
+        # |v| rather than sqrt(1 - w^2), which cancels to zero for rotations
+        # under about 1e-8 rad; the threshold is quaternions_to_axes_angles',
+        # so the scalar and batched axes agree for small rotations.
+        sin_half = float(np.linalg.norm(self.quaternion[1:]))
+        if sin_half <= 1e-12:
             return as_float_array([0.0, 0.0, 1.0], shape=(3,))
         return normalize_vector(self.quaternion[1:] / sin_half)
 
@@ -4100,7 +4111,9 @@ class OrientationSet:
             updated = eigenvectors[:, int(np.argmax(eigenvalues))]
             if float(updated @ reference) < 0.0:
                 updated = -updated
-            converged = bool(np.isclose(abs(float(updated @ reference)), 1.0, atol=1e-12))
+            converged = bool(
+                np.isclose(abs(float(updated @ reference)), 1.0, rtol=0.0, atol=1e-12)
+            )
             reference = updated
             if converged:
                 break

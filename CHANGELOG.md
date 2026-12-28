@@ -33,6 +33,15 @@ downstream analyses depend on them.
 
 ### Fixed
 
+- Orientation representations are accurate at both ends of the angle range.
+  Rodrigues-Frank vectors collapsed every rotation within 0.0018 degrees of 180
+  onto the half-turn (the same `np.isclose` relative-tolerance trap as the Euler
+  fix); homochoric and cubochoric coordinates cancelled `omega - sin(omega)` to
+  zero and returned the identity for rotations under about 1e-6 degrees;
+  `Rotation.axis` lost the axis below 2e-8 rad. Worst round-trip error over 0
+  to 180 degrees is now 2e-12 degrees for every representation but Euler
+  (whose documented gimbal window gives 5e-7 degrees). The mean-orientation
+  iterations now stop on the intended 1e-12 test instead of an effective 1e-5.
 - Euler angles from a rotation (`Rotation.to_euler`, `OrientationSet.as_euler`,
   `quaternions_to_euler_angles`) are correct at and near `Phi = 180` degrees.
   The degenerate test inherited `np.isclose`'s relative tolerance, so every

@@ -273,8 +273,26 @@ def homochoric_from_quaternions(quaternions: ArrayLike) -> np.ndarray:
     """
 
     axes, angles = quaternions_to_axes_angles(quaternions)
-    radii = np.cbrt(0.75 * (angles - np.sin(angles)))
+    radii = np.cbrt(0.75 * _omega_minus_sin(angles))
     return np.ascontiguousarray(axes * radii[:, None])
+
+
+def _omega_minus_sin(omega: np.ndarray) -> np.ndarray:
+    """``omega - sin(omega)`` without cancellation for small ``omega``.
+
+    Below 0.01 rad the difference is formed from its Taylor series
+    ``omega^3/6 - omega^5/120 + omega^7/5040 - omega^9/362880``, whose truncation
+    error there is below 1e-22 relative; the direct difference would lose
+    every digit for ``omega`` under about 1e-8 rad and map such rotations to
+    the identity.
+    """
+
+    omega = np.asarray(omega, dtype=np.float64)
+    squared = omega * omega
+    series = omega * squared * (
+        1.0 / 6.0 - squared * (1.0 / 120.0 - squared * (1.0 / 5040.0 - squared / 362880.0))
+    )
+    return np.asarray(np.where(omega < 1e-2, series, omega - np.sin(omega)), dtype=np.float64)
 
 
 def quaternions_from_homochoric(homochoric: ArrayLike) -> np.ndarray:
@@ -344,10 +362,16 @@ def _homochoric_angles(radii: np.ndarray) -> np.ndarray:
     upper = np.full_like(targets, np.pi)
     for _ in range(60):
         middle = 0.5 * (lower + upper)
-        too_small = (middle - np.sin(middle)) < targets
+        too_small = _omega_minus_sin(middle) < targets
         lower = np.where(too_small, middle, lower)
         upper = np.where(too_small, upper, middle)
-    return np.asarray(0.5 * (lower + upper), dtype=np.float64)
+    # The bisection resolves omega to an absolute 3e-18 rad, too coarse for
+    # tiny rotations; there the series inverse omega = 2 r (1 + r^2 / 15) is
+    # exact to a relative r^4.
+    small = radii < 1e-4
+    angles = 0.5 * (lower + upper)
+    angles[small] = 2.0 * radii[small] * (1.0 + radii[small] ** 2 / 15.0)
+    return np.asarray(angles, dtype=np.float64)
 
 
 # --------------------------------------------------------------------------- #

@@ -280,7 +280,7 @@ def _batched_branch_means(
         previous = reference[indices]
         updated[np.einsum("gi,gi->g", updated, previous) < 0.0] *= -1.0
         converged = np.isclose(
-            np.abs(np.einsum("gi,gi->g", updated, previous)), 1.0, atol=1e-12
+            np.abs(np.einsum("gi,gi->g", updated, previous)), 1.0, rtol=0.0, atol=1e-12
         )
         reference[indices] = updated
         active[indices[converged]] = False

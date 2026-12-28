@@ -559,3 +559,43 @@ def test_euler_degenerate_threshold_is_the_same_at_both_poles() -> None:
     near_pi = Rotation.from_euler(10.0, 180.0 - 1e-3, 20.0).to_euler()
     assert near_zero[2] == pytest.approx(20.0, abs=1e-6)
     assert near_pi[2] == pytest.approx(20.0, abs=1e-6)
+
+
+@pytest.mark.parametrize(
+    "kind",
+    [
+        RepresentationKind.RODRIGUES_FRANK,
+        RepresentationKind.HOMOCHORIC,
+        RepresentationKind.CUBOCHORIC,
+    ],
+)
+@pytest.mark.parametrize("angle_deg", [1e-9, 1e-7, 1e-4, 30.0, 179.9, 180.0 - 1e-4, 180.0 - 1e-7])
+def test_representation_round_trip_is_accurate_at_both_ends(
+    kind: RepresentationKind, angle_deg: float
+) -> None:
+    """Rotations near 0 and near 180 degrees must survive a round trip.
+
+    Rodrigues-Frank collapsed every rotation within 0.0018 degrees of 180 onto
+    the half-turn (``np.isclose`` with its default relative tolerance), and the
+    homochoric radius ``(3/4 (omega - sin omega))^(1/3)`` cancelled to zero for
+    rotations under about 1e-6 degrees, returning the identity.
+    """
+
+    rng = np.random.default_rng(5)
+    axes = rng.normal(size=(20, 3))
+    axes /= np.linalg.norm(axes, axis=1, keepdims=True)
+    quaternions = np.array(
+        [Rotation.from_axis_angle(axis, np.deg2rad(angle_deg)).quaternion for axis in axes]
+    )
+    values = convert_orientations(quaternions, source=RepresentationKind.QUATERNION, target=kind)
+    recovered = convert_orientations(values, source=kind, target=RepresentationKind.QUATERNION)
+    for original, back in zip(quaternions, recovered, strict=True):
+        error_deg = np.degrees(Rotation(original).inverse().compose(Rotation(back)).angle_rad)
+        assert error_deg < 1e-9 * max(1.0, angle_deg)
+
+
+def test_axis_of_a_small_rotation_is_kept() -> None:
+    """`Rotation.axis` and the batched axis use the same small-angle threshold."""
+
+    rotation = Rotation.from_axis_angle([1.0, 0.0, 0.0], 1e-9)
+    np.testing.assert_allclose(rotation.axis, [1.0, 0.0, 0.0], atol=1e-6)
