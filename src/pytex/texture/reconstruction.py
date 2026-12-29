@@ -29,6 +29,62 @@ DefocusReducer = Literal["mean", "median"]
 POLE_FIGURE_DEFOCUS_CALIBRATION_SCHEMA = "pytex.texture.pole_figure_defocus_calibration"
 
 
+def _require_calibration_tilts(tilt: np.ndarray) -> None:
+    """At least two tilt rings, finite, strictly increasing, inside [0, 90] degrees."""
+
+    if tilt.size < 2:
+        raise ValueError("A defocusing calibration requires at least two tilt rings.")
+    if np.any(~np.isfinite(tilt)) or np.any(np.diff(tilt) <= 0.0):
+        raise ValueError("Calibration tilt angles must be finite and strictly increasing.")
+    if tilt[0] < 0.0 or tilt[-1] > 90.0:
+        raise ValueError("Reflection-geometry calibration tilts must lie in [0, 90] degrees.")
+
+
+def _require_calibration_rings(
+    tilt: np.ndarray,
+    factors: np.ndarray,
+    intensities: np.ndarray,
+    spread: np.ndarray,
+    counts: np.ndarray,
+) -> None:
+    """Each ring has a positive factor (the first one), intensity, spread and point count."""
+
+    if np.any(~np.isfinite(factors)) or np.any(factors <= 0.0):
+        raise ValueError("Defocusing factors must be positive and finite.")
+    if not np.isclose(factors[0], 1.0, rtol=1e-12, atol=1e-12):
+        raise ValueError("The lowest-tilt defocusing factor must be normalized to one.")
+    if np.any(~np.isfinite(intensities)) or np.any(intensities <= 0.0):
+        raise ValueError("Background-subtracted ring intensities must be positive and finite.")
+    if np.any(~np.isfinite(spread)) or np.any(spread < 0.0):
+        raise ValueError("Azimuthal relative standard deviations must be non-negative.")
+    if counts.shape != tilt.shape or np.any(counts <= 0):
+        raise ValueError("ring_counts must contain one positive count per tilt ring.")
+
+
+def _require_calibration_reference(
+    calibration: PoleFigureDefocusCalibration,
+    tilt: np.ndarray,
+    factors: np.ndarray,
+    intensities: np.ndarray,
+) -> None:
+    """The factors are the intensities over the lowest-tilt ring's; background and reducer known."""
+
+    if not np.isclose(calibration.reference_tilt_deg, tilt[0], rtol=0.0, atol=1e-12):
+        raise ValueError("reference_tilt_deg must equal the lowest calibrated tilt.")
+    if not np.isclose(calibration.reference_intensity, intensities[0], rtol=1e-12, atol=1e-12):
+        raise ValueError("reference_intensity must equal the lowest-tilt ring intensity.")
+    if not np.allclose(
+        factors, intensities / calibration.reference_intensity, rtol=1e-12, atol=1e-12
+    ):
+        raise ValueError(
+            "Defocusing factors must equal ring intensities divided by reference intensity."
+        )
+    if not np.isfinite(calibration.background) or calibration.background < 0.0:
+        raise ValueError("Calibration background must be finite and non-negative.")
+    if calibration.reducer not in {"mean", "median"}:
+        raise ValueError("Calibration reducer must be 'mean' or 'median'.")
+
+
 @dataclass(frozen=True, slots=True)
 class PoleFigureDefocusCalibration:
     """A radial defocusing curve measured from a same-reflection random standard.
@@ -59,36 +115,9 @@ class PoleFigureDefocusCalibration:
         intensities = as_float_array(self.ring_intensities, shape=tilt.shape)
         spread = as_float_array(self.azimuthal_relative_std, shape=tilt.shape)
         counts = np.asarray(self.ring_counts, dtype=np.int64).reshape(-1)
-        if tilt.size < 2:
-            raise ValueError("A defocusing calibration requires at least two tilt rings.")
-        if np.any(~np.isfinite(tilt)) or np.any(np.diff(tilt) <= 0.0):
-            raise ValueError("Calibration tilt angles must be finite and strictly increasing.")
-        if tilt[0] < 0.0 or tilt[-1] > 90.0:
-            raise ValueError("Reflection-geometry calibration tilts must lie in [0, 90] degrees.")
-        if np.any(~np.isfinite(factors)) or np.any(factors <= 0.0):
-            raise ValueError("Defocusing factors must be positive and finite.")
-        if not np.isclose(factors[0], 1.0, rtol=1e-12, atol=1e-12):
-            raise ValueError("The lowest-tilt defocusing factor must be normalized to one.")
-        if np.any(~np.isfinite(intensities)) or np.any(intensities <= 0.0):
-            raise ValueError("Background-subtracted ring intensities must be positive and finite.")
-        if np.any(~np.isfinite(spread)) or np.any(spread < 0.0):
-            raise ValueError("Azimuthal relative standard deviations must be non-negative.")
-        if counts.shape != tilt.shape or np.any(counts <= 0):
-            raise ValueError("ring_counts must contain one positive count per tilt ring.")
-        if not np.isclose(self.reference_tilt_deg, tilt[0], rtol=0.0, atol=1e-12):
-            raise ValueError("reference_tilt_deg must equal the lowest calibrated tilt.")
-        if not np.isclose(self.reference_intensity, intensities[0], rtol=1e-12, atol=1e-12):
-            raise ValueError("reference_intensity must equal the lowest-tilt ring intensity.")
-        if not np.allclose(
-            factors, intensities / self.reference_intensity, rtol=1e-12, atol=1e-12
-        ):
-            raise ValueError(
-                "Defocusing factors must equal ring intensities divided by reference intensity."
-            )
-        if not np.isfinite(self.background) or self.background < 0.0:
-            raise ValueError("Calibration background must be finite and non-negative.")
-        if self.reducer not in {"mean", "median"}:
-            raise ValueError("Calibration reducer must be 'mean' or 'median'.")
+        _require_calibration_tilts(tilt)
+        _require_calibration_rings(tilt, factors, intensities, spread, counts)
+        _require_calibration_reference(self, tilt, factors, intensities)
         counts = np.ascontiguousarray(counts)
         counts.setflags(write=False)
         object.__setattr__(self, "tilt_deg", tilt)

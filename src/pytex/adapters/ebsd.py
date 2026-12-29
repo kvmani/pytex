@@ -474,6 +474,95 @@ def _check_laue_agreement(
         )
 
 
+def _register_supplied_phase(
+    candidate: Phase,
+    keys: tuple[str, ...],
+    *,
+    supplied: list[Phase],
+    by_name: dict[str, Phase],
+) -> None:
+    """Add ``candidate`` once to ``supplied``, and under each key, its name and its aliases.
+
+    A key already taken keeps its first Phase.
+    """
+
+    if not any(candidate is existing for existing in supplied):
+        supplied.append(candidate)
+    for key in (*keys, candidate.name, *candidate.aliases):
+        by_name.setdefault(key, candidate)
+
+
+def _supplied_phase_lookups(
+    phase: Phase | None,
+    phases: dict[int | str, Phase] | tuple[Phase, ...] | list[Phase] | None,
+) -> tuple[dict[int, Phase], dict[str, Phase], list[Phase]]:
+    """The supplied Phases by source phase ID, by name, and in the order they were supplied.
+
+    Only an integer key of a ``phases`` dict is a phase ID; a string key is one more name.
+    """
+
+    by_id: dict[int, Phase] = {}
+    by_name: dict[str, Phase] = {}
+    supplied: list[Phase] = []
+    if phase is not None:
+        _register_supplied_phase(phase, (), supplied=supplied, by_name=by_name)
+    if isinstance(phases, dict):
+        for key, value in phases.items():
+            if isinstance(key, int):
+                by_id[key] = value
+                _register_supplied_phase(value, (), supplied=supplied, by_name=by_name)
+            else:
+                _register_supplied_phase(value, (str(key),), supplied=supplied, by_name=by_name)
+    elif phases is not None:
+        for value in phases:
+            _register_supplied_phase(value, (), supplied=supplied, by_name=by_name)
+    return by_id, by_name, supplied
+
+
+def _require_bound_laue_agreement(
+    source_entries: tuple[tuple[int, str, str], ...],
+    resolved: list[Phase | None],
+    *,
+    source_system: str,
+) -> None:
+    """Every bound Phase shares the Laue class of the entry it was bound to."""
+
+    for (phase_id, name, point_group), bound in zip(source_entries, resolved, strict=True):
+        if bound is not None:
+            _check_laue_agreement(
+                bound,
+                phase_id=phase_id,
+                name=name,
+                point_group=point_group,
+                source_system=source_system,
+            )
+
+
+def _require_every_supplied_phase_bound(
+    supplied: list[Phase],
+    resolved: list[Phase | None],
+    source_entries: tuple[tuple[int, str, str], ...],
+    *,
+    source_system: str,
+) -> None:
+    """No supplied Phase is silently dropped: each is bound to at least one entry."""
+
+    unbound = [
+        candidate.name
+        for candidate in supplied
+        if not any(candidate is bound for bound in resolved)
+    ]
+    if unbound:
+        table = ", ".join(
+            f"{phase_id}: {name!r} ({point_group})"
+            for phase_id, name, point_group in source_entries
+        )
+        raise ValueError(
+            f"Supplied phase(s) {unbound} match no {source_system} phase entry [{table}]. "
+            "Match a phase by name or alias, or bind it to a phase ID with phases={id: Phase}."
+        )
+
+
 def _resolve_phase_entries(
     source_entries: tuple[tuple[int, str, str], ...],
     *,
@@ -497,58 +586,16 @@ def _resolve_phase_entries(
     ``None`` and keep the file's own point-group symmetry.
     """
 
-    by_id: dict[int, Phase] = {}
-    by_name: dict[str, Phase] = {}
-    supplied: list[Phase] = []
-
-    def register(candidate: Phase, *keys: str) -> None:
-        if not any(candidate is existing for existing in supplied):
-            supplied.append(candidate)
-        for key in (*keys, candidate.name, *candidate.aliases):
-            by_name.setdefault(key, candidate)
-
-    if phase is not None:
-        register(phase)
-    if isinstance(phases, dict):
-        for key, value in phases.items():
-            if isinstance(key, int):
-                by_id[key] = value
-                register(value)
-            else:
-                register(value, str(key))
-    elif phases is not None:
-        for value in phases:
-            register(value)
-
-    resolved: list[Phase | None] = []
-    for phase_id, name, _ in source_entries:
-        resolved.append(by_id.get(phase_id) or by_name.get(name))
+    by_id, by_name, supplied = _supplied_phase_lookups(phase, phases)
+    resolved: list[Phase | None] = [
+        by_id.get(phase_id) or by_name.get(name) for phase_id, name, _ in source_entries
+    ]
     if len(source_entries) == 1 and len(supplied) == 1 and resolved[0] is None:
         resolved[0] = supplied[0]
-
-    for (phase_id, name, point_group), bound in zip(source_entries, resolved, strict=True):
-        if bound is not None:
-            _check_laue_agreement(
-                bound,
-                phase_id=phase_id,
-                name=name,
-                point_group=point_group,
-                source_system=source_system,
-            )
-    unbound = [
-        candidate.name
-        for candidate in supplied
-        if not any(candidate is bound for bound in resolved)
-    ]
-    if unbound:
-        table = ", ".join(
-            f"{phase_id}: {name!r} ({point_group})"
-            for phase_id, name, point_group in source_entries
-        )
-        raise ValueError(
-            f"Supplied phase(s) {unbound} match no {source_system} phase entry [{table}]. "
-            "Match a phase by name or alias, or bind it to a phase ID with phases={id: Phase}."
-        )
+    _require_bound_laue_agreement(source_entries, resolved, source_system=source_system)
+    _require_every_supplied_phase_bound(
+        supplied, resolved, source_entries, source_system=source_system
+    )
     return tuple(resolved)
 
 
@@ -558,6 +605,170 @@ def _bound_entry_names(source_name: str, bound: Phase | None) -> tuple[str, tupl
     if bound is None or _phase_matches_name(bound, source_name):
         return source_name, ()
     return bound.name, (source_name,)
+
+
+@dataclass(frozen=True)
+class _EulerReading:
+    """How a payload's Euler angles are read: frames, convention, unit and provenance."""
+
+    angles: Any
+    crystal_frame: ReferenceFrame
+    specimen_frame: ReferenceFrame
+    convention: str
+    degrees: bool
+    provenance: ProvenanceRecord
+
+    def orientations(self, *, symmetry: SymmetrySpec | None, phase: Phase | None) -> OrientationSet:
+        """The angles as an orientation set with this symmetry and phase."""
+
+        return OrientationSet.from_euler_angles(
+            self.angles,
+            crystal_frame=self.crystal_frame,
+            specimen_frame=self.specimen_frame,
+            symmetry=symmetry,
+            phase=phase,
+            convention=self.convention,
+            degrees=self.degrees,
+            provenance=self.provenance,
+        )
+
+
+@dataclass(frozen=True)
+class _PhaseBinding:
+    """A payload's orientations and phases, and how the manifest records them."""
+
+    orientations: OrientationSet
+    phase_entries: tuple[CrystalMapPhase, ...]
+    phase_ids: Any
+    manifest_phase_name: str | None
+    manifest_point_group: str | None
+    manifest_phases: tuple[dict[str, str], ...]
+    renamed_source_phases: tuple[str, ...]
+
+
+def _phase_table_binding(
+    payload: dict[str, Any],
+    euler: _EulerReading,
+    *,
+    phase: Phase | None,
+    phases: dict[int | str, Phase] | tuple[Phase, ...] | list[Phase] | None,
+    source_system: str,
+) -> _PhaseBinding:
+    """A multi-phase payload: each table entry bound to a supplied Phase or its own symmetry."""
+
+    if "phase_ids" not in payload:
+        raise ValueError(f"{source_system} payload must contain 'phase_ids' with 'phases'.")
+    source_entries = tuple(
+        (int(raw_entry["phase_id"]), str(raw_entry["name"]), str(raw_entry["point_group"]))
+        for raw_entry in payload["phases"]
+    )
+    bound_phases = _resolve_phase_entries(
+        source_entries, phase=phase, phases=phases, source_system=source_system
+    )
+    built_entries: list[CrystalMapPhase] = []
+    for (phase_id, phase_name, point_group), resolved_phase in zip(
+        source_entries, bound_phases, strict=True
+    ):
+        symmetry = (
+            resolved_phase.symmetry
+            if resolved_phase is not None
+            else SymmetrySpec.from_point_group(point_group, reference_frame=euler.crystal_frame)
+        )
+        entry_name, entry_aliases = _bound_entry_names(phase_name, resolved_phase)
+        built_entries.append(
+            CrystalMapPhase(
+                phase_id=phase_id,
+                name=entry_name,
+                symmetry=symmetry,
+                phase=resolved_phase,
+                aliases=entry_aliases,
+                provenance=euler.provenance,
+            )
+        )
+    phase_entries = tuple(built_entries)
+    phase_ids = payload["phase_ids"]
+    orientations = euler.orientations(symmetry=None, phase=None)
+    return _PhaseBinding(
+        orientations=orientations,
+        phase_entries=phase_entries,
+        phase_ids=phase_ids,
+        manifest_phase_name=None,
+        manifest_point_group=None,
+        manifest_phases=tuple(
+            {
+                "phase_id": str(entry.phase_id),
+                "name": entry.name,
+                "point_group": entry.point_group,
+            }
+            for entry in phase_entries
+        ),
+        # A source name that differs from the bound Phase stays traceable.
+        renamed_source_phases=tuple(alias for entry in phase_entries for alias in entry.aliases),
+    )
+
+
+def _single_phase_binding(
+    payload: dict[str, Any],
+    euler: _EulerReading,
+    *,
+    phase: Phase | None,
+    phase_name_lookup: dict[str, Phase],
+    source_system: str,
+) -> _PhaseBinding:
+    """A single-phase payload: the supplied Phase, or the payload's own name and point group."""
+
+    resolved_phase = phase
+    if "point_group" not in payload or "phase_name" not in payload:
+        if resolved_phase is None:
+            raise ValueError(
+                f"{source_system} payload must contain 'point_group' and 'phase_name' "
+                "unless a PyTex phase is supplied."
+            )
+        manifest_phase_name = resolved_phase.name
+        manifest_point_group = resolved_phase.symmetry.point_group
+    else:
+        manifest_phase_name = str(payload["phase_name"])
+        manifest_point_group = str(payload["point_group"])
+        if resolved_phase is None:
+            resolved_phase = phase_name_lookup.get(manifest_phase_name)
+        if resolved_phase is not None:
+            _check_laue_agreement(
+                resolved_phase,
+                phase_id=None,
+                name=manifest_phase_name,
+                point_group=manifest_point_group,
+                source_system=source_system,
+            )
+    symmetry = (
+        resolved_phase.symmetry
+        if resolved_phase is not None
+        else SymmetrySpec.from_point_group(
+            manifest_point_group, reference_frame=euler.crystal_frame
+        )
+    )
+    orientations = euler.orientations(
+        symmetry=None if resolved_phase is not None else symmetry, phase=resolved_phase
+    )
+    phase_entries: tuple[CrystalMapPhase, ...] = ()
+    if "declared_phase_id" in payload:
+        phase_entries = (
+            CrystalMapPhase(
+                phase_id=int(payload["declared_phase_id"]),
+                name=resolved_phase.name if resolved_phase is not None else manifest_phase_name,
+                symmetry=symmetry,
+                phase=resolved_phase,
+                provenance=euler.provenance,
+            ),
+        )
+    return _PhaseBinding(
+        orientations=orientations,
+        phase_entries=phase_entries,
+        phase_ids=None,
+        manifest_phase_name=manifest_phase_name,
+        manifest_point_group=manifest_point_group,
+        manifest_phases=(),
+        renamed_source_phases=(),
+    )
 
 
 def _normalize_vendor_payload(
@@ -595,122 +806,32 @@ def _normalize_vendor_payload(
         },
     )
     phase_name_lookup, _ = _build_phase_lookups(phase, phases)
-    manifest_phase_name: str | None
-    manifest_point_group: str | None
-    manifest_phases: tuple[dict[str, str], ...]
-    phase_entries: tuple[CrystalMapPhase, ...] = ()
-    renamed_source_phases: tuple[str, ...] = ()
-    phase_ids = None
+    euler = _EulerReading(
+        angles=payload[angle_key],
+        crystal_frame=crystal_frame,
+        specimen_frame=specimen_frame,
+        convention=convention,
+        degrees=degrees,
+        provenance=provenance,
+    )
     if "phases" in payload:
-        if "phase_ids" not in payload:
-            raise ValueError(f"{source_system} payload must contain 'phase_ids' with 'phases'.")
-        source_entries = tuple(
-            (int(raw_entry["phase_id"]), str(raw_entry["name"]), str(raw_entry["point_group"]))
-            for raw_entry in payload["phases"]
-        )
-        bound_phases = _resolve_phase_entries(
-            source_entries, phase=phase, phases=phases, source_system=source_system
-        )
-        built_entries: list[CrystalMapPhase] = []
-        for (phase_id, phase_name, point_group), resolved_phase in zip(
-            source_entries, bound_phases, strict=True
-        ):
-            symmetry = (
-                resolved_phase.symmetry
-                if resolved_phase is not None
-                else SymmetrySpec.from_point_group(point_group, reference_frame=crystal_frame)
-            )
-            entry_name, entry_aliases = _bound_entry_names(phase_name, resolved_phase)
-            built_entries.append(
-                CrystalMapPhase(
-                    phase_id=phase_id,
-                    name=entry_name,
-                    symmetry=symmetry,
-                    phase=resolved_phase,
-                    aliases=entry_aliases,
-                    provenance=provenance,
-                )
-            )
-        phase_entries = tuple(built_entries)
-        phase_ids = payload["phase_ids"]
-        orientations = OrientationSet.from_euler_angles(
-            payload[angle_key],
-            crystal_frame=crystal_frame,
-            specimen_frame=specimen_frame,
-            symmetry=None,
-            convention=convention,
-            degrees=degrees,
-            provenance=provenance,
-        )
-        manifest_phase_name = None
-        manifest_point_group = None
-        manifest_phases = tuple(
-            {
-                "phase_id": str(entry.phase_id),
-                "name": entry.name,
-                "point_group": entry.point_group,
-            }
-            for entry in phase_entries
-        )
-        # A source name that differs from the bound Phase stays traceable.
-        renamed_source_phases = tuple(
-            alias for entry in phase_entries for alias in entry.aliases
+        binding = _phase_table_binding(
+            payload, euler, phase=phase, phases=phases, source_system=source_system
         )
     else:
-        resolved_phase = phase
-        if "point_group" not in payload or "phase_name" not in payload:
-            if resolved_phase is None:
-                raise ValueError(
-                    f"{source_system} payload must contain 'point_group' and 'phase_name' "
-                    "unless a PyTex phase is supplied."
-                )
-            manifest_phase_name = resolved_phase.name
-            manifest_point_group = resolved_phase.symmetry.point_group
-        else:
-            manifest_phase_name = str(payload["phase_name"])
-            manifest_point_group = str(payload["point_group"])
-            if resolved_phase is None:
-                resolved_phase = phase_name_lookup.get(manifest_phase_name)
-            if resolved_phase is not None:
-                _check_laue_agreement(
-                    resolved_phase,
-                    phase_id=None,
-                    name=manifest_phase_name,
-                    point_group=manifest_point_group,
-                    source_system=source_system,
-                )
-        symmetry = (
-            resolved_phase.symmetry
-            if resolved_phase is not None
-            else SymmetrySpec.from_point_group(manifest_point_group, reference_frame=crystal_frame)
+        binding = _single_phase_binding(
+            payload,
+            euler,
+            phase=phase,
+            phase_name_lookup=phase_name_lookup,
+            source_system=source_system,
         )
-        orientations = OrientationSet.from_euler_angles(
-            payload[angle_key],
-            crystal_frame=crystal_frame,
-            specimen_frame=specimen_frame,
-            symmetry=None if resolved_phase is not None else symmetry,
-            phase=resolved_phase,
-            convention=convention,
-            degrees=degrees,
-            provenance=provenance,
-        )
-        manifest_phases = ()
-        if "declared_phase_id" in payload:
-            phase_entries = (
-                CrystalMapPhase(
-                    phase_id=int(payload["declared_phase_id"]),
-                    name=resolved_phase.name if resolved_phase is not None else manifest_phase_name,
-                    symmetry=symmetry,
-                    phase=resolved_phase,
-                    provenance=provenance,
-                ),
-            )
     crystal_map = CrystalMap(
         coordinates=payload["coordinates"],
-        orientations=orientations,
+        orientations=binding.orientations,
         map_frame=map_frame,
-        phase_entries=phase_entries,
-        phase_ids=phase_ids,
+        phase_entries=binding.phase_entries,
+        phase_ids=binding.phase_ids,
         grid_shape=tuple(payload["grid_shape"]) if "grid_shape" in payload else None,
         grid_kind=payload.get("grid_kind"),
         row_lengths=(tuple(payload["row_lengths"]) if "row_lengths" in payload else None),
@@ -720,9 +841,9 @@ def _normalize_vendor_payload(
     manifest = EBSDImportManifest(
         source_system=source_system,
         source_file=source_path if source_path is not None else f"{source_system}_in_memory",
-        phase_name=manifest_phase_name,
-        point_group=manifest_point_group,
-        phases=manifest_phases,
+        phase_name=binding.manifest_phase_name,
+        point_group=binding.manifest_point_group,
+        phases=binding.manifest_phases,
         orientation_convention=convention,
         angle_unit=angle_unit,
         crystal_frame={
@@ -743,7 +864,7 @@ def _normalize_vendor_payload(
         dict.fromkeys(
             (
                 *(str(alias) for alias in payload.get("phase_aliases", ())),
-                *renamed_source_phases,
+                *binding.renamed_source_phases,
             )
         )
     )

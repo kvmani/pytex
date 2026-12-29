@@ -198,6 +198,24 @@ def _wrap(
     return recorder
 
 
+def _rebind_registered(original: Callable[..., Any], wrapped: Callable[..., Any]) -> None:
+    """Point every registered operation whose handler is ``original`` at ``wrapped``.
+
+    A decorator that files its handler in a registry (the workbench's ``@REGISTRY.operation``)
+    keeps a reference of its own, which rebinding module attributes does not reach: calls
+    dispatched through the registry would go unrecorded.
+    """
+
+    for loaded in list(sys.modules.values()):
+        for value in list((getattr(loaded, "__dict__", None) or {}).values()):
+            table = getattr(value, "_operations", None)
+            if not isinstance(table, dict):
+                continue
+            for key, spec in list(table.items()):
+                if getattr(spec, "handler", None) is original:
+                    table[key] = dataclasses.replace(spec, handler=wrapped)
+
+
 def install(targets: list[str], out: str | None = None) -> None:
     """Wrap every target: a function wherever a module holds it, a method on its class."""
 
@@ -216,6 +234,7 @@ def install(targets: list[str], out: str | None = None) -> None:
                 for key, bound in list(namespace.items()):
                     if bound is original:
                         setattr(loaded, key, wrapped)
+            _rebind_registered(original, wrapped)
             continue
         if attribute not in vars(owner):
             raise ValueError(f"{label}: {owner.__qualname__} does not define {attribute} itself")

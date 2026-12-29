@@ -294,18 +294,9 @@ class LaboTexPoleFigureMeasurement:
         return tuple(figures)
 
 
-def read_labotex_pole_figures(path: str | Path) -> LaboTexPoleFigureMeasurement:
-    """Parse a LaboTex pole-figure file into a measurement object.
+def _labotex_lines(source: Path) -> list[str]:
+    """The file's non-blank lines, right-stripped; UTF-8, or Latin-1 when UTF-8 fails."""
 
-    Reads the angle grid and intensity blocks without interpreting them
-    crystallographically; use :meth:`LaboTexPoleFigureMeasurement.to_pole_figures`
-    to attach phase and pole meaning.
-    """
-
-    source = Path(path)
-    suffix = source.suffix.lower()
-    if suffix not in _FORMAT_EXTENSIONS:
-        raise ValueError("LaboTex reader supports .ppf and .epf files only.")
     try:
         lines = source.read_text(encoding="utf-8").splitlines()
     except UnicodeDecodeError:
@@ -313,7 +304,17 @@ def read_labotex_pole_figures(path: str | Path) -> LaboTexPoleFigureMeasurement:
     nonempty_lines = [line.rstrip() for line in lines if line.strip()]
     if len(nonempty_lines) < 7:
         raise ValueError("LaboTex pole figure file is too short to be valid.")
-    title = nonempty_lines[0].strip()
+    return nonempty_lines
+
+
+def _labotex_structure_header(
+    nonempty_lines: list[str],
+) -> tuple[int, list[str], tuple[float, ...], int]:
+    """The structure header's position, the lattice line (tokens and cell), the figure count.
+
+    Read in the file's order, so that a malformed file fails on its first malformed line.
+    """
+
     structure_header_index = next(
         (index for index, line in enumerate(nonempty_lines) if "Structure Code" in line),
         None,
@@ -328,36 +329,41 @@ def read_labotex_pole_figures(path: str | Path) -> LaboTexPoleFigureMeasurement:
     count_tokens = count_line.split()
     if not count_tokens:
         raise ValueError("LaboTex pole figure count line is missing.")
-    pole_figure_count = int(count_tokens[0])
-    descriptor_header_index = structure_header_index + 3
-    descriptor_lines = nonempty_lines[
-        descriptor_header_index + 1 : descriptor_header_index + 1 + pole_figure_count
-    ]
-    descriptors: list[LaboTexPoleFigureDescriptor] = []
-    for line in descriptor_lines:
-        tokens = line.split()
-        if len(tokens) < 12:
-            raise ValueError("LaboTex descriptor lines must contain at least 12 tokens.")
-        background_flag = int(tokens[11]) if len(tokens) >= 13 else 0
-        figure_flag = int(tokens[12]) if len(tokens) >= 13 else int(tokens[11])
-        descriptors.append(
-            LaboTexPoleFigureDescriptor(
-                two_theta_deg=float(tokens[0]),
-                alpha_start_deg=float(tokens[1]),
-                alpha_end_deg=float(tokens[2]),
-                alpha_step_deg=float(tokens[3]),
-                beta_start_deg=float(tokens[4]),
-                beta_end_deg=float(tokens[5]),
-                beta_step_deg=float(tokens[6]),
-                scan_index=int(tokens[7]),
-                hkl=(int(tokens[8]), int(tokens[9]), int(tokens[10])),
-                background_flag=background_flag,
-                figure_flag=figure_flag,
-            )
-        )
-    numeric_values = _split_numeric_tokens(
-        nonempty_lines[descriptor_header_index + 1 + pole_figure_count :]
+    return structure_header_index, lattice_tokens, lattice_parameters, int(count_tokens[0])
+
+
+def _labotex_descriptor(line: str) -> LaboTexPoleFigureDescriptor:
+    """One descriptor line: the angular grid, the reflection, and the two flags.
+
+    Twelve tokens give the figure flag alone; thirteen give the background flag, then the figure
+    flag.
+    """
+
+    tokens = line.split()
+    if len(tokens) < 12:
+        raise ValueError("LaboTex descriptor lines must contain at least 12 tokens.")
+    background_flag = int(tokens[11]) if len(tokens) >= 13 else 0
+    figure_flag = int(tokens[12]) if len(tokens) >= 13 else int(tokens[11])
+    return LaboTexPoleFigureDescriptor(
+        two_theta_deg=float(tokens[0]),
+        alpha_start_deg=float(tokens[1]),
+        alpha_end_deg=float(tokens[2]),
+        alpha_step_deg=float(tokens[3]),
+        beta_start_deg=float(tokens[4]),
+        beta_end_deg=float(tokens[5]),
+        beta_step_deg=float(tokens[6]),
+        scan_index=int(tokens[7]),
+        hkl=(int(tokens[8]), int(tokens[9]), int(tokens[10])),
+        background_flag=background_flag,
+        figure_flag=figure_flag,
     )
+
+
+def _labotex_grids(
+    numeric_values: np.ndarray, descriptors: list[LaboTexPoleFigureDescriptor]
+) -> list[np.ndarray]:
+    """The numeric block cut into one read-only grid per descriptor, with nothing left over."""
+
     intensity_grids: list[np.ndarray] = []
     offset = 0
     for descriptor in descriptors:
@@ -373,6 +379,35 @@ def read_labotex_pole_figures(path: str | Path) -> LaboTexPoleFigureMeasurement:
         offset += size
     if offset != numeric_values.size:
         raise ValueError("LaboTex pole figure file contains trailing numeric data after the grids.")
+    return intensity_grids
+
+
+def read_labotex_pole_figures(path: str | Path) -> LaboTexPoleFigureMeasurement:
+    """Parse a LaboTex pole-figure file into a measurement object.
+
+    Reads the angle grid and intensity blocks without interpreting them
+    crystallographically; use :meth:`LaboTexPoleFigureMeasurement.to_pole_figures`
+    to attach phase and pole meaning.
+    """
+
+    source = Path(path)
+    suffix = source.suffix.lower()
+    if suffix not in _FORMAT_EXTENSIONS:
+        raise ValueError("LaboTex reader supports .ppf and .epf files only.")
+    nonempty_lines = _labotex_lines(source)
+    title = nonempty_lines[0].strip()
+    structure_header_index, lattice_tokens, lattice_parameters, pole_figure_count = (
+        _labotex_structure_header(nonempty_lines)
+    )
+    descriptor_header_index = structure_header_index + 3
+    descriptor_lines = nonempty_lines[
+        descriptor_header_index + 1 : descriptor_header_index + 1 + pole_figure_count
+    ]
+    descriptors = [_labotex_descriptor(line) for line in descriptor_lines]
+    numeric_values = _split_numeric_tokens(
+        nonempty_lines[descriptor_header_index + 1 + pole_figure_count :]
+    )
+    intensity_grids = _labotex_grids(numeric_values, descriptors)
     return LaboTexPoleFigureMeasurement(
         title=title,
         format_kind=_FORMAT_EXTENSIONS[suffix],

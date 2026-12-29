@@ -53,6 +53,88 @@ from pytex.core.orientation import Misorientation, Orientation, OrientationSet, 
 from pytex.core.provenance import ProvenanceRecord
 
 
+def _supplied_correspondence(
+    correspondence: ArrayLike, exact: np.ndarray
+) -> tuple[np.ndarray, int, float]:
+    """A literature lattice correspondence: checked, its denominator, and its largest misfit.
+
+    The denominator is 2 when the matrix is half-integer and not integer (a shuffle carrying half
+    a cell), else 1; the misfit is the largest component difference from ``exact``.
+    """
+
+    supplied = np.asarray(correspondence, dtype=np.float64)
+    if supplied.shape != (3, 3):
+        raise ValueError("correspondence must have shape (3, 3).")
+    if np.isclose(float(np.linalg.det(supplied)), 0.0, atol=1e-12):
+        raise ValueError("The supplied lattice correspondence is singular.")
+    component_error = float(np.max(np.abs(exact - supplied)))
+    is_integer = np.allclose(supplied, np.rint(supplied), atol=1e-9)
+    doubled = supplied * 2.0
+    is_half_integer = np.allclose(doubled, np.rint(doubled), atol=1e-9)
+    denominator = 2 if is_half_integer and not is_integer else 1
+    return supplied, denominator, component_error
+
+
+def _correspondence_candidates(exact: np.ndarray) -> list[tuple[float, int, np.ndarray]]:
+    """``exact`` rounded on each bounded denominator, where the result is a whole-cell map.
+
+    Each candidate is ``(largest misfit, denominator, matrix)``; a rounding whose determinant is
+    zero or not a whole number is dropped.
+    """
+
+    candidates: list[tuple[float, int, np.ndarray]] = []
+    for candidate_denominator in _CORRESPONDENCE_DENOMINATORS:
+        scaled = np.rint(exact * candidate_denominator) / candidate_denominator
+        determinant = float(np.linalg.det(scaled))
+        whole = round(determinant)
+        if whole == 0:
+            continue
+        if abs(determinant - whole) > _CORRESPONDENCE_DETERMINANT_TOLERANCE:
+            continue
+        candidates.append((float(np.max(np.abs(exact - scaled))), candidate_denominator, scaled))
+    return candidates
+
+
+def _searched_correspondence(exact: np.ndarray) -> tuple[np.ndarray, int, float]:
+    """The lattice correspondence nearest ``exact``: matrix, denominator and largest misfit."""
+
+    # Magnitudes matter for strain, so ray-based rationalization would be
+    # wrong here: the correspondence is the nearest matrix over a bounded
+    # denominator. Denominator 1 covers the cubic cases; 2 is needed when
+    # a shuffle carries half a cell, as in Burgers bcc-to-hcp.
+    # Three filters, because no single one is sufficient:
+    #
+    #   * the determinant must be a non-zero whole number — a lattice
+    #     correspondence maps a cell onto a whole number of cells, so a
+    #     candidate with det 1.5 is not one, however well its entries fit;
+    #   * a finer denominator must fit substantially better, not merely
+    #     better, or a large lattice contraction lets it win by a hair
+    #     with a wrong determinant;
+    #   * subject to that, take the coarsest grid, because an integer
+    #     correspondence is the physically expected case.
+    #
+    # The reverse hcp-to-bcc relationship needs all three: its
+    # denominator-1 rounding is invertible with integer determinant 2,
+    # but fits so badly that using it reports a doubled cell and a
+    # nonsensical +96% volume change.
+    candidates = _correspondence_candidates(exact)
+    if not candidates:
+        raise ValueError(
+            "No non-singular lattice correspondence was found with a denominator "
+            f"in {_CORRESPONDENCE_DENOMINATORS}. Pass an explicit "
+            "`correspondence=` matrix (child-basis coordinates of the images of "
+            "the parent basis vectors) taken from the literature."
+        )
+    best_deviation = min(item[0] for item in candidates)
+    acceptable = [
+        item
+        for item in candidates
+        if item[0] <= best_deviation + _CORRESPONDENCE_REFINEMENT_MARGIN
+    ]
+    _, denominator, matrix = min(acceptable, key=lambda item: item[1])
+    return matrix, denominator, float(np.max(np.abs(exact - matrix)))
+
+
 @dataclass(frozen=True, slots=True)
 class OrientationRelationship:
     """The fixed crystallographic relationship between a parent and a child phase.
@@ -1104,74 +1186,11 @@ class OrientationRelationship:
         parent_basis = self.parent_phase.lattice.direct_basis().matrix
         child_basis = self.child_phase.lattice.direct_basis().matrix
         exact = np.linalg.solve(child_basis, rotation @ parent_basis)
-        denominator = 1
-        correspondence_matrix: np.ndarray | None = None
         if correspondence is not None:
-            supplied = np.asarray(correspondence, dtype=np.float64)
-            if supplied.shape != (3, 3):
-                raise ValueError("correspondence must have shape (3, 3).")
-            if np.isclose(float(np.linalg.det(supplied)), 0.0, atol=1e-12):
-                raise ValueError("The supplied lattice correspondence is singular.")
-            correspondence_matrix = supplied
-            component_error = float(np.max(np.abs(exact - supplied)))
-            is_integer = np.allclose(supplied, np.rint(supplied), atol=1e-9)
-            doubled = supplied * 2.0
-            is_half_integer = np.allclose(doubled, np.rint(doubled), atol=1e-9)
-            if is_half_integer and not is_integer:
-                denominator = 2
+            matrix, denominator, component_error = _supplied_correspondence(correspondence, exact)
         else:
-            # Magnitudes matter for strain, so ray-based rationalization would be
-            # wrong here: the correspondence is the nearest matrix over a bounded
-            # denominator. Denominator 1 covers the cubic cases; 2 is needed when
-            # a shuffle carries half a cell, as in Burgers bcc-to-hcp.
-            # Three filters, because no single one is sufficient:
-            #
-            #   * the determinant must be a non-zero whole number — a lattice
-            #     correspondence maps a cell onto a whole number of cells, so a
-            #     candidate with det 1.5 is not one, however well its entries fit;
-            #   * a finer denominator must fit substantially better, not merely
-            #     better, or a large lattice contraction lets it win by a hair
-            #     with a wrong determinant;
-            #   * subject to that, take the coarsest grid, because an integer
-            #     correspondence is the physically expected case.
-            #
-            # The reverse hcp-to-bcc relationship needs all three: its
-            # denominator-1 rounding is invertible with integer determinant 2,
-            # but fits so badly that using it reports a doubled cell and a
-            # nonsensical +96% volume change.
-            candidates: list[tuple[float, int, np.ndarray]] = []
-            for candidate_denominator in _CORRESPONDENCE_DENOMINATORS:
-                scaled = np.rint(exact * candidate_denominator) / candidate_denominator
-                determinant = float(np.linalg.det(scaled))
-                whole = round(determinant)
-                if whole == 0:
-                    continue
-                if abs(determinant - whole) > _CORRESPONDENCE_DETERMINANT_TOLERANCE:
-                    continue
-                candidates.append(
-                    (float(np.max(np.abs(exact - scaled))), candidate_denominator, scaled)
-                )
-            if candidates:
-                best_deviation = min(item[0] for item in candidates)
-                acceptable = [
-                    item
-                    for item in candidates
-                    if item[0] <= best_deviation + _CORRESPONDENCE_REFINEMENT_MARGIN
-                ]
-                _, denominator, correspondence_matrix = min(
-                    acceptable, key=lambda item: item[1]
-                )
-            if correspondence_matrix is None:
-                raise ValueError(
-                    "No non-singular lattice correspondence was found with a denominator "
-                    f"in {_CORRESPONDENCE_DENOMINATORS}. Pass an explicit "
-                    "`correspondence=` matrix (child-basis coordinates of the images of "
-                    "the parent basis vectors) taken from the literature."
-                )
-            component_error = float(np.max(np.abs(exact - correspondence_matrix)))
-        if correspondence_matrix is None:  # pragma: no cover - guarded above
-            raise ValueError("Failed to resolve a lattice correspondence.")
-        correspondence = correspondence_matrix
+            matrix, denominator, component_error = _searched_correspondence(exact)
+        correspondence = matrix
         gradient = (
             rotation.T
             @ child_basis

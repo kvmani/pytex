@@ -170,21 +170,9 @@ def _phase_table_payload(xmap: Any) -> tuple[tuple[dict[str, str], ...], np.ndar
     return tuple(phases), phase_ids
 
 
-def _dataset_from_xmap(
-    xmap: Any,
-    *,
-    crystal_frame: ReferenceFrame,
-    specimen_frame: ReferenceFrame,
-    map_frame: ReferenceFrame,
-    phase: Phase | None = None,
-    phases: dict[int | str, Phase] | tuple[Phase, ...] | list[Phase] | None = None,
-    source_file: str | None = None,
-    metadata: dict[str, str] | None = None,
-    provenance: ProvenanceRecord | None = None,
-) -> NormalizedEBSDDataset:
-    from orix.crystal_map import CrystalMap as OrixCrystalMap
+def _xmap_quaternions(xmap: Any, *, is_orix_map: bool) -> tuple[np.ndarray, int]:
+    """The map's rotations as one quaternion per point, and how many each point carried."""
 
-    is_orix_map = isinstance(xmap, OrixCrystalMap)
     rotations = getattr(xmap, "rotations", None)
     if rotations is None:
         raise ValueError("KikuchiPy crystal maps must expose a rotations attribute.")
@@ -198,110 +186,153 @@ def _dataset_from_xmap(
         quaternions = np.ascontiguousarray(quaternions[:, 0, :])
     if quaternions.ndim != 2 or quaternions.shape[1] != 4:
         raise ValueError("KikuchiPy crystal-map rotations must have quaternion shape (n, 4).")
-    coordinates, grid_shape, step_sizes = _coordinates_from_xmap(xmap)
-    phase_table, phase_ids = _phase_table_payload(xmap)
-    source_file_value = (
-        source_file
-        or _first_string_attribute(xmap, ("source_file", "path", "filename"))
-        or "kikuchipy_in_memory"
+    return quaternions, rotations_per_point
+
+
+def _orix_points(
+    xmap: Any,
+    quaternions: np.ndarray,
+    coordinates: np.ndarray,
+    phase_ids: np.ndarray | None,
+    grid_shape: tuple[int, int] | None,
+    *,
+    rotations_per_point: int,
+    metadata: dict[str, str],
+) -> tuple[np.ndarray, np.ndarray, np.ndarray | None, tuple[int, int] | None]:
+    """An orix map's points in PyTex terms: crystal-to-specimen rotations, indexed points only.
+
+    Records in ``metadata`` how many rotations each point carried, the scan unit and how many
+    unindexed points were dropped. A grid shape that no longer matches the point count is dropped.
+    """
+
+    quaternions = _convert_orientation_direction(quaternions, "lab2crystal")
+    if rotations_per_point > 1:
+        metadata["rotations_per_point"] = str(rotations_per_point)
+        metadata["retained_rotation"] = "first (best-ranked) per point"
+    if isinstance(xmap.scan_unit, str) and xmap.scan_unit:
+        metadata["scan_unit"] = xmap.scan_unit
+    if phase_ids is not None:
+        indexed = phase_ids != -1
+        if not np.any(indexed):
+            raise ValueError("The orix crystal map contains no indexed points.")
+        metadata["dropped_unindexed_points"] = str(np.count_nonzero(~indexed))
+        if not np.all(indexed):
+            coordinates = coordinates[indexed]
+            quaternions = quaternions[indexed]
+            phase_ids = phase_ids[indexed]
+    if grid_shape is not None and np.prod(grid_shape) != len(coordinates):
+        grid_shape = None
+    return quaternions, coordinates, phase_ids, grid_shape
+
+
+@dataclass(frozen=True)
+class _XmapReading:
+    """A crystal map's points and the frames, provenance and record they are read into."""
+
+    coordinates: np.ndarray
+    quaternions: np.ndarray
+    grid_shape: tuple[int, int] | None
+    step_sizes: tuple[float, float] | None
+    crystal_frame: ReferenceFrame
+    specimen_frame: ReferenceFrame
+    map_frame: ReferenceFrame
+    provenance: ProvenanceRecord
+    source_file: str
+    metadata: dict[str, str]
+
+
+def _frame_record(frame: ReferenceFrame) -> dict[str, str]:
+    """A frame as the import manifest records it: its name and its three axis labels."""
+
+    return {
+        "name": frame.name,
+        "axis_1": frame.axes[0],
+        "axis_2": frame.axes[1],
+        "axis_3": frame.axes[2],
+    }
+
+
+def _xmap_table_dataset(
+    reading: _XmapReading,
+    phase_table: tuple[dict[str, str], ...],
+    phase_ids: np.ndarray | None,
+    *,
+    phase: Phase | None,
+    phases: dict[int | str, Phase] | tuple[Phase, ...] | list[Phase] | None,
+) -> NormalizedEBSDDataset:
+    """A map with a phase table: each entry bound to a supplied Phase or its own point group."""
+
+    source_entries = tuple(
+        (int(raw["phase_id"]), raw["name"], raw["point_group"]) for raw in phase_table
     )
-    metadata_value = dict(metadata or {})
-    if is_orix_map:
-        quaternions = _convert_orientation_direction(quaternions, "lab2crystal")
-        if rotations_per_point > 1:
-            metadata_value["rotations_per_point"] = str(rotations_per_point)
-            metadata_value["retained_rotation"] = "first (best-ranked) per point"
-        if isinstance(xmap.scan_unit, str) and xmap.scan_unit:
-            metadata_value["scan_unit"] = xmap.scan_unit
-        if phase_ids is not None:
-            indexed = phase_ids != -1
-            if not np.any(indexed):
-                raise ValueError("The orix crystal map contains no indexed points.")
-            metadata_value["dropped_unindexed_points"] = str(np.count_nonzero(~indexed))
-            if not np.all(indexed):
-                coordinates = coordinates[indexed]
-                quaternions = quaternions[indexed]
-                phase_ids = phase_ids[indexed]
-        if grid_shape is not None and np.prod(grid_shape) != len(coordinates):
-            grid_shape = None
-    resolved_provenance = provenance or ProvenanceRecord.minimal(
-        "kikuchipy",
-        note="Normalized from a KikuchiPy/orix crystal map.",
+    bound_phases = _resolve_phase_entries(
+        source_entries, phase=phase, phases=phases, source_system="kikuchipy"
     )
-    phase_name_lookup, _ = _build_phase_lookups(phase, phases)
-    if phase_table:
-        source_entries = tuple(
-            (int(raw["phase_id"]), raw["name"], raw["point_group"]) for raw in phase_table
-        )
-        bound_phases = _resolve_phase_entries(
-            source_entries, phase=phase, phases=phases, source_system="kikuchipy"
-        )
-        orientations = OrientationSet.from_quaternions(
-            quaternions,
-            crystal_frame=crystal_frame,
-            specimen_frame=specimen_frame,
-            provenance=resolved_provenance,
-        )
-        phase_entries: list[CrystalMapPhase] = []
-        for (phase_id, phase_entry_name, phase_entry_point_group), resolved_phase in zip(
-            source_entries, bound_phases, strict=True
-        ):
-            entry_name, entry_aliases = _bound_entry_names(phase_entry_name, resolved_phase)
-            symmetry = (
-                resolved_phase.symmetry
-                if resolved_phase is not None
-                else SymmetrySpec.from_point_group(
-                    phase_entry_point_group,
-                    reference_frame=crystal_frame,
-                )
+    orientations = OrientationSet.from_quaternions(
+        reading.quaternions,
+        crystal_frame=reading.crystal_frame,
+        specimen_frame=reading.specimen_frame,
+        provenance=reading.provenance,
+    )
+    phase_entries: list[CrystalMapPhase] = []
+    for (phase_id, phase_entry_name, phase_entry_point_group), resolved_phase in zip(
+        source_entries, bound_phases, strict=True
+    ):
+        entry_name, entry_aliases = _bound_entry_names(phase_entry_name, resolved_phase)
+        symmetry = (
+            resolved_phase.symmetry
+            if resolved_phase is not None
+            else SymmetrySpec.from_point_group(
+                phase_entry_point_group,
+                reference_frame=reading.crystal_frame,
             )
-            phase_entries.append(
-                CrystalMapPhase(
-                    phase_id=phase_id,
-                    name=entry_name,
-                    symmetry=symmetry,
-                    phase=resolved_phase,
-                    aliases=entry_aliases,
-                    provenance=resolved_provenance,
-                )
-            )
-        return NormalizedEBSDDataset(
-            crystal_map=CrystalMap(
-                coordinates=coordinates,
-                orientations=orientations,
-                map_frame=map_frame,
-                phase_entries=tuple(phase_entries),
-                phase_ids=phase_ids,
-                grid_shape=grid_shape,
-                step_sizes=step_sizes,
-                provenance=resolved_provenance,
-            ),
-            manifest=EBSDImportManifest(
-                source_system="kikuchipy",
-                source_file=source_file_value,
-                phases=tuple(
-                    {**raw, "name": entry.name}
-                    for raw, entry in zip(phase_table, phase_entries, strict=True)
-                ),
-                crystal_frame={
-                    "name": crystal_frame.name,
-                    "axis_1": crystal_frame.axes[0],
-                    "axis_2": crystal_frame.axes[1],
-                    "axis_3": crystal_frame.axes[2],
-                },
-                specimen_frame={
-                    "name": specimen_frame.name,
-                    "axis_1": specimen_frame.axes[0],
-                    "axis_2": specimen_frame.axes[1],
-                    "axis_3": specimen_frame.axes[2],
-                },
-                metadata=metadata_value,
-            ),
-            # A file phase name that differs from the bound Phase stays traceable.
-            source_phase_aliases=tuple(
-                alias for entry in phase_entries for alias in entry.aliases
-            ),
         )
+        phase_entries.append(
+            CrystalMapPhase(
+                phase_id=phase_id,
+                name=entry_name,
+                symmetry=symmetry,
+                phase=resolved_phase,
+                aliases=entry_aliases,
+                provenance=reading.provenance,
+            )
+        )
+    return NormalizedEBSDDataset(
+        crystal_map=CrystalMap(
+            coordinates=reading.coordinates,
+            orientations=orientations,
+            map_frame=reading.map_frame,
+            phase_entries=tuple(phase_entries),
+            phase_ids=phase_ids,
+            grid_shape=reading.grid_shape,
+            step_sizes=reading.step_sizes,
+            provenance=reading.provenance,
+        ),
+        manifest=EBSDImportManifest(
+            source_system="kikuchipy",
+            source_file=reading.source_file,
+            phases=tuple(
+                {**raw, "name": entry.name}
+                for raw, entry in zip(phase_table, phase_entries, strict=True)
+            ),
+            crystal_frame=_frame_record(reading.crystal_frame),
+            specimen_frame=_frame_record(reading.specimen_frame),
+            metadata=reading.metadata,
+        ),
+        # A file phase name that differs from the bound Phase stays traceable.
+        source_phase_aliases=tuple(alias for entry in phase_entries for alias in entry.aliases),
+    )
+
+
+def _xmap_single_phase_dataset(
+    reading: _XmapReading,
+    xmap: Any,
+    *,
+    phase: Phase | None,
+    phase_name_lookup: dict[str, Phase],
+) -> NormalizedEBSDDataset:
+    """A map without a phase table: the supplied Phase, or the map's own name and point group."""
+
     phase_name: str | None = (
         phase.name if phase is not None else _first_string_attribute(xmap, ("phase_name",))
     )
@@ -328,43 +359,91 @@ def _dataset_from_xmap(
     resolved_symmetry = (
         resolved_phase.symmetry
         if resolved_phase is not None
-        else SymmetrySpec.from_point_group(point_group, reference_frame=crystal_frame)
+        else SymmetrySpec.from_point_group(point_group, reference_frame=reading.crystal_frame)
     )
     return NormalizedEBSDDataset(
         crystal_map=CrystalMap(
-            coordinates=coordinates,
+            coordinates=reading.coordinates,
             orientations=OrientationSet.from_quaternions(
-                quaternions,
-                crystal_frame=crystal_frame,
-                specimen_frame=specimen_frame,
+                reading.quaternions,
+                crystal_frame=reading.crystal_frame,
+                specimen_frame=reading.specimen_frame,
                 phase=resolved_phase,
                 symmetry=None if resolved_phase is not None else resolved_symmetry,
-                provenance=resolved_provenance,
+                provenance=reading.provenance,
             ),
-            map_frame=map_frame,
-            grid_shape=grid_shape,
-            step_sizes=step_sizes,
-            provenance=resolved_provenance,
+            map_frame=reading.map_frame,
+            grid_shape=reading.grid_shape,
+            step_sizes=reading.step_sizes,
+            provenance=reading.provenance,
         ),
         manifest=EBSDImportManifest(
             source_system="kikuchipy",
-            source_file=source_file_value,
+            source_file=reading.source_file,
             phase_name=phase_name,
             point_group=point_group,
-            crystal_frame={
-                "name": crystal_frame.name,
-                "axis_1": crystal_frame.axes[0],
-                "axis_2": crystal_frame.axes[1],
-                "axis_3": crystal_frame.axes[2],
-            },
-            specimen_frame={
-                "name": specimen_frame.name,
-                "axis_1": specimen_frame.axes[0],
-                "axis_2": specimen_frame.axes[1],
-                "axis_3": specimen_frame.axes[2],
-            },
-            metadata=metadata_value,
+            crystal_frame=_frame_record(reading.crystal_frame),
+            specimen_frame=_frame_record(reading.specimen_frame),
+            metadata=reading.metadata,
         ),
+    )
+
+
+def _dataset_from_xmap(
+    xmap: Any,
+    *,
+    crystal_frame: ReferenceFrame,
+    specimen_frame: ReferenceFrame,
+    map_frame: ReferenceFrame,
+    phase: Phase | None = None,
+    phases: dict[int | str, Phase] | tuple[Phase, ...] | list[Phase] | None = None,
+    source_file: str | None = None,
+    metadata: dict[str, str] | None = None,
+    provenance: ProvenanceRecord | None = None,
+) -> NormalizedEBSDDataset:
+    from orix.crystal_map import CrystalMap as OrixCrystalMap
+
+    is_orix_map = isinstance(xmap, OrixCrystalMap)
+    quaternions, rotations_per_point = _xmap_quaternions(xmap, is_orix_map=is_orix_map)
+    coordinates, grid_shape, step_sizes = _coordinates_from_xmap(xmap)
+    phase_table, phase_ids = _phase_table_payload(xmap)
+    source_file_value = (
+        source_file
+        or _first_string_attribute(xmap, ("source_file", "path", "filename"))
+        or "kikuchipy_in_memory"
+    )
+    metadata_value = dict(metadata or {})
+    if is_orix_map:
+        quaternions, coordinates, phase_ids, grid_shape = _orix_points(
+            xmap,
+            quaternions,
+            coordinates,
+            phase_ids,
+            grid_shape,
+            rotations_per_point=rotations_per_point,
+            metadata=metadata_value,
+        )
+    resolved_provenance = provenance or ProvenanceRecord.minimal(
+        "kikuchipy",
+        note="Normalized from a KikuchiPy/orix crystal map.",
+    )
+    phase_name_lookup, _ = _build_phase_lookups(phase, phases)
+    reading = _XmapReading(
+        coordinates=coordinates,
+        quaternions=quaternions,
+        grid_shape=grid_shape,
+        step_sizes=step_sizes,
+        crystal_frame=crystal_frame,
+        specimen_frame=specimen_frame,
+        map_frame=map_frame,
+        provenance=resolved_provenance,
+        source_file=source_file_value,
+        metadata=metadata_value,
+    )
+    if phase_table:
+        return _xmap_table_dataset(reading, phase_table, phase_ids, phase=phase, phases=phases)
+    return _xmap_single_phase_dataset(
+        reading, xmap, phase=phase, phase_name_lookup=phase_name_lookup
     )
 
 

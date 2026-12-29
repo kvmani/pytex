@@ -175,6 +175,38 @@ class _AngPhaseBlock:
     lattice_constants: str | None = None
 
 
+def _ang_header_entry(content: str) -> tuple[str, str]:
+    """A header line's key and value: split at the first colon, else at the first whitespace."""
+
+    if ":" in content:
+        key, _, value = content.partition(":")
+        return key.strip(), value.strip()
+    parts = content.split(None, 1)
+    return parts[0].strip(), parts[1].strip() if len(parts) > 1 else ""
+
+
+def _ang_phase_block_id(value: str) -> int:
+    """The integer id that opens a ``Phase`` block."""
+
+    try:
+        return int(value)
+    except ValueError as error:
+        raise ValueError(f"Invalid .ang phase block id '{value}'.") from error
+
+
+def _set_ang_block_field(block: _AngPhaseBlock, lowered: str, value: str) -> None:
+    """Store one phase-block line (material name, formula, symmetry or lattice) in its block."""
+
+    if lowered == "materialname":
+        block.material_name = value
+    elif lowered == "formula":
+        block.formula = value
+    elif lowered == "symmetry":
+        block.symmetry_code = value
+    elif lowered == "latticeconstants":
+        block.lattice_constants = value
+
+
 def _parse_ang_header(
     lines: list[str],
 ) -> tuple[dict[str, str], list[_AngPhaseBlock]]:
@@ -186,35 +218,17 @@ def _parse_ang_header(
         content = raw_line[1:].strip()
         if not content:
             continue
-        if ":" in content:
-            key, _, value = content.partition(":")
-            key = key.strip()
-            value = value.strip()
-        else:
-            parts = content.split(None, 1)
-            key = parts[0].strip()
-            value = parts[1].strip() if len(parts) > 1 else ""
+        key, value = _ang_header_entry(content)
         lowered = key.lower()
         if lowered == "phase":
-            try:
-                phase_id = int(value)
-            except ValueError as error:
-                raise ValueError(f"Invalid .ang phase block id '{value}'.") from error
-            current = _AngPhaseBlock(phase_id=phase_id)
+            current = _AngPhaseBlock(phase_id=_ang_phase_block_id(value))
             blocks.append(current)
             continue
         if lowered in block_keys:
             if current is None:
                 current = _AngPhaseBlock(phase_id=1)
                 blocks.append(current)
-            if lowered == "materialname":
-                current.material_name = value
-            elif lowered == "formula":
-                current.formula = value
-            elif lowered == "symmetry":
-                current.symmetry_code = value
-            elif lowered == "latticeconstants":
-                current.lattice_constants = value
+            _set_ang_block_field(current, lowered, value)
             continue
         if value:
             header[key] = value

@@ -24,6 +24,86 @@ Baseline (2026-12-29; `python scripts/quality_metrics.py`, coverage at `0415246`
 - 1 property-test file;
 - full suite about 54 minutes.
 
+### Q3.6 the McCabe 10-15 band: no function in `src` above 10 (2026-12-29, Claude; in progress)
+
+- Owner's instruction (2026-12-29): reduce the 59 functions above McCabe 10, the band the
+  previous entry left open. Claude holds Q3.6; nothing else is claimed.
+- Method (protocol section 9), as for the band above 15: each function becomes a short sequence
+  of named steps that each do one thing; checks move into `_require_*` steps called at the point
+  where they stood; no lookup tables. Done when no function under `src/` is above 10, ruff's
+  C901 enforces 10 on `src`, and the ratchet's limit is 10 with an empty `complexity` map.
+- The 59 (58 functions plus the nested `draw` of `sin2psi_figure`), before and after:
+  - adapters: `_resolve_phase_entries` 15 to 2, `_dataset_from_xmap` 15 to 3,
+    `_parse_ang_header` 13 to 7, `read_labotex_pole_figures` 12 to 2,
+    `_normalize_vendor_payload` 11 to 4;
+  - app: `_Parser.atom` 15 to 3, `_lattice_parameters` 15 to 2, `stress_warnings` 15 to 4,
+    `PhaseSpec.from_json` 14 to 6, `sin2psi_figure` 13 to 6 (its nested `draw`, 12, is now
+    module-level steps), `_html_stages` 12 to 5, `_distribution` 12 to 6,
+    `_specimen_from_request` 12 to 4, `_kikuchi_overlay` 12 to 6, `_residual_stress` 12 to 2,
+    `lattice_derivation` 12 to 8, `validate` 11 to 5, `_identification_stages` 11 to 3,
+    `_from_three_sections` 11 to 6, `_measured_pole_figures` 11 to 5;
+  - core: `characterize_orientation_relationship` 14 to 1, `Phase.__post_init__` 14 to 1,
+    `_setting_rotation_between` 14 to 8, `deformation_gradient` 11 to 2;
+  - diffraction: `simulate_kikuchi_pattern` 15 to 2, `multislice` 15 to 4,
+    `SpotTable.__post_init__` 14 to 4, `generate_saed_pattern` 14 to 4,
+    `determine_residual_stress` 13 to 4, `score_solution` 13 to 1, `solve_saed_pattern` 13 to 3,
+    `_fit_one_peak` 13 to 3, `KinematicSimulationConfig.__post_init__` 12 to 1,
+    `determine_lattice_parameters` 12 to 2, `generate_stereonet_grid` 12 to 6,
+    `PowderPatternComparison.__post_init__` 12 to 1, `generate_xrd_pattern` 11 to 4,
+    `MeasuredPowderPattern.__post_init__` 11 to 3;
+  - ebsd: `neighbor_graph` 15 to 6, `_vectorized_regular_grid_pairs` 13 to 4,
+    `kernel_average_misorientation_deg` 11 to 5, `_coordinate_lattice_pairs` 11 to 6,
+    `_validated_map_topology` 11 to 6;
+  - experimental, fib, tem: `reconstruct_parent_grains` 13 to 3, `fit_footprint` 11 to 2,
+    `LamellaPlan.describe` 11 to 2, `zone_axis_atlas` 15 to 6, `plan_tilt_to_zone_axis` 13 to 4,
+    `synthesize_saed_image` 12 to 5;
+  - plotting: `plot_crystal_structure_3d` 15 to 4, `algorithm_flow_svg` 13 to 4,
+    `render_figure_spec_3d` 12 to 5, `_orientation_relationship_primitives` 12 to 1,
+    `plot_kikuchi_pattern` 11 to 5, `build_vector_stereogram_figure_spec` 11 to 3;
+  - texture: `PoleFigureDefocusCalibration.__post_init__` 14 to 1, `invert_pole_figures` 12 to 1,
+    `ODFInversionReport.__post_init__` 11 to 2.
+  Sum over the 58: 734 to 218. Identical code that appeared twice in one function now appears
+  once (`_graph_from_pairs` in `neighbor_graph`, `_nonzero_index_triples` in `zone_axis_atlas`,
+  `_textured_reflections` in `generate_xrd_pattern`, `_frame_record` in `_dataset_from_xmap`).
+- Removed, each checked to have no effect: two variables written and never read
+  (`split_clusters` in `reconstruct_parent_grains`, `rejected_best` in `plan_tilt_to_zone_axis`)
+  and one unreachable guard in `deformation_gradient` (marked `pragma: no cover - guarded above`:
+  a supplied correspondence always sets the matrix, and the search raises when it finds none).
+- `record_calls` learned one thing: an operation registered with `@REGISTRY.operation` keeps its
+  own reference to its handler, which rebinding the module attribute did not reach, so the
+  workbench operations among the targets went unrecorded. `_rebind_registered` points each
+  registered operation whose handler is the original at the wrapper.
+- Two checks went beyond the recorded calls, because a refactor can keep every result and every
+  message and still change which message a doubly wrong input gets, or the order of calls:
+  - every string and number literal and every called name, per file, old against new; each
+    difference was read and explained (a helper's name, a merged duplicate, the guard above);
+  - the order of the `raise` statements and of the `object.__setattr__` writes in each target,
+    and of its calls, with same-module helpers inlined.
+  They found two deviations, both fixed:
+  - `read_labotex_pole_figures` parsed the figure count before the six cell values, so a file
+    wrong in both said "invalid literal for int()" where it had said "could not convert string to
+    float". The header step now reads the file in its own order.
+    `test_labotex_reader_edges.py` pins it (and twelve other refusals and edge cases): it fails
+    on the pre-fix code and passes on the old.
+  - `reconstruct_parent_grains` computed the branch operators before the variant descriptions;
+    the keyword arguments are back in the original order.
+- Evidence: `record_calls` A/B against `2ae2c27` (the tree before this change), old `src`
+  swapped in place, all 58 targets recorded, raising calls included.
+  - Discovery over all of `tests/unit`, `tests/integration` and `tests/parity` found the 169
+    test files that reach the 58. Old 5,326 passed, 16 skipped; new the same.
+  - 3,102 tests, 346,321 recorded calls, 0 differ. Most calls go to the workbench's MathML
+    checker (301,773 `validate`, 9,875 `_Parser.atom`) and `Phase.__post_init__` (12,714); the
+    fewest to `read_labotex_pole_figures` (3) and `plot_kikuchi_pattern` (4). 144 of the calls
+    raised, in 33 of the targets, each with the same error type and message.
+  - The new phase was recorded on the final tree, both deviations above fixed. (Its first run
+    was stopped by the 30-minute limit of a background shell while restoring `src`; the backup
+    was copied back, checked file by file, and the phase recorded again under a 2-hour limit.)
+  - The files with new tests, A/B again over their targets with the files that already tested
+    them: 132 tests passed on both trees, 205 recorded calls (71 raising), 0 differ.
+- Next: coverage of the changed functions over the A/B test set (83 functions have a line or
+  branch no test runs, nearly all refusals); tests for those, passing on both trees; then the
+  configuration commit (ruff `C901` at 10, the ratchet at 10, empty baseline) and the register.
+
 ### Q3.2, Q3.5, Q3.6 every function above McCabe 15 (2026-12-29, Claude; done)
 
 - Owner's instruction (2026-12-29): reduce the 20 functions still above McCabe 15. Q3.2

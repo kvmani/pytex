@@ -860,6 +860,34 @@ class ODF:
         )
 
 
+def _require_inversion_fit_statistics(report: ODFInversionReport) -> None:
+    """The residual norms and errors are non-negative."""
+
+    if report.residual_norm < 0.0:
+        raise ValueError("ODFInversionReport.residual_norm must be non-negative.")
+    if report.relative_residual_norm < 0.0:
+        raise ValueError("ODFInversionReport.relative_residual_norm must be non-negative.")
+    if report.mean_absolute_error < 0.0:
+        raise ValueError("ODFInversionReport.mean_absolute_error must be non-negative.")
+    if report.max_absolute_error < 0.0:
+        raise ValueError("ODFInversionReport.max_absolute_error must be non-negative.")
+
+
+def _require_inversion_problem(report: ODFInversionReport) -> None:
+    """Iterations, observations and dictionary entries are positive counts; weights not negative."""
+
+    if report.iterations <= 0:
+        raise ValueError("ODFInversionReport.iterations must be strictly positive.")
+    if report.regularization < 0.0:
+        raise ValueError("ODFInversionReport.regularization must be non-negative.")
+    if report.observation_count <= 0:
+        raise ValueError("ODFInversionReport.observation_count must be strictly positive.")
+    if report.dictionary_size <= 0:
+        raise ValueError("ODFInversionReport.dictionary_size must be strictly positive.")
+    if report.dictionary_coverage_ratio <= 0.0:
+        raise ValueError("ODFInversionReport.dictionary_coverage_ratio must be positive.")
+
+
 @dataclass(frozen=True, slots=True)
 class ODFInversionReport:
     """A PF-to-ODF inversion result together with the evidence to judge it.
@@ -914,23 +942,7 @@ class ODFInversionReport:
         predicted = as_float_array(self.predicted_intensities, shape=(self.observation_count,))
         if history.size == 0:
             raise ValueError("ODFInversionReport.objective_history must not be empty.")
-        if self.residual_norm < 0.0:
-            raise ValueError("ODFInversionReport.residual_norm must be non-negative.")
-        if self.relative_residual_norm < 0.0:
-            raise ValueError("ODFInversionReport.relative_residual_norm must be non-negative.")
-        if self.mean_absolute_error < 0.0:
-            raise ValueError("ODFInversionReport.mean_absolute_error must be non-negative.")
-        if self.max_absolute_error < 0.0:
-            raise ValueError("ODFInversionReport.max_absolute_error must be non-negative.")
-        if self.iterations <= 0:
-            raise ValueError("ODFInversionReport.iterations must be strictly positive.")
-        if self.regularization < 0.0:
-            raise ValueError("ODFInversionReport.regularization must be non-negative.")
-        if self.observation_count <= 0:
-            raise ValueError("ODFInversionReport.observation_count must be strictly positive.")
-        if self.dictionary_size <= 0:
-            raise ValueError("ODFInversionReport.dictionary_size must be strictly positive.")
-        if self.dictionary_coverage_ratio <= 0.0:
-            raise ValueError("ODFInversionReport.dictionary_coverage_ratio must be positive.")
+        _require_inversion_fit_statistics(self)
+        _require_inversion_problem(self)
         object.__setattr__(self, "objective_history", history)
         object.__setattr__(self, "predicted_intensities", predicted)

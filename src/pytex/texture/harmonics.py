@@ -550,6 +550,123 @@ def _coerce_query_orientations(
     return query_set, scalar_output
 
 
+def _require_inversion_inputs(pole_figures: Sequence[PoleFigure], regularization: float) -> None:
+    """At least one figure, all of one phase in one specimen frame; a non-negative weight."""
+
+    if not pole_figures:
+        raise ValueError("Harmonic ODF inversion requires at least one PoleFigure.")
+    if regularization < 0.0:
+        raise ValueError("regularization must be non-negative.")
+    first = pole_figures[0]
+    for pole_figure in pole_figures[1:]:
+        if pole_figure.specimen_frame != first.specimen_frame:
+            raise ValueError("All pole figures must share the same specimen frame.")
+        if pole_figure.pole.phase != first.pole.phase:
+            raise ValueError("All pole figures must reference the same phase.")
+
+
+def _common_sample_symmetry(
+    pole_figures: Sequence[PoleFigure],
+    specimen_symmetry: SymmetrySpec | None,
+    specimen_frame: ReferenceFrame,
+) -> SymmetrySpec | None:
+    """The sample symmetry to impose: the one given, or the one every figure shares, or none."""
+
+    if specimen_symmetry is not None:
+        if specimen_symmetry.reference_frame != specimen_frame:
+            raise ValueError(
+                "specimen_symmetry.reference_frame must match the pole figure specimen frame."
+            )
+        return specimen_symmetry
+    common_sample_symmetry = pole_figures[0].sample_symmetry
+    if any(pole_figure.sample_symmetry != common_sample_symmetry for pole_figure in pole_figures):
+        return None
+    return common_sample_symmetry
+
+
+def _pole_figure_system(
+    pole_figures: Sequence[PoleFigure],
+    *,
+    terms: tuple[HarmonicBasisTerm, ...],
+    basis_transform: np.ndarray,
+    crystal_symmetry: SymmetrySpec,
+    specimen_symmetry: SymmetrySpec | None,
+    crystal_frame: ReferenceFrame,
+    specimen_frame: ReferenceFrame,
+    include_symmetry_family: bool,
+) -> np.ndarray:
+    """The forward operator: each figure's rows, mapping coefficients to its pole densities.
+
+    The operator predicts the observations on their own scale: a fibre mean of a density in
+    m.r.d. is a pole density in m.r.d., and a uniform ODF predicts exactly 1. Before 2026-12-28
+    this was a kernel-smoothed sum over the Euler quadrature divided by the kernel's spherical
+    mean, exact only when the quadrature resolved the kernel (at the default 30 degree step and
+    7.5 degree kernel a uniform ODF predicted 0.43-1.21).
+    """
+
+    blocks = []
+    for pole_figure in pole_figures:
+        # The exact fibre mean of every basis function: Friedel's law is a
+        # property of the measurement, so it is read off each figure.
+        projection = _fibre_pole_projection(
+            terms=terms,
+            crystal_symmetry=crystal_symmetry,
+            specimen_symmetry=specimen_symmetry,
+            crystal_frame=crystal_frame,
+            specimen_frame=specimen_frame,
+            pole=pole_figure.pole,
+            sample_directions=pole_figure.sample_directions,
+            include_symmetry_family=include_symmetry_family,
+            antipodal=pole_figure.antipodal,
+        )
+        blocks.append(projection @ basis_transform)
+    return np.vstack(blocks)
+
+
+def _regularized_system(
+    system_matrix: np.ndarray, observations: np.ndarray, regularization: float
+) -> tuple[np.ndarray, np.ndarray]:
+    """The system with Tikhonov rows ``sqrt(regularization) I`` and zeros appended, if weighted."""
+
+    if regularization > 0.0:
+        augmented_matrix = np.vstack(
+            [
+                system_matrix,
+                np.sqrt(regularization) * np.eye(system_matrix.shape[1], dtype=np.float64),
+            ]
+        )
+        augmented_observations = np.concatenate(
+            [observations, np.zeros(system_matrix.shape[1], dtype=np.float64)]
+        )
+        return augmented_matrix, augmented_observations
+    return system_matrix, observations
+
+
+def _ghost_report(
+    harmonic_odf: HarmonicODF,
+    ghost_correction: GhostCorrectionSpec | bool | None,
+    *,
+    pole_figures: Sequence[PoleFigure],
+    include_symmetry_family: bool,
+    provenance: ProvenanceRecord | None,
+) -> GhostCorrectionReport | None:
+    """The ghost correction of the inverted ODF, when one was asked for."""
+
+    if not ghost_correction:
+        return None
+    # Imported here rather than at module scope: the ghost module builds
+    # on this one, and a top-level import would close the cycle.
+    from pytex.texture.ghosts import correct_ghosts
+
+    return correct_ghosts(
+        harmonic_odf,
+        spec=None if ghost_correction is True else ghost_correction,
+        pole_figures=pole_figures,
+        include_symmetry_family=include_symmetry_family,
+        provenance=provenance,
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class HarmonicODF:
     """An orientation distribution represented as a harmonic series on SO(3).
@@ -967,33 +1084,15 @@ class HarmonicODF:
         pytex.texture.correct_ghosts
         """
 
-        if not pole_figures:
-            raise ValueError("Harmonic ODF inversion requires at least one PoleFigure.")
-        if regularization < 0.0:
-            raise ValueError("regularization must be non-negative.")
+        _require_inversion_inputs(pole_figures, regularization)
         first = pole_figures[0]
         specimen_frame = first.specimen_frame
         phase = first.pole.phase
         crystal_frame = phase.crystal_frame
         crystal_symmetry = phase.symmetry
-        for pole_figure in pole_figures[1:]:
-            if pole_figure.specimen_frame != specimen_frame:
-                raise ValueError("All pole figures must share the same specimen frame.")
-            if pole_figure.pole.phase != phase:
-                raise ValueError("All pole figures must reference the same phase.")
-        if specimen_symmetry is None:
-            common_sample_symmetry = first.sample_symmetry
-            if any(
-                pole_figure.sample_symmetry != common_sample_symmetry
-                for pole_figure in pole_figures
-            ):
-                common_sample_symmetry = None
-        else:
-            if specimen_symmetry.reference_frame != specimen_frame:
-                raise ValueError(
-                    "specimen_symmetry.reference_frame must match the pole figure specimen frame."
-                )
-            common_sample_symmetry = specimen_symmetry
+        common_sample_symmetry = _common_sample_symmetry(
+            pole_figures, specimen_symmetry, specimen_frame
+        )
         even_only = (
             all(pole_figure.antipodal for pole_figure in pole_figures)
             if even_degrees_only is None
@@ -1029,44 +1128,20 @@ class HarmonicODF:
             quadrature_weights,
             tolerance=basis_tolerance,
         )
-        # The forward operator predicts the observations on their own scale:
-        # a fibre mean of a density in m.r.d. is a pole density in m.r.d., and
-        # a uniform ODF predicts exactly 1. Before 2026-12-28 this was a
-        # kernel-smoothed sum over the Euler quadrature divided by the kernel's
-        # spherical mean, exact only when the quadrature resolved the kernel
-        # (at the default 30 degree step and 7.5 degree kernel a uniform ODF
-        # predicted 0.43-1.21).
-        blocks = []
-        for pole_figure in pole_figures:
-            # The exact fibre mean of every basis function: Friedel's law is a
-            # property of the measurement, so it is read off each figure.
-            projection = _fibre_pole_projection(
-                terms=basis_terms,
-                crystal_symmetry=crystal_symmetry,
-                specimen_symmetry=common_sample_symmetry,
-                crystal_frame=crystal_frame,
-                specimen_frame=specimen_frame,
-                pole=pole_figure.pole,
-                sample_directions=pole_figure.sample_directions,
-                include_symmetry_family=include_symmetry_family,
-                antipodal=pole_figure.antipodal,
-            )
-            blocks.append(projection @ basis_transform)
-        system_matrix = np.vstack(blocks)
+        system_matrix = _pole_figure_system(
+            pole_figures,
+            terms=basis_terms,
+            basis_transform=basis_transform,
+            crystal_symmetry=crystal_symmetry,
+            specimen_symmetry=common_sample_symmetry,
+            crystal_frame=crystal_frame,
+            specimen_frame=specimen_frame,
+            include_symmetry_family=include_symmetry_family,
+        )
         observations = np.concatenate([pole_figure.intensities for pole_figure in pole_figures])
-        if regularization > 0.0:
-            augmented_matrix = np.vstack(
-                [
-                    system_matrix,
-                    np.sqrt(regularization) * np.eye(system_matrix.shape[1], dtype=np.float64),
-                ]
-            )
-            augmented_observations = np.concatenate(
-                [observations, np.zeros(system_matrix.shape[1], dtype=np.float64)]
-            )
-        else:
-            augmented_matrix = system_matrix
-            augmented_observations = observations
+        augmented_matrix, augmented_observations = _regularized_system(
+            system_matrix, observations, regularization
+        )
         coefficients, _, rank, singular_values = np.linalg.lstsq(
             augmented_matrix,
             augmented_observations,
@@ -1099,19 +1174,13 @@ class HarmonicODF:
             if singular_values.size > 0 and singular_values[-1] > 0.0
             else float("inf")
         )
-        ghost_report: GhostCorrectionReport | None = None
-        if ghost_correction:
-            # Imported here rather than at module scope: the ghost module builds
-            # on this one, and a top-level import would close the cycle.
-            from pytex.texture.ghosts import correct_ghosts
-
-            ghost_report = correct_ghosts(
-                harmonic_odf,
-                spec=None if ghost_correction is True else ghost_correction,
-                pole_figures=pole_figures,
-                include_symmetry_family=include_symmetry_family,
-                provenance=provenance,
-            )
+        ghost_report = _ghost_report(
+            harmonic_odf,
+            ghost_correction,
+            pole_figures=pole_figures,
+            include_symmetry_family=include_symmetry_family,
+            provenance=provenance,
+        )
         return HarmonicODFReconstructionReport(
             odf=harmonic_odf,
             residual_norm=residual_norm,

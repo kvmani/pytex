@@ -297,6 +297,58 @@ def _frame_from_axes(first: np.ndarray, second: np.ndarray | None) -> np.ndarray
     return np.column_stack([first, second, np.cross(first, second)])
 
 
+_DescribedOperation = tuple[float, float, np.ndarray | None]
+
+
+def _principal_axes(
+    described: list[_DescribedOperation], with_axes: list[int]
+) -> tuple[int, int | None]:
+    """The principal operation (smallest non-zero angle) and the first one on another axis.
+
+    ``None`` for the second when every axis is parallel to the principal one.
+    """
+
+    first = min(with_axes, key=lambda index: described[index][1])
+    first_axis = described[first][2]
+    assert first_axis is not None
+    for index in with_axes:
+        axis = described[index][2]
+        assert axis is not None
+        if abs(float(axis @ first_axis)) < 1.0 - 1e-6:
+            return first, index
+    return first, None
+
+
+def _matching_axes(
+    observed_described: list[_DescribedOperation], entry: _DescribedOperation
+) -> list[np.ndarray]:
+    """The axes of observed operations of ``entry``'s kind; a two-fold's axis in both senses."""
+
+    found = []
+    for determinant, angle, axis in observed_described:
+        if axis is None or determinant != entry[0] or abs(angle - entry[1]) > 1e-4:
+            continue
+        found.append(axis)
+        if abs(angle - np.pi) < 1e-4:
+            found.append(-axis)
+    return found
+
+
+def _proper_setting(
+    first_image: np.ndarray, second_image: np.ndarray | None, reference_frame: np.ndarray
+) -> np.ndarray | None:
+    """The rotation carrying the reference axis frame onto the image one; ``None`` if improper."""
+
+    frame = _frame_from_axes(first_image, second_image)
+    setting = frame @ reference_frame.T
+    # Re-orthonormalize so the rotation is exact to rounding.
+    left, _, right = np.linalg.svd(setting)
+    proper: np.ndarray = left @ right
+    if np.linalg.det(proper) < 0.0:
+        return None
+    return proper
+
+
 def _setting_rotation_between(
     reference: np.ndarray, observed: np.ndarray, tolerance: float
 ) -> np.ndarray | None:
@@ -316,46 +368,25 @@ def _setting_rotation_between(
     with_axes = [index for index, entry in enumerate(described) if entry[2] is not None]
     if not with_axes:
         return np.eye(3) if _same_operator_set(reference, observed, tolerance) else None
-    # The principal axis: the smallest non-zero rotation angle.
-    first = min(with_axes, key=lambda index: described[index][1])
+    first, second = _principal_axes(described, with_axes)
     first_axis = described[first][2]
     assert first_axis is not None
-    second: int | None = None
-    for index in with_axes:
-        axis = described[index][2]
-        assert axis is not None
-        if abs(float(axis @ first_axis)) < 1.0 - 1e-6:
-            second = index
-            break
     observed_described = [_operation_axis(operation) for operation in observed]
-
-    def matching(entry: tuple[float, float, np.ndarray | None]) -> list[np.ndarray]:
-        found = []
-        for determinant, angle, axis in observed_described:
-            if axis is None or determinant != entry[0] or abs(angle - entry[1]) > 1e-4:
-                continue
-            found.append(axis)
-            if abs(angle - np.pi) < 1e-4:
-                found.append(-axis)
-        return found
-
     second_axis = None if second is None else described[second][2]
     reference_frame = _frame_from_axes(first_axis, second_axis)
-    for first_image in matching(described[first]):
+    for first_image in _matching_axes(observed_described, described[first]):
         second_images: list[np.ndarray | None] = (
-            [None] if second is None else list(matching(described[second]))
+            [None]
+            if second is None
+            else list(_matching_axes(observed_described, described[second]))
         )
         for second_image in second_images:
             if second_image is not None:
                 assert second_axis is not None
                 if abs(float(second_image @ first_image) - float(second_axis @ first_axis)) > 1e-4:
                     continue
-            frame = _frame_from_axes(first_image, second_image)
-            setting = frame @ reference_frame.T
-            # Re-orthonormalize so the rotation is exact to rounding.
-            left, _, right = np.linalg.svd(setting)
-            setting = left @ right
-            if np.linalg.det(setting) < 0.0:
+            setting = _proper_setting(first_image, second_image, reference_frame)
+            if setting is None:
                 continue
             if _same_operator_set(_turned(reference, setting), observed, tolerance):
                 return np.asarray(setting, dtype=np.float64)

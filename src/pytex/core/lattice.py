@@ -653,6 +653,50 @@ class UnitCell:
         )
 
 
+def _require_phase_frames(phase: Phase) -> None:
+    """The lattice, symmetry, unit cell and space group all live in the phase's crystal frame."""
+
+    if phase.crystal_frame.domain is not FrameDomain.CRYSTAL:
+        raise ValueError("Phase.crystal_frame must belong to the crystal domain.")
+    if phase.lattice.crystal_frame != phase.crystal_frame:
+        raise ValueError("Phase.lattice.crystal_frame must match Phase.crystal_frame.")
+    if (
+        phase.symmetry.reference_frame is not None
+        and phase.symmetry.reference_frame != phase.crystal_frame
+    ):
+        raise ValueError("Phase.symmetry.reference_frame must match Phase.crystal_frame.")
+    if phase.unit_cell is not None and phase.unit_cell.lattice != phase.lattice:
+        raise ValueError("Phase.unit_cell.lattice must match Phase.lattice.")
+    if phase.space_group is not None and phase.space_group.reference_frame != phase.crystal_frame:
+        raise ValueError("Phase.space_group.reference_frame must match Phase.crystal_frame.")
+
+
+def _settle_space_group_stamps(phase: Phase) -> None:
+    """Fill the symbol and number from the space group, or check that they agree with it."""
+
+    if phase.space_group is None:
+        return
+    if phase.space_group_symbol is None:
+        object.__setattr__(phase, "space_group_symbol", phase.space_group.symbol)
+    elif phase.space_group_symbol != phase.space_group.symbol:
+        raise ValueError("Phase.space_group_symbol must match Phase.space_group.symbol.")
+    if phase.space_group_number is None:
+        object.__setattr__(phase, "space_group_number", phase.space_group.number)
+    elif phase.space_group_number != phase.space_group.number:
+        raise ValueError("Phase.space_group_number must match Phase.space_group.number.")
+
+
+def _require_phase_stamps(phase: Phase) -> None:
+    """A stated symbol or formula is not empty, and a space-group number is one of the 230."""
+
+    if phase.space_group_symbol is not None and not phase.space_group_symbol:
+        raise ValueError("Phase.space_group_symbol must be non-empty when provided.")
+    if phase.space_group_number is not None and not 1 <= phase.space_group_number <= 230:
+        raise ValueError("Phase.space_group_number must lie in the interval [1, 230].")
+    if phase.chemical_formula is not None and not phase.chemical_formula:
+        raise ValueError("Phase.chemical_formula must be non-empty when provided.")
+
+
 @dataclass(frozen=True, slots=True)
 class Phase:
     """A crystallographic phase: lattice, symmetry, frame, and optional structure.
@@ -707,34 +751,9 @@ class Phase:
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "aliases", tuple(self.aliases))
-        if self.crystal_frame.domain is not FrameDomain.CRYSTAL:
-            raise ValueError("Phase.crystal_frame must belong to the crystal domain.")
-        if self.lattice.crystal_frame != self.crystal_frame:
-            raise ValueError("Phase.lattice.crystal_frame must match Phase.crystal_frame.")
-        if (
-            self.symmetry.reference_frame is not None
-            and self.symmetry.reference_frame != self.crystal_frame
-        ):
-            raise ValueError("Phase.symmetry.reference_frame must match Phase.crystal_frame.")
-        if self.unit_cell is not None and self.unit_cell.lattice != self.lattice:
-            raise ValueError("Phase.unit_cell.lattice must match Phase.lattice.")
-        if self.space_group is not None and self.space_group.reference_frame != self.crystal_frame:
-            raise ValueError("Phase.space_group.reference_frame must match Phase.crystal_frame.")
-        if self.space_group is not None:
-            if self.space_group_symbol is None:
-                object.__setattr__(self, "space_group_symbol", self.space_group.symbol)
-            elif self.space_group_symbol != self.space_group.symbol:
-                raise ValueError("Phase.space_group_symbol must match Phase.space_group.symbol.")
-            if self.space_group_number is None:
-                object.__setattr__(self, "space_group_number", self.space_group.number)
-            elif self.space_group_number != self.space_group.number:
-                raise ValueError("Phase.space_group_number must match Phase.space_group.number.")
-        if self.space_group_symbol is not None and not self.space_group_symbol:
-            raise ValueError("Phase.space_group_symbol must be non-empty when provided.")
-        if self.space_group_number is not None and not 1 <= self.space_group_number <= 230:
-            raise ValueError("Phase.space_group_number must lie in the interval [1, 230].")
-        if self.chemical_formula is not None and not self.chemical_formula:
-            raise ValueError("Phase.chemical_formula must be non-empty when provided.")
+        _require_phase_frames(self)
+        _settle_space_group_stamps(self)
+        _require_phase_stamps(self)
 
     @classmethod
     def from_pymatgen_structure(

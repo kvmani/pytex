@@ -1253,6 +1253,125 @@ class ORCharacterizationReport:
         }
 
 
+def _require_paired_phases(
+    parent_orientations: OrientationSet,
+    child_orientations: OrientationSet,
+    *,
+    max_statements: int,
+) -> tuple[Phase, Phase]:
+    """Equal, non-empty sets in one specimen frame, both with a phase; the two phases."""
+
+    if len(parent_orientations) != len(child_orientations):
+        raise ValueError(
+            "parent_orientations and child_orientations must be paired (equal length)."
+        )
+    if len(parent_orientations) == 0:
+        raise ValueError("characterize_orientation_relationship requires at least one pair.")
+    if parent_orientations.specimen_frame != child_orientations.specimen_frame:
+        raise ValueError("Parent and child orientations must share a specimen frame.")
+    parent_phase = parent_orientations.phase
+    child_phase = child_orientations.phase
+    if parent_phase is None or child_phase is None:
+        raise ValueError(
+            "characterize_orientation_relationship requires both orientation sets to carry "
+            "a phase; the relationship is defined between phases."
+        )
+    if max_statements < 1:
+        raise ValueError("max_statements must be at least 1.")
+    return parent_phase, child_phase
+
+
+def _require_or_tolerances(catalog_tolerance_deg: float, parallelism_tolerance_deg: float) -> None:
+    """Both angular tolerances are finite and non-negative."""
+
+    for label, tolerance in (
+        ("catalog_tolerance_deg", catalog_tolerance_deg),
+        ("parallelism_tolerance_deg", parallelism_tolerance_deg),
+    ):
+        if not np.isfinite(tolerance) or tolerance < 0.0:
+            raise ValueError(f"{label} must be finite and non-negative.")
+
+
+def _candidate_relationships(
+    catalog: OrientationRelationshipCatalog | Sequence[OrientationRelationship] | None,
+    parent_phase: Phase,
+    child_phase: Phase,
+    provenance: ProvenanceRecord | None,
+) -> tuple[OrientationRelationship, ...]:
+    """The relationships to compare against: the given catalog, or the default for the phases."""
+
+    from pytex.core.parent_reconstruction import (
+        OrientationRelationshipCatalog as _Catalog,
+    )
+    from pytex.core.parent_reconstruction import (
+        default_relationship_catalog,
+    )
+
+    if catalog is None:
+        resolved_catalog = default_relationship_catalog(
+            parent_phase=parent_phase, child_phase=child_phase, provenance=provenance
+        )
+        return () if resolved_catalog is None else resolved_catalog.relationships
+    if isinstance(catalog, _Catalog):
+        return catalog.relationships
+    return tuple(catalog)
+
+
+def _require_candidates_match(
+    candidates: tuple[OrientationRelationship, ...],
+    nominal: OrientationRelationship | None,
+    parent_phase: Phase,
+    child_phase: Phase,
+) -> None:
+    """Every catalog relationship, and the nominal one, joins the measured parent and child."""
+
+    for candidate in (*candidates, *((nominal,) if nominal is not None else ())):
+        if not phases_semantically_match(parent_phase, candidate.parent_phase) or not (
+            phases_semantically_match(child_phase, candidate.child_phase)
+        ):
+            raise ValueError("Catalog and nominal relationships must match the measured phases.")
+
+
+def _catalog_verdict(
+    candidates: tuple[OrientationRelationship, ...],
+    deviations: np.ndarray,
+    catalog_tolerance_deg: float,
+) -> tuple[str | None, float, float, tuple[np.ndarray, ...], tuple[np.ndarray, ...]]:
+    """The nearest catalog relationship: name, deviation, margin, and its defining families.
+
+    The families (parent planes and directions) are returned only when the nearest relationship
+    lies within ``catalog_tolerance_deg``; with no catalog the name is ``None`` and the deviation
+    and margin are infinite.
+    """
+
+    if not deviations.size:
+        return None, float("inf"), float("inf"), (), ()
+    preferred_planes: tuple[np.ndarray, ...] = ()
+    preferred_directions: tuple[np.ndarray, ...] = ()
+    order = np.argsort(deviations)
+    winner = candidates[int(order[0])]
+    best_deviation = float(deviations[int(order[0])])
+    margin = (
+        float(deviations[int(order[1])] - deviations[int(order[0])])
+        if deviations.size > 1
+        else float("inf")
+    )
+    # The winning relationship already knows which families define it, so
+    # its own statement is reported rather than an arbitrary equally-exact
+    # low-index alternative. The deviations then verify the statement
+    # against the *fitted* rotation instead of asserting it.
+    if best_deviation <= catalog_tolerance_deg:
+        preferred_planes = tuple(
+            np.asarray(pair[0].miller.indices, dtype=np.int64)
+            for pair in winner.parallel_planes
+        )
+        preferred_directions = tuple(
+            np.rint(np.asarray(pair[0].coordinates, dtype=np.float64)).astype(np.int64)
+            for pair in winner.parallel_directions
+        )
+    return winner.name, best_deviation, margin, preferred_planes, preferred_directions
+
+
 def characterize_orientation_relationship(
     parent_orientations: OrientationSet,
     child_orientations: OrientationSet,
@@ -1323,55 +1442,13 @@ def characterize_orientation_relationship(
     `describe_orientation_relationship` : the parallelism extraction alone.
     """
 
-    if len(parent_orientations) != len(child_orientations):
-        raise ValueError(
-            "parent_orientations and child_orientations must be paired (equal length)."
-        )
-    if len(parent_orientations) == 0:
-        raise ValueError("characterize_orientation_relationship requires at least one pair.")
-    if parent_orientations.specimen_frame != child_orientations.specimen_frame:
-        raise ValueError("Parent and child orientations must share a specimen frame.")
-    parent_phase = parent_orientations.phase
-    child_phase = child_orientations.phase
-    if parent_phase is None or child_phase is None:
-        raise ValueError(
-            "characterize_orientation_relationship requires both orientation sets to carry "
-            "a phase; the relationship is defined between phases."
-        )
-    if max_statements < 1:
-        raise ValueError("max_statements must be at least 1.")
+    parent_phase, child_phase = _require_paired_phases(
+        parent_orientations, child_orientations, max_statements=max_statements
+    )
     weights = _normalized_pair_weights(pair_weights, len(parent_orientations))
-    for label, tolerance in (
-        ("catalog_tolerance_deg", catalog_tolerance_deg),
-        ("parallelism_tolerance_deg", parallelism_tolerance_deg),
-    ):
-        if not np.isfinite(tolerance) or tolerance < 0.0:
-            raise ValueError(f"{label} must be finite and non-negative.")
-
-    from pytex.core.parent_reconstruction import (
-        OrientationRelationshipCatalog as _Catalog,
-    )
-    from pytex.core.parent_reconstruction import (
-        default_relationship_catalog,
-    )
-
-    candidates: tuple[OrientationRelationship, ...]
-    if catalog is None:
-        resolved_catalog = default_relationship_catalog(
-            parent_phase=parent_phase, child_phase=child_phase, provenance=provenance
-        )
-        candidates = () if resolved_catalog is None else resolved_catalog.relationships
-    elif isinstance(catalog, _Catalog):
-        candidates = catalog.relationships
-    else:
-        candidates = tuple(catalog)
-
-    for candidate in (*candidates, *((nominal,) if nominal is not None else ())):
-        if not phases_semantically_match(parent_phase, candidate.parent_phase) or not (
-            phases_semantically_match(child_phase, candidate.child_phase)
-        ):
-            raise ValueError("Catalog and nominal relationships must match the measured phases.")
-
+    _require_or_tolerances(catalog_tolerance_deg, parallelism_tolerance_deg)
+    candidates = _candidate_relationships(catalog, parent_phase, child_phase, provenance)
+    _require_candidates_match(candidates, nominal, parent_phase, child_phase)
     seed_relationship = nominal or OrientationRelationship(
         name="seed",
         parent_phase=parent_phase,
@@ -1417,35 +1494,9 @@ def characterize_orientation_relationship(
         ],
         dtype=np.float64,
     )
-    preferred_planes: tuple[np.ndarray, ...] = ()
-    preferred_directions: tuple[np.ndarray, ...] = ()
-    if deviations.size:
-        order = np.argsort(deviations)
-        winner = candidates[int(order[0])]
-        best_name: str | None = winner.name
-        best_deviation = float(deviations[int(order[0])])
-        margin = (
-            float(deviations[int(order[1])] - deviations[int(order[0])])
-            if deviations.size > 1
-            else float("inf")
-        )
-        # The winning relationship already knows which families define it, so
-        # its own statement is reported rather than an arbitrary equally-exact
-        # low-index alternative. The deviations then verify the statement
-        # against the *fitted* rotation instead of asserting it.
-        if best_deviation <= catalog_tolerance_deg:
-            preferred_planes = tuple(
-                np.asarray(pair[0].miller.indices, dtype=np.int64)
-                for pair in winner.parallel_planes
-            )
-            preferred_directions = tuple(
-                np.rint(np.asarray(pair[0].coordinates, dtype=np.float64)).astype(np.int64)
-                for pair in winner.parallel_directions
-            )
-    else:
-        best_name = None
-        best_deviation = float("inf")
-        margin = float("inf")
+    best_name, best_deviation, margin, preferred_planes, preferred_directions = (
+        _catalog_verdict(candidates, deviations, catalog_tolerance_deg)
+    )
     planes, directions = describe_orientation_relationship(
         fitted,
         tolerance_deg=parallelism_tolerance_deg,

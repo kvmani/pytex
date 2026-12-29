@@ -394,3 +394,61 @@ def test_the_recorder_wraps_methods_and_records_errors_and_state(
 
     with pytest.raises(ValueError, match="does not define"):
         install(["toypkg.window:Window.__str__"], str(out))  # inherited from object
+
+
+TOY_REGISTRY = '''"""A toy registry that files handlers as ``@REGISTRY.operation`` does."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any
+
+
+@dataclass(frozen=True)
+class Spec:
+    name: str
+    handler: Callable[..., Any]
+    summary: str
+
+
+class Registry:
+    def __init__(self) -> None:
+        self._operations: dict[str, Spec] = {}
+
+    def operation(self, name: str, summary: str) -> Callable[[Callable[..., Any]], Any]:
+        def register(handler: Callable[..., Any]) -> Callable[..., Any]:
+            self._operations[name] = Spec(name, handler, summary)
+            return handler
+
+        return register
+
+    def run(self, name: str, **payload: Any) -> Any:
+        return self._operations[name].handler(**payload)
+
+
+REGISTRY = Registry()
+
+
+@REGISTRY.operation("double", "Twice the value.")
+def double(value: float) -> float:
+    return 2.0 * value
+'''
+
+
+def test_the_recorder_reaches_a_handler_held_by_an_operation_registry(
+    toy_package: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (toy_package / "toypkg" / "registry.py").write_text(TOY_REGISTRY)
+    module = importlib.import_module("toypkg.registry")
+    out = tmp_path / "calls.txt"
+    install(["toypkg.registry:double"], str(out))
+
+    monkeypatch.setenv("PYTEST_CURRENT_TEST", "dispatched (call)")
+    assert module.REGISTRY.run("double", value=3.0) == 6.0
+    # Dispatched through the registry's own reference, the call is still recorded ...
+    assert [name for name, _ in load(str(out))["dispatched"]] == ["toypkg.registry.double"]
+    # ... and the rest of the registered operation is kept as it was.
+    spec = module.REGISTRY._operations["double"]
+    assert (spec.name, spec.summary) == ("double", "Twice the value.")
+    assert spec.handler is module.double
