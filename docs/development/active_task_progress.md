@@ -49,6 +49,44 @@ Baseline (2026-12-29; `python scripts/quality_metrics.py`, coverage at `0415246`
   targeted tests, the worked examples, `ruff`, `mypy src` and the ratchets.
 - Done when no function under `src/` is above McCabe 15 and `complexity` in
   `quality_baseline.json` is empty.
+- **Q3.5 adapters, done (commit tagged `[Q3.5]`).** The five fall to: `read_oh5` 29 to 1,
+  `read_ctf` 23 to 8, `read_ang` 18 to 6, `EBSDImportManifest.__post_init__` 18 to 1,
+  `read_powder_xrdml` 18 to 7. Each step is a named function that does one thing.
+  - `scan_files.py`. Shared: `_header_fields`, `_positive_step_sizes`, `_named_phase_entries`,
+    `_normalized_scan`. `.ang`: `_ang_keep_mask`, `_ang_grid_entries`, `_ang_phase_entries`.
+    `.ctf`: `_ctf_phase_records`, `_parse_ctf_header`, `_ctf_data`, `_ctf_column`.
+    `.oh5`: `_Oh5Grid` and nine `_oh5_*` steps.
+  - `ebsd.py`. The manifest's checks are `_require_manifest_source`,
+    `_require_manifest_phase_declaration`, `_require_manifest_stamps` and
+    `_require_manifest_metadata`, run in the original order. The phases table is normalized by
+    `_normalized_manifest_phases`.
+  - `xrdml.py`. `_xrdml_radiation`, `_two_theta_positions`, `_powder_scan`,
+    `_common_intensity_unit` and `_ordered_profile`.
+  - Coverage first. Over the A/B test set, 23 lines and branches of the new steps were never run,
+    almost all refusals. Three test files now pin what the original code does there; all of them
+    also pass on the old tree (see below).
+    - `test_scan_files_edges.py`, 19 tests: every `.ang`, `.ctf` and `.oh5` refusal, blank
+      `.ctf` header lines, a `.oh5` without a Phase channel, non-numeric and misshapen channels,
+      and a hexagonal scan that lost points.
+    - `test_ebsd_import_manifest.py`, 18 tests: one per manifest check, in order.
+    - `test_xrdml_powder_edges.py`, 8 tests: no wavelength, scans without data, scans out of
+      order, overlapping scans, no measurement, no scans.
+  - Coverage of the three modules over that set, line and branch, before and after the new
+    tests: `scan_files.py` 89% to 95%, `ebsd.py` 83% to 89%, `xrdml.py` 85% to 91%. Inside the
+    refactored functions only `EBSDImportManifest.to_dict`'s phases line is left, and that is not
+    one of the five.
+  - Evidence: `record_calls` A/B against `7cec480` (the tree before any `src` change), old `src`
+    swapped in place.
+    - 25 test files; old 641 passed, new 641 passed.
+    - 176 tests, 319 recorded calls, 0 differ. That covers 154 manifest constructions, 76
+      `read_ang`, 35 `read_ctf`, 30 `read_oh5` and 24 `read_powder_xrdml`; 55 of the calls
+      raised, and each kept its error type and message.
+  - Also passing: `ruff` (src, tests, scripts, worked_examples), `mypy src` (315 files),
+    `check_repo_integrity`, the ratchets, documentation policy and refactoring-tool tests (59).
+    The class-model figures and the worked examples regenerate with no change.
+  - `quality_baseline.json`: the five entries are gone. Above McCabe 15: 20 to 15; above 10: 79
+    to 74; highest still 29 (`DiffractionGeometry.__post_init__`).
+  - Next: Q3.2, the 12 `diffraction` functions.
 
 ### Q4.4, Q4.5, Q4.7, Q4.8 every module above 2,000 lines (2026-12-29, Claude; done)
 

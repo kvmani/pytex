@@ -555,6 +555,114 @@ def invert_xrdml_pole_figures(
     )
 
 
+def _xrdml_radiation(measurement: ElementTree.Element, namespace: str) -> RadiationSpec | None:
+    """The radiation ``<usedWavelength>`` declares: a doublet when it gives K-alpha-2; else None."""
+
+    used_wavelength = measurement.find(namespace + "usedWavelength")
+    if used_wavelength is None:
+        return None
+    k_alpha1 = _find_text(used_wavelength, namespace + "kAlpha1")
+    k_alpha2 = _find_text(used_wavelength, namespace + "kAlpha2")
+    ratio = _find_text(used_wavelength, namespace + "ratioKAlpha2KAlpha1")
+    if k_alpha1 is None:
+        return None
+    wl1 = float(k_alpha1)
+    if k_alpha2 is not None:
+        wl2 = float(k_alpha2)
+        r = float(ratio) if ratio is not None else 0.5
+        rad_name = "Cu Ka doublet" if abs(wl1 - 1.540598) < 0.005 else "XRDML doublet"
+        return RadiationSpec(
+            name=rad_name,
+            wavelength_angstrom=wl1,
+            kalpha2_wavelength_angstrom=wl2,
+            kalpha2_relative_intensity=r,
+        )
+    rad_name = "Cu Ka" if abs(wl1 - 1.540598) < 0.005 else "XRDML wavelength"
+    return RadiationSpec(
+        name=rad_name,
+        wavelength_angstrom=wl1,
+    )
+
+
+def _two_theta_positions(points: ElementTree.Element, namespace: str) -> ElementTree.Element:
+    """The scan's detector-angle ``<positions>``; a powder profile cannot be read without it."""
+
+    available_axes: list[str] = []
+    for pos in points.findall(namespace + "positions"):
+        axis_name = pos.attrib.get("axis", "")
+        available_axes.append(axis_name)
+        if axis_name.lower() in {"2theta", "2θ", "twotheta", "gonio"}:
+            return pos
+    axis_list = ", ".join(filter(None, available_axes)) or "none"
+    raise ValueError(
+        f"XRDML powder import requires a 2Theta detector-angle axis. "
+        f"Available axes: {axis_list}."
+    )
+
+
+def _powder_scan(
+    scan: ElementTree.Element, namespace: str
+) -> tuple[np.ndarray, np.ndarray, str, float | np.ndarray] | None:
+    """A scan's 2θ, intensities, intensity unit and counting time; None for a scan without data."""
+
+    points = scan.find(namespace + "dataPoints")
+    if points is None:
+        return None
+    recorded = _scan_intensities(points, namespace)
+    if recorded is None:
+        return None
+    intensities, unit, count_time = recorded
+    if intensities.size == 0:
+        return None
+    point_count = int(intensities.size)
+    two_theta_node = _two_theta_positions(points, namespace)
+    two_theta = _scan_position_array(two_theta_node, point_count=point_count, namespace=namespace)
+    return two_theta, intensities, unit, count_time
+
+
+def _common_intensity_unit(
+    intensities_list: list[np.ndarray],
+    units: list[str],
+    count_times: list[float | np.ndarray],
+) -> tuple[Literal["counts", "counts_per_second"], list[np.ndarray]]:
+    """The unit every scan can share, with the scans converted to it.
+
+    Detector counts keep their Poisson statistics, which peak finding and Rietveld weighting
+    rely on, as long as every scan was counted for the same time. Scans with different times, or
+    a file already in counts per second, are put on counts per second and labelled so.
+    """
+
+    first_time = count_times[0]
+    if (
+        isinstance(first_time, float)
+        and all(unit == "counts" for unit in units)
+        and all(isinstance(time, float) and time == first_time for time in count_times)
+    ):
+        return "counts", intensities_list
+    return "counts_per_second", [
+        _counts_per_second(values, unit, time)
+        for values, unit, time in zip(intensities_list, units, count_times, strict=True)
+    ]
+
+
+def _ordered_profile(angles: np.ndarray, intensities: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """The profile in increasing 2θ with each angle once.
+
+    Of an angle two scans both measured, one reading is kept: the first one when the scans
+    already run in increasing 2θ; after sorting, whichever ``np.argsort`` placed first.
+    """
+
+    if np.any(np.diff(angles) < 0.0):
+        sort_idx = np.argsort(angles)
+        angles = angles[sort_idx]
+        intensities = intensities[sort_idx]
+    unique_angles, unique_indices = np.unique(angles, return_index=True)
+    if unique_angles.size < angles.size:
+        angles = unique_angles
+        intensities = intensities[unique_indices]
+    return angles, intensities
+
+
 def read_powder_xrdml(
     path: str | Path,
     *,
@@ -597,33 +705,8 @@ def read_powder_xrdml(
     if not scans:
         raise ValueError("XRDML powder pattern import requires at least one scan.")
 
-    # Wavelength extraction
     if radiation is None:
-        used_wavelength = measurement.find(namespace + "usedWavelength")
-        if used_wavelength is not None:
-            k_alpha1 = _find_text(used_wavelength, namespace + "kAlpha1")
-            k_alpha2 = _find_text(used_wavelength, namespace + "kAlpha2")
-            ratio = _find_text(used_wavelength, namespace + "ratioKAlpha2KAlpha1")
-            if k_alpha1 is not None:
-                wl1 = float(k_alpha1)
-                if k_alpha2 is not None:
-                    wl2 = float(k_alpha2)
-                    r = float(ratio) if ratio is not None else 0.5
-                    rad_name = (
-                        "Cu Ka doublet" if abs(wl1 - 1.540598) < 0.005 else "XRDML doublet"
-                    )
-                    radiation = RadiationSpec(
-                        name=rad_name,
-                        wavelength_angstrom=wl1,
-                        kalpha2_wavelength_angstrom=wl2,
-                        kalpha2_relative_intensity=r,
-                    )
-                else:
-                    rad_name = "Cu Ka" if abs(wl1 - 1.540598) < 0.005 else "XRDML wavelength"
-                    radiation = RadiationSpec(
-                        name=rad_name,
-                        wavelength_angstrom=wl1,
-                    )
+        radiation = _xrdml_radiation(measurement, namespace)
 
     sample = root.find(namespace + "sample")
     sample_name = _find_text(sample, namespace + "name") if sample is not None else None
@@ -633,75 +716,22 @@ def read_powder_xrdml(
     intensities_list: list[np.ndarray] = []
     units: list[str] = []
     count_times: list[float | np.ndarray] = []
-
     for scan in scans:
-        points = scan.find(namespace + "dataPoints")
-        if points is None:
+        profile = _powder_scan(scan, namespace)
+        if profile is None:
             continue
-        recorded = _scan_intensities(points, namespace)
-        if recorded is None:
-            continue
-        intensities, unit, count_time = recorded
-        if intensities.size == 0:
-            continue
-
-        point_count = int(intensities.size)
-        two_theta_node = None
-        available_axes: list[str] = []
-        for pos in points.findall(namespace + "positions"):
-            axis_name = pos.attrib.get("axis", "")
-            available_axes.append(axis_name)
-            if axis_name.lower() in {"2theta", "2θ", "twotheta", "gonio"}:
-                two_theta_node = pos
-                break
-        if two_theta_node is None:
-            axis_list = ", ".join(filter(None, available_axes)) or "none"
-            raise ValueError(
-                f"XRDML powder import requires a 2Theta detector-angle axis. "
-                f"Available axes: {axis_list}."
-            )
-
-        two_theta = _scan_position_array(
-            two_theta_node, point_count=point_count, namespace=namespace
-        )
+        two_theta, intensities, unit, count_time = profile
         angles_list.append(two_theta)
         intensities_list.append(intensities)
         units.append(unit)
         count_times.append(count_time)
-
     if not angles_list:
         raise ValueError("Could not decode any valid powder diffractogram points from XRDML file.")
 
-    # Detector counts keep their Poisson statistics, which peak finding and
-    # Rietveld weighting rely on, as long as every scan was counted for the
-    # same time. Scans with different times, or a file already in counts per
-    # second, are put on counts per second and labelled so.
-    intensity_unit: Literal["counts", "counts_per_second"]
-    first_time = count_times[0]
-    if (
-        isinstance(first_time, float)
-        and all(unit == "counts" for unit in units)
-        and all(isinstance(time, float) and time == first_time for time in count_times)
-    ):
-        intensity_unit = "counts"
-    else:
-        intensity_unit = "counts_per_second"
-        intensities_list = [
-            _counts_per_second(values, unit, time)
-            for values, unit, time in zip(intensities_list, units, count_times, strict=True)
-        ]
-    all_angles = np.concatenate(angles_list)
-    all_intensities = np.concatenate(intensities_list)
-
-    if np.any(np.diff(all_angles) < 0.0):
-        sort_idx = np.argsort(all_angles)
-        all_angles = all_angles[sort_idx]
-        all_intensities = all_intensities[sort_idx]
-
-    unique_angles, unique_indices = np.unique(all_angles, return_index=True)
-    if unique_angles.size < all_angles.size:
-        all_angles = unique_angles
-        all_intensities = all_intensities[unique_indices]
+    intensity_unit, intensities_list = _common_intensity_unit(intensities_list, units, count_times)
+    all_angles, all_intensities = _ordered_profile(
+        np.concatenate(angles_list), np.concatenate(intensities_list)
+    )
 
     provenance = ProvenanceRecord(
         source_system="xrdml_powder",

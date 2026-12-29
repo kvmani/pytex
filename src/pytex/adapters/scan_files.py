@@ -242,6 +242,154 @@ def _point_group_for_tsl_code(code: str | None, *, phase_name: str, source: str 
     return point_group
 
 
+#: What every reader records about the specimen frame: it is the vendor's, unchanged.
+_FRAME_POLICY = "vendor specimen frame, no axis remapping applied"
+
+
+def _header_fields(header: dict[str, str], keys: tuple[str, ...]) -> dict[str, str]:
+    """The ``keys`` the header states, lower-cased, in the order given."""
+
+    return {key.lower(): header[key] for key in keys if key in header}
+
+
+def _positive_step_sizes(step_x: float, step_y: float) -> dict[str, tuple[float, float]]:
+    """The payload's ``step_sizes`` when the file states both steps, otherwise nothing."""
+
+    return {"step_sizes": (step_x, step_y)} if step_x > 0.0 and step_y > 0.0 else {}
+
+
+def _named_phase_entries(
+    records: list[dict[str, str]], phase_column: np.ndarray, keep_mask: np.ndarray
+) -> dict[str, Any]:
+    """The payload's phase entries, from records that already carry a name and point group.
+
+    A single phase is declared by name; several are declared as records, with each kept
+    point's phase id.
+    """
+
+    if len(records) == 1:
+        return {"phase_name": records[0]["name"], "point_group": records[0]["point_group"]}
+    return {"phases": records, "phase_ids": phase_column[keep_mask]}
+
+
+def _normalized_scan(
+    payload: dict[str, Any],
+    *,
+    source_system: str,
+    angle_key: str,
+    crystal_frame: ReferenceFrame | None,
+    specimen_frame: ReferenceFrame | None,
+    map_frame: ReferenceFrame | None,
+    phase: Phase | None,
+    phases: dict[int | str, Phase] | tuple[Phase, ...] | list[Phase] | None,
+) -> Any:
+    """Normalize a reader's payload, in the default EBSD frames unless the caller gave its own."""
+
+    resolved_crystal, resolved_specimen, resolved_map = default_ebsd_frames()
+    return _normalize_vendor_payload(
+        payload,
+        source_system=source_system,
+        crystal_frame=crystal_frame or resolved_crystal,
+        specimen_frame=specimen_frame or resolved_specimen,
+        map_frame=map_frame or resolved_map,
+        angle_key_candidates=(angle_key,),
+        phase=phase,
+        phases=phases,
+    )
+
+
+def _ang_keep_mask(
+    data: np.ndarray, blocks: list[_AngPhaseBlock]
+) -> tuple[np.ndarray, np.ndarray | None, int]:
+    """The rows holding an orientation, the kept rows' phase ids, and the skipped-row count.
+
+    A multiphase file keeps only the rows that reference a declared phase block, and its phase
+    ids are returned; a single-phase file reads no phase column, so its phase ids are None.
+    """
+
+    keep_mask = np.ones(len(data), dtype=bool)
+    phase_column: np.ndarray | None = None
+    if len(blocks) > 1:
+        phase_column = (
+            data[:, 7].astype(np.int64)
+            if data.shape[1] > 7
+            else np.zeros(len(data), dtype=np.int64)
+        )
+        declared_ids = {block.phase_id for block in blocks}
+        keep_mask = np.isin(phase_column, sorted(declared_ids))
+        if not np.any(keep_mask):
+            raise ValueError(".ang data phase column does not reference any declared phase block.")
+
+    skipped_count = 0
+    if data.shape[1] > 6:
+        # Wright & De Graef, International Tables for Crystallography, §9.2.1.
+        # Phase 0 is valid in a single-phase scan and carries no mask by itself.
+        confidence_index = data[:, 6]
+        skipped = confidence_index == -2
+        skipped_count = int(np.count_nonzero(skipped))
+        keep_mask &= (confidence_index != -1) & ~skipped
+    phase_ids = None if phase_column is None else phase_column[keep_mask]
+    return keep_mask, phase_ids, skipped_count
+
+
+def _ang_grid_entries(
+    header: dict[str, str], normalized_grid_kind: str, *, kept_count: int, row_count: int
+) -> dict[str, Any]:
+    """The payload's grid entries: a rectangular shape, or a staggered hexagonal row pattern."""
+
+    n_rows = int(header.get("NROWS", "0") or 0)
+    n_cols_odd = int(header.get("NCOLS_ODD", "0") or 0)
+    n_cols_even = int(header.get("NCOLS_EVEN", "0") or 0)
+    if normalized_grid_kind == "sqrgrid":
+        if n_rows > 0 and n_cols_odd > 0 and n_rows * n_cols_odd == kept_count == row_count:
+            return {"grid_shape": (n_rows, n_cols_odd)}
+        return {}
+    if n_rows <= 0 or n_cols_odd <= 0 or n_cols_even <= 0:
+        raise ValueError(
+            ".ang HexGrid scans require positive NROWS, NCOLS_ODD, and NCOLS_EVEN headers."
+        )
+    row_lengths = tuple(n_cols_odd if row % 2 == 0 else n_cols_even for row in range(n_rows))
+    expected_count = sum(row_lengths)
+    if expected_count != row_count:
+        raise ValueError(
+            ".ang HexGrid row metadata does not match the number of data rows "
+            f"(expected {expected_count}, found {row_count})."
+        )
+    entries: dict[str, Any] = {"grid_kind": "hexagonal"}
+    if kept_count == row_count:
+        entries["row_lengths"] = row_lengths
+    return entries
+
+
+def _ang_phase_entries(
+    blocks: list[_AngPhaseBlock], phase_ids: np.ndarray | None
+) -> dict[str, Any]:
+    """The payload's phase entries; ``phase_ids`` is None exactly for a single-phase file."""
+
+    if phase_ids is None:
+        block = blocks[0]
+        name = block.material_name or block.formula or f"phase_{block.phase_id}"
+        return {
+            "declared_phase_id": block.phase_id,
+            "phase_name": name,
+            "point_group": _point_group_for_tsl_code(block.symmetry_code, phase_name=name),
+        }
+    return {
+        "phases": [
+            {
+                "phase_id": str(block.phase_id),
+                "name": block.material_name or block.formula or f"phase_{block.phase_id}",
+                "point_group": _point_group_for_tsl_code(
+                    block.symmetry_code,
+                    phase_name=block.material_name or f"phase_{block.phase_id}",
+                ),
+            }
+            for block in blocks
+        ],
+        "phase_ids": phase_ids,
+    }
+
+
 def read_ang(
     path: str | Path,
     *,
@@ -309,26 +457,7 @@ def read_ang(
     euler_rad = data[:, 0:3]
     coordinates = data[:, 3:5]
 
-    keep_mask = np.ones(len(data), dtype=bool)
-    if len(blocks) > 1:
-        phase_column = (
-            data[:, 7].astype(np.int64)
-            if data.shape[1] > 7
-            else np.zeros(len(data), dtype=np.int64)
-        )
-        declared_ids = {block.phase_id for block in blocks}
-        keep_mask = np.isin(phase_column, sorted(declared_ids))
-        if not np.any(keep_mask):
-            raise ValueError(".ang data phase column does not reference any declared phase block.")
-
-    skipped_count = 0
-    if data.shape[1] > 6:
-        # Wright & De Graef, International Tables for Crystallography, §9.2.1.
-        # Phase 0 is valid in a single-phase scan and carries no mask by itself.
-        confidence_index = data[:, 6]
-        skipped = confidence_index == -2
-        skipped_count = int(np.count_nonzero(skipped))
-        keep_mask &= (confidence_index != -1) & ~skipped
+    keep_mask, phase_ids, skipped_count = _ang_keep_mask(data, blocks)
     kept_count = int(np.count_nonzero(keep_mask))
     if kept_count == 0:
         raise ValueError(f".ang file '{file_path}' contains no indexed points.")
@@ -338,12 +467,11 @@ def read_ang(
         "grid": grid_kind,
         "dropped_unindexed_points": str(len(data) - kept_count),
         "dropped_skipped_points": str(skipped_count),
-        "frame_policy": "vendor specimen frame, no axis remapping applied",
+        "frame_policy": _FRAME_POLICY,
+        **_header_fields(
+            header, ("XSTEP", "YSTEP", "NCOLS_ODD", "NCOLS_EVEN", "NROWS", "OPERATOR", "SAMPLEID")
+        ),
     }
-    for key in ("XSTEP", "YSTEP", "NCOLS_ODD", "NCOLS_EVEN", "NROWS", "OPERATOR", "SAMPLEID"):
-        if key in header:
-            metadata[key.lower()] = header[key]
-
     payload: dict[str, Any] = {
         "coordinates": coordinates[keep_mask],
         "euler_angles": euler_rad[keep_mask],
@@ -352,61 +480,23 @@ def read_ang(
         "source_file": str(file_path),
         "metadata": metadata,
     }
-
     step_x = float(header.get("XSTEP", "0") or 0.0)
     step_y = float(header.get("YSTEP", "0") or 0.0)
-    if step_x > 0.0 and step_y > 0.0:
-        payload["step_sizes"] = (step_x, step_y)
-    n_rows = int(header.get("NROWS", "0") or 0)
-    n_cols_odd = int(header.get("NCOLS_ODD", "0") or 0)
-    n_cols_even = int(header.get("NCOLS_EVEN", "0") or 0)
-    if normalized_grid_kind == "sqrgrid":
-        if n_rows > 0 and n_cols_odd > 0 and n_rows * n_cols_odd == kept_count == len(data):
-            payload["grid_shape"] = (n_rows, n_cols_odd)
-    elif n_rows <= 0 or n_cols_odd <= 0 or n_cols_even <= 0:
-        raise ValueError(
-            ".ang HexGrid scans require positive NROWS, NCOLS_ODD, and NCOLS_EVEN headers."
+    payload.update(_positive_step_sizes(step_x, step_y))
+    payload.update(
+        _ang_grid_entries(
+            header, normalized_grid_kind, kept_count=kept_count, row_count=len(data)
         )
-    else:
-        row_lengths = tuple(n_cols_odd if row % 2 == 0 else n_cols_even for row in range(n_rows))
-        expected_count = sum(row_lengths)
-        if expected_count != len(data):
-            raise ValueError(
-                ".ang HexGrid row metadata does not match the number of data rows "
-                f"(expected {expected_count}, found {len(data)})."
-            )
-        payload["grid_kind"] = "hexagonal"
-        if kept_count == len(data):
-            payload["row_lengths"] = row_lengths
+    )
+    payload.update(_ang_phase_entries(blocks, phase_ids))
 
-    if len(blocks) == 1:
-        block = blocks[0]
-        name = block.material_name or block.formula or f"phase_{block.phase_id}"
-        payload["declared_phase_id"] = block.phase_id
-        payload["phase_name"] = name
-        payload["point_group"] = _point_group_for_tsl_code(block.symmetry_code, phase_name=name)
-    else:
-        payload["phases"] = [
-            {
-                "phase_id": str(block.phase_id),
-                "name": block.material_name or block.formula or f"phase_{block.phase_id}",
-                "point_group": _point_group_for_tsl_code(
-                    block.symmetry_code,
-                    phase_name=block.material_name or f"phase_{block.phase_id}",
-                ),
-            }
-            for block in blocks
-        ]
-        payload["phase_ids"] = phase_column[keep_mask]
-
-    resolved_crystal, resolved_specimen, resolved_map = default_ebsd_frames()
-    dataset = _normalize_vendor_payload(
+    dataset = _normalized_scan(
         payload,
         source_system="tsl_ang",
-        crystal_frame=crystal_frame or resolved_crystal,
-        specimen_frame=specimen_frame or resolved_specimen,
-        map_frame=map_frame or resolved_map,
-        angle_key_candidates=("euler_angles",),
+        angle_key="euler_angles",
+        crystal_frame=crystal_frame,
+        specimen_frame=specimen_frame,
+        map_frame=map_frame,
         phase=phase,
         phases=phases,
     )
@@ -485,6 +575,77 @@ def _disambiguate_ctf_phase_names(phase_records: list[dict[str, str]]) -> list[s
     return renames
 
 
+def _ctf_phase_records(lines: list[str], index: int) -> tuple[list[dict[str, str]], int]:
+    """The phase records the ``Phases`` line at ``index`` announces, and the next line to read."""
+
+    parts = lines[index].strip().split()
+    try:
+        declared = int(parts[-1])
+    except ValueError as error:
+        raise ValueError(".ctf 'Phases' line must end with a phase count.") from error
+    records: list[dict[str, str]] = []
+    for offset in range(1, declared + 1):
+        if index + offset >= len(lines):
+            raise ValueError(".ctf file ends before all declared phases are listed.")
+        records.append(_parse_ctf_phase_line(lines[index + offset], phase_id=offset))
+    return records, index + declared + 1
+
+
+def _parse_ctf_header(
+    lines: list[str],
+) -> tuple[dict[str, str], list[dict[str, str]], list[str], int | None]:
+    """The header fields, phase records, data column names and first data line of a .ctf file.
+
+    The first data line is None when the file has no data header row.
+    """
+
+    header: dict[str, str] = {}
+    phase_records: list[dict[str, str]] = []
+    column_names: list[str] = []
+    index = 1
+    while index < len(lines):
+        stripped = lines[index].strip()
+        if not stripped:
+            index += 1
+            continue
+        first_token = stripped.split("\t")[0].split()[0] if stripped else ""
+        if first_token.lower() == "phases":
+            records, index = _ctf_phase_records(lines, index)
+            phase_records.extend(records)
+            continue
+        if first_token.lower() == "phase" and "euler1" in stripped.lower():
+            column_names = [name.strip().lower() for name in stripped.split("\t") if name.strip()]
+            return header, phase_records, column_names, index + 1
+        key, _, value = stripped.partition("\t")
+        header[key.strip()] = value.strip()
+        index += 1
+    return header, phase_records, column_names, None
+
+
+def _ctf_data(
+    lines: list[str], data_start: int, column_names: list[str], *, file_path: Path
+) -> np.ndarray:
+    """The numeric data rows, with at least as many columns as the data header names."""
+
+    data_lines = [line for line in lines[data_start:] if line.strip()]
+    if not data_lines:
+        raise ValueError(f"'{file_path}' contains no data rows.")
+    data = np.loadtxt(data_lines, dtype=np.float64, ndmin=2)
+    if data.shape[1] < len(column_names):
+        raise ValueError(".ctf data rows have fewer columns than the data header declares.")
+    return data
+
+
+def _ctf_column(data: np.ndarray, column_names: list[str], name: str) -> np.ndarray:
+    """The data column the data header names ``name``."""
+
+    try:
+        position = column_names.index(name)
+    except ValueError as error:
+        raise ValueError(f".ctf data header is missing the '{name}' column.") from error
+    return data[:, position]
+
+
 def read_ctf(
     path: str | Path,
     *,
@@ -505,74 +666,30 @@ def read_ctf(
     if not lines or not lines[0].strip().lower().startswith("channel text file"):
         raise ValueError(f"'{file_path}' does not start with a Channel Text File header.")
 
-    header: dict[str, str] = {}
-    phase_records: list[dict[str, str]] = []
-    data_start: int | None = None
-    column_names: list[str] = []
-    index = 1
-    while index < len(lines):
-        line = lines[index]
-        stripped = line.strip()
-        if not stripped:
-            index += 1
-            continue
-        first_token = stripped.split("\t")[0].split()[0] if stripped else ""
-        if first_token.lower() == "phases":
-            parts = stripped.split()
-            try:
-                declared = int(parts[-1])
-            except ValueError as error:
-                raise ValueError(".ctf 'Phases' line must end with a phase count.") from error
-            for offset in range(1, declared + 1):
-                if index + offset >= len(lines):
-                    raise ValueError(".ctf file ends before all declared phases are listed.")
-                phase_records.append(_parse_ctf_phase_line(lines[index + offset], phase_id=offset))
-            index += declared + 1
-            continue
-        if first_token.lower() == "phase" and "euler1" in stripped.lower():
-            column_names = [name.strip().lower() for name in stripped.split("\t") if name.strip()]
-            data_start = index + 1
-            break
-        key, _, value = stripped.partition("\t")
-        header[key.strip()] = value.strip()
-        index += 1
-
+    header, phase_records, column_names, data_start = _parse_ctf_header(lines)
     if data_start is None:
         raise ValueError(f"'{file_path}' contains no .ctf data header row.")
     if not phase_records:
         raise ValueError(f"'{file_path}' declares no phases.")
+    data = _ctf_data(lines, data_start, column_names, file_path=file_path)
 
-    data_lines = [line for line in lines[data_start:] if line.strip()]
-    if not data_lines:
-        raise ValueError(f"'{file_path}' contains no data rows.")
-    data = np.loadtxt(data_lines, dtype=np.float64, ndmin=2)
-    if data.shape[1] < len(column_names):
-        raise ValueError(".ctf data rows have fewer columns than the data header declares.")
-
-    def column(name: str) -> np.ndarray:
-        try:
-            position = column_names.index(name)
-        except ValueError as error:
-            raise ValueError(f".ctf data header is missing the '{name}' column.") from error
-        return data[:, position]
-
-    phase_column = column("phase").astype(np.int64)
+    phase_column = _ctf_column(data, column_names, "phase").astype(np.int64)
     keep_mask = phase_column > 0
     dropped_points = int(np.count_nonzero(~keep_mask))
     if not np.any(keep_mask):
         raise ValueError(f"'{file_path}' contains only non-indexed points.")
 
-    coordinates = np.column_stack([column("x"), column("y")])[keep_mask]
-    euler_deg = np.column_stack([column("euler1"), column("euler2"), column("euler3")])[keep_mask]
+    positions = [_ctf_column(data, column_names, name) for name in ("x", "y")]
+    angles = [_ctf_column(data, column_names, name) for name in ("euler1", "euler2", "euler3")]
+    coordinates = np.column_stack(positions)[keep_mask]
+    euler_deg = np.column_stack(angles)[keep_mask]
 
     metadata = {
         "reader": "pytex.adapters.scan_files.read_ctf",
         "dropped_unindexed_points": str(dropped_points),
-        "frame_policy": "vendor specimen frame, no axis remapping applied",
+        "frame_policy": _FRAME_POLICY,
+        **_header_fields(header, ("JobMode", "XCells", "YCells", "XStep", "YStep", "Mag", "Prj")),
     }
-    for key in ("JobMode", "XCells", "YCells", "XStep", "YStep", "Mag", "Prj"):
-        if key in header:
-            metadata[key.lower()] = header[key]
     renamed_phases = _disambiguate_ctf_phase_names(phase_records)
     if renamed_phases:
         metadata["renamed_duplicate_phase_names"] = "; ".join(renamed_phases)
@@ -587,36 +704,27 @@ def read_ctf(
         "source_file": str(file_path),
         "metadata": metadata,
     }
-
     step_x = float(header.get("XStep", "0") or 0.0)
     step_y = float(header.get("YStep", "0") or 0.0)
-    if step_x > 0.0 and step_y > 0.0:
-        payload["step_sizes"] = (step_x, step_y)
+    payload.update(_positive_step_sizes(step_x, step_y))
     x_cells = int(header.get("XCells", "0") or 0)
     y_cells = int(header.get("YCells", "0") or 0)
     if x_cells > 0 and y_cells > 0 and x_cells * y_cells == int(np.count_nonzero(keep_mask)):
         payload["grid_shape"] = (y_cells, x_cells)
+    payload.update(_named_phase_entries(phase_records, phase_column, keep_mask))
 
-    if len(phase_records) == 1:
-        payload["phase_name"] = phase_records[0]["name"]
-        payload["point_group"] = phase_records[0]["point_group"]
-    else:
-        payload["phases"] = phase_records
-        payload["phase_ids"] = phase_column[keep_mask]
-
-    resolved_crystal, resolved_specimen, resolved_map = default_ebsd_frames()
-    dataset = _normalize_vendor_payload(
+    dataset = _normalized_scan(
         payload,
         source_system="hkl_ctf",
-        crystal_frame=crystal_frame or resolved_crystal,
-        specimen_frame=specimen_frame or resolved_specimen,
-        map_frame=map_frame or resolved_map,
-        angle_key_candidates=("euler_angles_deg",),
+        angle_key="euler_angles_deg",
+        crystal_frame=crystal_frame,
+        specimen_frame=specimen_frame,
+        map_frame=map_frame,
         phase=phase,
         phases=phases,
     )
     properties = {
-        friendly: column(short)[keep_mask]
+        friendly: _ctf_column(data, column_names, short)[keep_mask]
         for short, friendly in _CTF_PROPERTY_NAMES.items()
         if short in column_names
     }
@@ -816,6 +924,199 @@ def _oh5_hex_row_lengths(
     return row_lengths
 
 
+@dataclass(frozen=True)
+class _Oh5Grid:
+    """What an OIM HDF5 header states about the sampling grid."""
+
+    kind: str
+    rows: float | None
+    columns: float | None
+    step_x: float
+    step_y: float
+
+
+def _oh5_scan(handle: Any, scan: str | None, *, file_path: Path) -> tuple[str, Any, Any]:
+    """The scan group to read, with its EBSD ``Header`` and ``Data`` groups."""
+
+    scan_name = _oh5_scan_group(handle, scan, file_path=file_path)
+    ebsd = handle[f"{scan_name}/EBSD"]
+    if "Header" not in ebsd or "Data" not in ebsd:
+        raise ValueError(f"'{file_path}' scan '{scan_name}' has no EBSD Header and Data pair.")
+    return scan_name, ebsd["Header"], ebsd["Data"]
+
+
+def _oh5_grid(header: Any) -> _Oh5Grid:
+    """The header's grid type, size and steps; only square and hexagonal grids are read."""
+
+    grid_kind = _oh5_text(header, "Grid Type") or "SqrGrid"
+    if grid_kind.lower() not in {"sqrgrid", "hexgrid"}:
+        raise ValueError(
+            f"OIM HDF5 grid type '{grid_kind}' is not supported; expected SqrGrid or HexGrid."
+        )
+    n_columns = _oh5_number(header, "nColumns")
+    n_rows = _oh5_number(header, "nRows")
+    return _Oh5Grid(
+        kind=grid_kind,
+        rows=n_rows,
+        columns=n_columns,
+        step_x=_oh5_number(header, "Step X") or 0.0,
+        step_y=_oh5_number(header, "Step Y") or 0.0,
+    )
+
+
+def _oh5_points(
+    data: Any, *, file_path: Path, scan_name: str
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Bunge angles, positions and phase channel of every point, checked to agree in length."""
+
+    for channel in ("Phi1", "Phi", "Phi2", "X Position", "Y Position"):
+        if channel not in data:
+            raise ValueError(
+                f"'{file_path}' scan '{scan_name}' has no '{channel}' channel; it is not an "
+                "indexed OIM EBSD scan."
+            )
+    euler_rad = np.column_stack(
+        [
+            np.asarray(data["Phi1"][()], dtype=np.float64).ravel(),
+            np.asarray(data["Phi"][()], dtype=np.float64).ravel(),
+            np.asarray(data["Phi2"][()], dtype=np.float64).ravel(),
+        ]
+    )
+    coordinates = np.column_stack(
+        [
+            np.asarray(data["X Position"][()], dtype=np.float64).ravel(),
+            np.asarray(data["Y Position"][()], dtype=np.float64).ravel(),
+        ]
+    )
+    point_count = len(euler_rad)
+    if point_count == 0:
+        raise ValueError(f"'{file_path}' scan '{scan_name}' contains no measured points.")
+    if len(coordinates) != point_count:
+        raise ValueError(
+            f"'{file_path}' scan '{scan_name}' has {len(coordinates)} positions for "
+            f"{point_count} orientations."
+        )
+    return euler_rad, coordinates, _oh5_phase_channel(data, point_count, file_path, scan_name)
+
+
+def _oh5_phase_channel(
+    data: Any, point_count: int, file_path: Path, scan_name: str
+) -> np.ndarray:
+    """The ``Phase`` channel, or all zeros for a scan written without one."""
+
+    if "Phase" not in data:
+        return np.zeros(point_count, dtype=np.int64)
+    phase_index = np.asarray(data["Phase"][()], dtype=np.int64).ravel()
+    if len(phase_index) != point_count:
+        raise ValueError(
+            f"'{file_path}' scan '{scan_name}' has a Phase channel of "
+            f"{len(phase_index)} values for {point_count} points."
+        )
+    return phase_index
+
+
+def _oh5_point_channels(data: Any, *, point_count: int) -> dict[str, np.ndarray]:
+    """Every numeric per-point channel beyond the structural ones, under its PyTex name."""
+
+    h5py = _h5py()
+    channels: dict[str, np.ndarray] = {}
+    for channel, dataset in data.items():
+        if channel in _OH5_STRUCTURAL_FIELDS or not isinstance(dataset, h5py.Dataset):
+            continue
+        if dataset.dtype.kind not in {"b", "i", "u", "f"}:
+            continue
+        if dataset.ndim != 1 or dataset.shape[0] != point_count:
+            continue
+        channels[_oh5_property_name(channel)] = np.asarray(dataset[()], dtype=np.float64)
+    return channels
+
+
+def _oh5_header_metadata(header: Any) -> dict[str, str]:
+    """The acquisition values worth carrying as text: geometry, voltage and the notes."""
+
+    header_metadata: dict[str, str] = {}
+    for key in ("Sample Tilt", "Working Distance", "Voltage[kV]", "Camera Elevation Angle"):
+        number = _oh5_number(header, key)
+        if number is not None:
+            header_metadata[key] = repr(number)
+    notes = _oh5_text(header, "Notes")
+    if notes:
+        header_metadata["Notes"] = notes
+    return header_metadata
+
+
+def _oh5_keep_mask(
+    phase_column: np.ndarray, blocks: list[dict[str, str]], *, file_path: Path
+) -> np.ndarray:
+    """Every point of a single-phase scan; a multiphase scan's points in a declared phase."""
+
+    if len(blocks) == 1:
+        return np.ones(len(phase_column), dtype=bool)
+    declared_ids = {int(block["phase_id"]) for block in blocks}
+    keep_mask = np.isin(phase_column, sorted(declared_ids))
+    if not np.any(keep_mask):
+        raise ValueError(f"'{file_path}' Phase channel references none of its declared phases.")
+    return keep_mask
+
+
+def _oh5_metadata(
+    grid: _Oh5Grid,
+    *,
+    scan_name: str,
+    base: int,
+    dropped_points: int,
+    manufacturer: str | None,
+    version: str | None,
+) -> dict[str, str]:
+    """The manifest metadata: how the scan was read, then what the file states about itself."""
+
+    metadata = {
+        "reader": "pytex.adapters.scan_files.read_oh5",
+        "scan": scan_name,
+        "grid": grid.kind,
+        "phase_column_base": str(base),
+        "dropped_unindexed_points": str(dropped_points),
+        "frame_policy": _FRAME_POLICY,
+    }
+    if manufacturer:
+        metadata["manufacturer"] = manufacturer
+    if version:
+        metadata["version"] = version
+    if grid.rows is not None:
+        metadata["nrows"] = str(int(grid.rows))
+    if grid.columns is not None:
+        metadata["ncolumns"] = str(int(grid.columns))
+    if grid.step_x > 0.0:
+        metadata["xstep"] = repr(grid.step_x)
+    if grid.step_y > 0.0:
+        metadata["ystep"] = repr(grid.step_y)
+    return metadata
+
+
+def _oh5_grid_entries(
+    grid: _Oh5Grid,
+    y_positions: np.ndarray,
+    *,
+    kept_count: int,
+    point_count: int,
+    file_path: Path,
+) -> dict[str, Any]:
+    """The payload's grid entries: a rectangular shape, or a complete hexagonal scan's rows."""
+
+    rows = int(grid.rows or 0)
+    columns = int(grid.columns or 0)
+    if grid.kind.lower() == "sqrgrid":
+        if rows > 0 and columns > 0 and rows * columns == kept_count:
+            return {"grid_shape": (rows, columns)}
+        return {}
+    if kept_count != point_count:
+        return {}
+    row_lengths = _oh5_hex_row_lengths(
+        y_positions, step_y=grid.step_y, rows=rows, file_path=file_path
+    )
+    return {"grid_kind": "hexagonal", "row_lengths": row_lengths}
+
+
 def read_oh5(
     path: str | Path,
     *,
@@ -883,119 +1184,31 @@ def read_oh5(
 
     h5py = _h5py()
     file_path = Path(path)
-    header_metadata: dict[str, str] = {}
-    channels: dict[str, np.ndarray] = {}
     with h5py.File(file_path, "r") as handle:
         manufacturer = _oh5_text(handle, "Manufacturer")
         version = _oh5_text(handle, "Version")
-        scan_name = _oh5_scan_group(handle, scan, file_path=file_path)
-        ebsd = handle[f"{scan_name}/EBSD"]
-        if "Header" not in ebsd or "Data" not in ebsd:
-            raise ValueError(f"'{file_path}' scan '{scan_name}' has no EBSD Header and Data pair.")
-        header = ebsd["Header"]
-        data = ebsd["Data"]
-
-        grid_kind = _oh5_text(header, "Grid Type") or "SqrGrid"
-        normalized_grid_kind = grid_kind.lower()
-        if normalized_grid_kind not in {"sqrgrid", "hexgrid"}:
-            raise ValueError(
-                f"OIM HDF5 grid type '{grid_kind}' is not supported; expected SqrGrid or HexGrid."
-            )
-        n_columns = _oh5_number(header, "nColumns")
-        n_rows = _oh5_number(header, "nRows")
-        step_x = _oh5_number(header, "Step X") or 0.0
-        step_y = _oh5_number(header, "Step Y") or 0.0
-
+        scan_name, header, data = _oh5_scan(handle, scan, file_path=file_path)
+        grid = _oh5_grid(header)
         blocks = _oh5_phase_blocks(header, file_path=file_path)
-
-        for channel in ("Phi1", "Phi", "Phi2", "X Position", "Y Position"):
-            if channel not in data:
-                raise ValueError(
-                    f"'{file_path}' scan '{scan_name}' has no '{channel}' channel; it is not an "
-                    "indexed OIM EBSD scan."
-                )
-        euler_rad = np.column_stack(
-            [
-                np.asarray(data["Phi1"][()], dtype=np.float64).ravel(),
-                np.asarray(data["Phi"][()], dtype=np.float64).ravel(),
-                np.asarray(data["Phi2"][()], dtype=np.float64).ravel(),
-            ]
-        )
-        coordinates = np.column_stack(
-            [
-                np.asarray(data["X Position"][()], dtype=np.float64).ravel(),
-                np.asarray(data["Y Position"][()], dtype=np.float64).ravel(),
-            ]
+        euler_rad, coordinates, phase_index = _oh5_points(
+            data, file_path=file_path, scan_name=scan_name
         )
         point_count = len(euler_rad)
-        if point_count == 0:
-            raise ValueError(f"'{file_path}' scan '{scan_name}' contains no measured points.")
-        if len(coordinates) != point_count:
-            raise ValueError(
-                f"'{file_path}' scan '{scan_name}' has {len(coordinates)} positions for "
-                f"{point_count} orientations."
-            )
-
-        if "Phase" in data:
-            phase_index = np.asarray(data["Phase"][()], dtype=np.int64).ravel()
-            if len(phase_index) != point_count:
-                raise ValueError(
-                    f"'{file_path}' scan '{scan_name}' has a Phase channel of "
-                    f"{len(phase_index)} values for {point_count} points."
-                )
-        else:
-            phase_index = np.zeros(point_count, dtype=np.int64)
-
-        for channel, dataset in data.items():
-            if channel in _OH5_STRUCTURAL_FIELDS or not isinstance(dataset, h5py.Dataset):
-                continue
-            if dataset.dtype.kind not in {"b", "i", "u", "f"}:
-                continue
-            if dataset.ndim != 1 or dataset.shape[0] != point_count:
-                continue
-            channels[_oh5_property_name(channel)] = np.asarray(dataset[()], dtype=np.float64)
-
-        for key in ("Sample Tilt", "Working Distance", "Voltage[kV]", "Camera Elevation Angle"):
-            number = _oh5_number(header, key)
-            if number is not None:
-                header_metadata[key] = repr(number)
-        notes = _oh5_text(header, "Notes")
-        if notes:
-            header_metadata["Notes"] = notes
+        channels = _oh5_point_channels(data, point_count=point_count)
+        header_metadata = _oh5_header_metadata(header)
 
     base = _oh5_phase_column_base(phase_index, phase_count=len(blocks))
     phase_column = phase_index + 1 if base == 0 else phase_index
-    declared_ids = {int(block["phase_id"]) for block in blocks}
-    if len(blocks) == 1:
-        keep_mask = np.ones(point_count, dtype=bool)
-    else:
-        keep_mask = np.isin(phase_column, sorted(declared_ids))
-        if not np.any(keep_mask):
-            raise ValueError(f"'{file_path}' Phase channel references none of its declared phases.")
-    dropped_points = int(np.count_nonzero(~keep_mask))
+    keep_mask = _oh5_keep_mask(phase_column, blocks, file_path=file_path)
     kept_count = int(np.count_nonzero(keep_mask))
-
-    metadata = {
-        "reader": "pytex.adapters.scan_files.read_oh5",
-        "scan": scan_name,
-        "grid": grid_kind,
-        "phase_column_base": str(base),
-        "dropped_unindexed_points": str(dropped_points),
-        "frame_policy": "vendor specimen frame, no axis remapping applied",
-    }
-    if manufacturer:
-        metadata["manufacturer"] = manufacturer
-    if version:
-        metadata["version"] = version
-    if n_rows is not None:
-        metadata["nrows"] = str(int(n_rows))
-    if n_columns is not None:
-        metadata["ncolumns"] = str(int(n_columns))
-    if step_x > 0.0:
-        metadata["xstep"] = repr(step_x)
-    if step_y > 0.0:
-        metadata["ystep"] = repr(step_y)
-
+    metadata = _oh5_metadata(
+        grid,
+        scan_name=scan_name,
+        base=base,
+        dropped_points=int(np.count_nonzero(~keep_mask)),
+        manufacturer=manufacturer,
+        version=version,
+    )
     payload: dict[str, Any] = {
         "coordinates": coordinates[keep_mask],
         "euler_angles": euler_rad[keep_mask],
@@ -1004,35 +1217,25 @@ def read_oh5(
         "source_file": str(file_path),
         "metadata": metadata,
     }
-    if step_x > 0.0 and step_y > 0.0:
-        payload["step_sizes"] = (step_x, step_y)
-
-    rows = int(n_rows or 0)
-    columns = int(n_columns or 0)
-    if normalized_grid_kind == "sqrgrid":
-        if rows > 0 and columns > 0 and rows * columns == kept_count:
-            payload["grid_shape"] = (rows, columns)
-    elif kept_count == point_count:
-        payload["grid_kind"] = "hexagonal"
-        payload["row_lengths"] = _oh5_hex_row_lengths(
-            coordinates[:, 1], step_y=step_y, rows=rows, file_path=file_path
+    payload.update(_positive_step_sizes(grid.step_x, grid.step_y))
+    payload.update(
+        _oh5_grid_entries(
+            grid,
+            coordinates[:, 1],
+            kept_count=kept_count,
+            point_count=point_count,
+            file_path=file_path,
         )
+    )
+    payload.update(_named_phase_entries(blocks, phase_column, keep_mask))
 
-    if len(blocks) == 1:
-        payload["phase_name"] = blocks[0]["name"]
-        payload["point_group"] = blocks[0]["point_group"]
-    else:
-        payload["phases"] = blocks
-        payload["phase_ids"] = phase_column[keep_mask]
-
-    resolved_crystal, resolved_specimen, resolved_map = default_ebsd_frames()
-    dataset = _normalize_vendor_payload(
+    dataset = _normalized_scan(
         payload,
         source_system="edax_oh5",
-        crystal_frame=crystal_frame or resolved_crystal,
-        specimen_frame=specimen_frame or resolved_specimen,
-        map_frame=map_frame or resolved_map,
-        angle_key_candidates=("euler_angles",),
+        angle_key="euler_angles",
+        crystal_frame=crystal_frame,
+        specimen_frame=specimen_frame,
+        map_frame=map_frame,
         phase=phase,
         phases=phases,
     )

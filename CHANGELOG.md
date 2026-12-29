@@ -488,6 +488,11 @@ Module layout, no effect on results:
 
 Tooling, no effect on results:
 
+- The EBSD scan readers (`read_ang`, `read_ctf`, `read_oh5`), the XRDML powder
+  reader and `EBSDImportManifest`'s checks are split into named steps (McCabe
+  18-29 down to 1-8). Each returns the same result, and refuses the same file
+  with the same message, as before; 45 new tests pin the refusals and edge
+  cases no test had reached.
 - Coverage is measured for branches as well as lines (`[tool.coverage.run]`
   in `pyproject.toml`), and the CI floor is 88% of combined line-and-branch
   coverage (was 87% of lines). Property-based tests run deterministically by

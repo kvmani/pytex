@@ -47,6 +47,81 @@ def _validate_mapping_string(
             raise ValueError(f"{name}.{key} must be a non-empty string.")
 
 
+def _require_manifest_source(manifest: EBSDImportManifest) -> None:
+    """The producing tool and the source file are both named."""
+
+    for name in ("source_system", "source_file"):
+        value = getattr(manifest, name)
+        if not isinstance(value, str) or not value:
+            raise ValueError(f"EBSDImportManifest.{name} must be a non-empty string.")
+
+
+def _require_manifest_phase_declaration(manifest: EBSDImportManifest) -> None:
+    """A single phase named with its point group, or a phases table, or both."""
+
+    if (manifest.phase_name is None) != (manifest.point_group is None):
+        raise ValueError(
+            "EBSDImportManifest.phase_name and point_group must either both be provided "
+            "or both be omitted."
+        )
+    if manifest.phase_name is None and not manifest.phases:
+        raise ValueError(
+            "EBSDImportManifest requires either phase_name/point_group "
+            "or a non-empty phases table."
+        )
+    if manifest.phase_name is not None:
+        if not isinstance(manifest.phase_name, str) or not manifest.phase_name:
+            raise ValueError("EBSDImportManifest.phase_name must be a non-empty string.")
+        if not isinstance(manifest.point_group, str) or not manifest.point_group:
+            raise ValueError("EBSDImportManifest.point_group must be a non-empty string.")
+
+
+def _require_manifest_stamps(manifest: EBSDImportManifest) -> None:
+    """The stable schema identifier and version, and an angle unit PyTex reads."""
+
+    if manifest.schema_id != EBSD_IMPORT_MANIFEST_SCHEMA_ID:
+        raise ValueError(
+            "EBSDImportManifest.schema_id must match the stable schema identifier."
+        )
+    if manifest.schema_version != EBSD_IMPORT_MANIFEST_SCHEMA_VERSION:
+        raise ValueError(
+            "EBSDImportManifest.schema_version must match the stable schema version."
+        )
+    if manifest.angle_unit not in {"degree", "radian"}:
+        raise ValueError("EBSDImportManifest.angle_unit must be either 'degree' or 'radian'.")
+
+
+def _require_manifest_metadata(metadata: Any) -> None:
+    """Metadata is a mapping of strings to strings."""
+
+    if not isinstance(metadata, dict):
+        raise ValueError("EBSDImportManifest.metadata must be a string-to-string mapping.")
+    for key, value in metadata.items():
+        if not isinstance(key, str) or not isinstance(value, str):
+            raise ValueError("EBSDImportManifest.metadata keys and values must be strings.")
+
+
+def _normalized_manifest_phases(phases: Any) -> tuple[dict[str, str], ...]:
+    """The phases table as string mappings, each complete and with its own phase id."""
+
+    normalized_phases: list[dict[str, str]] = []
+    seen_ids: set[str] = set()
+    for phase in phases:
+        if not isinstance(phase, dict):
+            raise ValueError("EBSDImportManifest.phases entries must be string mappings.")
+        required = {"phase_id", "name", "point_group"}
+        if required - set(phase):
+            raise ValueError(
+                "EBSDImportManifest.phases entries require phase_id, name, and point_group."
+            )
+        normalized = {str(key): str(value) for key, value in phase.items()}
+        if normalized["phase_id"] in seen_ids:
+            raise ValueError("EBSDImportManifest.phases phase_id values must be unique.")
+        seen_ids.add(normalized["phase_id"])
+        normalized_phases.append(normalized)
+    return tuple(normalized_phases)
+
+
 @dataclass(frozen=True, slots=True)
 class EBSDImportManifest:
     """The provenance and conventions under which EBSD data were imported.
@@ -93,35 +168,9 @@ class EBSDImportManifest:
     metadata: dict[str, str] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
-        for name in ("source_system", "source_file"):
-            value = getattr(self, name)
-            if not isinstance(value, str) or not value:
-                raise ValueError(f"EBSDImportManifest.{name} must be a non-empty string.")
-        if (self.phase_name is None) != (self.point_group is None):
-            raise ValueError(
-                "EBSDImportManifest.phase_name and point_group must either both be provided "
-                "or both be omitted."
-            )
-        if self.phase_name is None and not self.phases:
-            raise ValueError(
-                "EBSDImportManifest requires either phase_name/point_group "
-                "or a non-empty phases table."
-            )
-        if self.phase_name is not None:
-            if not isinstance(self.phase_name, str) or not self.phase_name:
-                raise ValueError("EBSDImportManifest.phase_name must be a non-empty string.")
-            if not isinstance(self.point_group, str) or not self.point_group:
-                raise ValueError("EBSDImportManifest.point_group must be a non-empty string.")
-        if self.schema_id != EBSD_IMPORT_MANIFEST_SCHEMA_ID:
-            raise ValueError(
-                "EBSDImportManifest.schema_id must match the stable schema identifier."
-            )
-        if self.schema_version != EBSD_IMPORT_MANIFEST_SCHEMA_VERSION:
-            raise ValueError(
-                "EBSDImportManifest.schema_version must match the stable schema version."
-            )
-        if self.angle_unit not in {"degree", "radian"}:
-            raise ValueError("EBSDImportManifest.angle_unit must be either 'degree' or 'radian'.")
+        _require_manifest_source(self)
+        _require_manifest_phase_declaration(self)
+        _require_manifest_stamps(self)
         _validate_mapping_string(
             self.crystal_frame,
             required_keys=("name", "axis_1", "axis_2", "axis_3"),
@@ -132,27 +181,8 @@ class EBSDImportManifest:
             required_keys=("name", "axis_1", "axis_2", "axis_3"),
             name="specimen_frame",
         )
-        if not isinstance(self.metadata, dict):
-            raise ValueError("EBSDImportManifest.metadata must be a string-to-string mapping.")
-        for key, value in self.metadata.items():
-            if not isinstance(key, str) or not isinstance(value, str):
-                raise ValueError("EBSDImportManifest.metadata keys and values must be strings.")
-        normalized_phases: list[dict[str, str]] = []
-        seen_ids: set[str] = set()
-        for phase in self.phases:
-            if not isinstance(phase, dict):
-                raise ValueError("EBSDImportManifest.phases entries must be string mappings.")
-            required = {"phase_id", "name", "point_group"}
-            if required - set(phase):
-                raise ValueError(
-                    "EBSDImportManifest.phases entries require phase_id, name, and point_group."
-                )
-            normalized = {str(key): str(value) for key, value in phase.items()}
-            if normalized["phase_id"] in seen_ids:
-                raise ValueError("EBSDImportManifest.phases phase_id values must be unique.")
-            seen_ids.add(normalized["phase_id"])
-            normalized_phases.append(normalized)
-        object.__setattr__(self, "phases", tuple(normalized_phases))
+        _require_manifest_metadata(self.metadata)
+        object.__setattr__(self, "phases", _normalized_manifest_phases(self.phases))
 
     def to_dict(self) -> dict[str, Any]:
         """The import manifest as a schema-conformant JSON-ready dictionary."""
