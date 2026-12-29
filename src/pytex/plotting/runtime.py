@@ -1,3 +1,5 @@
+"""The ``plot_*`` front end: build a figure specification and render it with matplotlib."""
+
 from __future__ import annotations
 
 from collections.abc import Sequence

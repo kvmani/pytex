@@ -111,6 +111,13 @@ class RationalizedZoneAxis:
             object.__setattr__(self, "indices_bravais", bravais)
 
     def label(self) -> str:
+        """The zone axis as plain text, ``"[110]"`` or four-index ``"[2 -1 -1 0]"``.
+
+        Uses the Miller-Bravais indices when they were derived (hexagonal phases)
+        and the three-index form otherwise; formatted by
+        :func:`pytex.core.notation.format_direction_indices`.
+        """
+
         indices = self.indices_bravais if self.indices_bravais is not None else self.indices
         return format_direction_indices(tuple(int(value) for value in indices), style="plain")
 
@@ -185,9 +192,16 @@ class VariantZonePattern:
 
     @property
     def variant_index(self) -> int:
+        """The number of the variant this pattern belongs to."""
         return self.variant.variant_index
 
     def label(self) -> str:
+        """A short legend entry, ``"V3: [110]"``.
+
+        The deviation from the rational zone axis is appended, in degrees, when it
+        is 0.05 degrees or more: ``"V3: [110] (1.20 deg off)"``.
+        """
+
         deviation = self.nearest_zone_axis.deviation_deg
         suffix = "" if deviation < 0.05 else f" ({deviation:.2f} deg off)"
         return f"V{self.variant_index}: {self.nearest_zone_axis.label()}{suffix}"
@@ -246,6 +260,7 @@ class CompositeSAEDPattern:
 
     @property
     def variant_indices(self) -> tuple[int, ...]:
+        """The variant numbers in the composite, in pattern order."""
         return tuple(pattern.variant_index for pattern in self.variant_patterns)
 
     def parent_zone_axis_label(self) -> str:
@@ -282,6 +297,15 @@ class CompositeSAEDPattern:
         )
 
     def variant_pattern(self, variant_index: int) -> VariantZonePattern:
+        """The zone pattern of one variant.
+
+        Raises
+        ------
+        KeyError
+            When the variant is not in this composite; the message lists the ones
+            that are.
+        """
+
         for pattern in self.variant_patterns:
             if pattern.variant_index == variant_index:
                 return pattern
@@ -316,6 +340,7 @@ class CompositeSAEDPattern:
         return np.vstack(blocks)
 
     def spot_count(self) -> int:
+        """Total number of spots over the parent and every variant pattern."""
         return sum(len(table) for _, table in self.iter_spot_tables())
 
     def centering_audit(self) -> tuple[tuple[str, str, bool], ...]:
@@ -713,6 +738,12 @@ class SpotCoincidence:
         object.__setattr__(self, "child_detector_mm", child_xy)
 
     def label(self) -> str:
+        """A one-line description, ``"(111)_p || (110)_V2 (0.04 mm)"``.
+
+        The parent and child reflections, the child variant and the separation of
+        the two spots on the detector.
+        """
+
         parent = _reflection_label(self.parent_hkl, bravais=self.parent_bravais)
         child = _reflection_label(self.child_hkl, bravais=self.child_bravais)
         return f"{parent}_p || {child}_V{self.variant_index} ({self.separation_mm:.2f} mm)"
@@ -759,12 +790,15 @@ class SpotCoincidenceReport:
 
     @property
     def variant_indices(self) -> tuple[int, ...]:
+        """The variant numbers examined, in the order of ``variant_spot_counts``."""
         return tuple(index for index, _ in self.variant_spot_counts)
 
     def count_for_variant(self, variant_index: int) -> int:
+        """How many child spots of one variant coincide with a parent spot."""
         return sum(1 for item in self.coincidences if item.variant_index == variant_index)
 
     def coincidences_for_variant(self, variant_index: int) -> tuple[SpotCoincidence, ...]:
+        """The coincidences of one variant, in report order."""
         return tuple(item for item in self.coincidences if item.variant_index == variant_index)
 
     def describe(self) -> str:

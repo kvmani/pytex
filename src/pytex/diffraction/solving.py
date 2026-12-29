@@ -214,6 +214,12 @@ class PatternCalibration:
         )
 
     def to_dict(self) -> dict[str, Any]:
+        """The calibration as a JSON-ready dictionary.
+
+        Always holds ``units`` and ``centre``; each of the camera constant, camera
+        length, beam energy and pixel size appears only when it is set.
+        """
+
         payload: dict[str, Any] = {"units": self.units, "centre": list(self.centre)}
         for name in (
             "camera_constant_mm_angstrom",
@@ -288,6 +294,12 @@ class MeasuredSAEDPattern:
         )
 
     def g_magnitudes_inv_angstrom(self) -> np.ndarray:
+        """Length of each measured reciprocal-lattice vector, 1/angstrom.
+
+        The spot distances from the centre converted with the calibration, so that
+        ``1 / |g|`` is the interplanar spacing in angstrom.
+        """
+
         return np.asarray(
             np.linalg.norm(self.g_vectors_inv_angstrom(), axis=1), dtype=np.float64
         )
@@ -343,6 +355,13 @@ class MeasuredSAEDPattern:
         return cls.from_dict(decoded)
 
     def to_dict(self) -> dict[str, Any]:
+        """The pattern as a JSON-ready dictionary under ``MEASURED_PATTERN_SCHEMA``.
+
+        Holds the name, the calibration and one entry per spot with its position
+        and, when present, its intensity and label; :meth:`from_dict` reads it
+        back.
+        """
+
         return {
             "schema": MEASURED_PATTERN_SCHEMA,
             "name": self.name,
@@ -438,10 +457,16 @@ class PatternSolution:
 
     @property
     def matched_fraction(self) -> float:
+        """Fraction of the measured spots this solution indexes, from 0 to 1."""
         return len(self.solved_spots) / self.measured_spot_count
 
     @property
     def mean_residual_inv_angstrom(self) -> float:
+        """Mean distance between measured and predicted ``g``, 1/angstrom.
+
+        ``inf`` when no spot is indexed.
+        """
+
         if not self.solved_spots:
             return float("inf")
         return float(
@@ -450,6 +475,11 @@ class PatternSolution:
 
     @property
     def max_residual_inv_angstrom(self) -> float:
+        """Largest distance between a measured and its predicted ``g``, 1/angstrom.
+
+        ``inf`` when no spot is indexed.
+        """
+
         if not self.solved_spots:
             return float("inf")
         return float(np.max([spot.residual_inv_angstrom for spot in self.solved_spots]))
@@ -496,6 +526,14 @@ class PatternSolution:
         return " ".join(lines)
 
     def to_json_dict(self) -> dict[str, Any]:
+        """The solution as a JSON-ready dictionary.
+
+        Phase, zone axis, orientation quaternion ``(w, x, y, z)``, the fit measures,
+        the indexed spots with their predicted ``g`` and residuals, the unindexed
+        spots, and the variant number and its deviation (``None`` outside a variant
+        search).
+        """
+
         return {
             "phase": self.phase_name,
             "zone_axis": [int(value) for value in self.zone_axis.indices],
@@ -565,6 +603,14 @@ class PatternSolutionReport:
 
     @property
     def is_conclusive(self) -> bool:
+        """Whether the best solution is a unique, complete answer.
+
+        True when the best solution indexes every measured spot and the
+        highest-ranked solution for another phase or another zone axis does not.
+        The two senses of one zone axis are not counted as competing answers, since
+        a single pattern cannot tell them apart.
+        """
+
         if not self.solutions:
             return False
         best = self.solutions[0]
@@ -617,6 +663,12 @@ class PatternSolutionReport:
         )
 
     def to_json_dict(self) -> dict[str, Any]:
+        """The report as a JSON-ready dictionary under ``PATTERN_SOLUTION_SCHEMA``.
+
+        Records the phases considered, the tolerances used, ``is_conclusive`` and
+        every ranked solution.
+        """
+
         return {
             "schema": PATTERN_SOLUTION_SCHEMA,
             "pattern": self.pattern_name,

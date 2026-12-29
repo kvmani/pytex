@@ -1,3 +1,5 @@
+"""Selected-area electron diffraction (SAED) spot patterns for a phase and zone axis."""
+
 from __future__ import annotations
 
 import math

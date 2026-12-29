@@ -1,3 +1,5 @@
+"""ODF reconstruction from pole figures: defocus correction, configuration and residuals."""
+
 from __future__ import annotations
 
 from collections.abc import Sequence

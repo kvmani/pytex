@@ -1,3 +1,5 @@
+"""Diffraction: powder XRD, SAED and Kikuchi simulation, indexing and pattern solving."""
+
 from pytex.diffraction.cbed import (
     CBED_PATTERN_SCHEMA,
     CBED_THICKNESS_SCHEMA,

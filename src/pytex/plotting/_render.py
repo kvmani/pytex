@@ -15,6 +15,13 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True, slots=True)
 class ScatterLayer2D:
+    """Points in a 2-D panel, coloured by a fixed colour or by ``values``.
+
+    ``points`` is ``(n, 2)``; ``values`` and an array of ``sizes`` must have one
+    entry per point. With ``values`` the colours come from ``cmap`` and a colour
+    bar labelled ``colorbar_label`` is drawn; set ``vmin`` and ``vmax`` together
+    (and symmetric about zero for a diverging map) to fix the colour limits.
+    """
     points: np.ndarray
     label: str | None = None
     colors: str | np.ndarray | None = None
@@ -54,6 +61,11 @@ class ScatterLayer2D:
 
 @dataclass(frozen=True, slots=True)
 class MarkerLayer2D:
+    """Fixed-style markers in a 2-D panel, such as symmetry-axis symbols.
+
+    ``points`` is ``(n, 2)``; ``marker`` is a matplotlib marker code, and face
+    and edge colours may be one colour or one per point.
+    """
     points: np.ndarray
     marker: str = "o"
     label: str | None = None
@@ -87,6 +99,7 @@ class MarkerLayer2D:
 
 @dataclass(frozen=True, slots=True)
 class LineLayer2D:
+    """A polyline in a 2-D panel through ``(n, 2)`` points, closed if ``closed``."""
     points: np.ndarray
     label: str | None = None
     color: str = "black"
@@ -101,6 +114,11 @@ class LineLayer2D:
 
 @dataclass(frozen=True, slots=True)
 class ImageLayer2D:
+    """A raster image in a 2-D panel, placed by ``extent = (left, right, bottom, top)``.
+
+    ``image`` is ``(rows, cols)`` of values mapped through ``cmap``; a colour bar
+    is drawn when ``colorbar_label`` is given.
+    """
     image: np.ndarray
     extent: tuple[float, float, float, float]
     cmap: str = "viridis"
@@ -113,6 +131,12 @@ class ImageLayer2D:
 
 @dataclass(frozen=True, slots=True)
 class ContourLayer2D:
+    """Contours of ``values`` on the grid ``x`` by ``y`` in a 2-D panel.
+
+    ``values`` has shape ``(len(y), len(x))``. ``levels`` is a count or the
+    explicit level values. Filled bands (``filled``) and level lines
+    (``line_color``) can be drawn together or alone, but not both turned off.
+    """
     x: np.ndarray
     y: np.ndarray
     values: np.ndarray
@@ -145,6 +169,11 @@ class ContourLayer2D:
 
 @dataclass(frozen=True, slots=True)
 class TextLayer2D:
+    """A text label at ``position`` in a 2-D panel, with optional boxed background.
+
+    Alignment (``ha``, ``va``), rotation in degrees and ``zorder`` follow
+    matplotlib's meanings; the box is drawn when a face or edge colour is set.
+    """
     position: np.ndarray
     text: str
     color: str = "black"
@@ -163,6 +192,14 @@ class TextLayer2D:
 
 @dataclass(frozen=True, slots=True)
 class FigureSpec2D:
+    """A complete 2-D panel: axes settings and the layers drawn on them.
+
+    A plotting builder returns one of these instead of a figure, so the same
+    description can be rendered by :func:`render_figure_spec_2d`, inspected in
+    tests, or composed into a :class:`MultiFigureSpec2D`. Layers are drawn in
+    the order images, contours, scatter, markers, lines, text. For a projection
+    of the sphere set ``boundary_circle_radius`` to the projection radius.
+    """
     title: str | None = None
     xlabel: str = "x"
     ylabel: str = "y"
@@ -209,6 +246,11 @@ class MultiFigureSpec2D:
 
 @dataclass(frozen=True, slots=True)
 class ScatterLayer3D:
+    """Points in a 3-D panel, coloured by a fixed colour or by ``values``.
+
+    ``points`` is ``(n, 3)``; ``values`` and an array of ``sizes`` must have one
+    entry per point. ``depthshade`` fades points further from the viewer.
+    """
     points: np.ndarray
     label: str | None = None
     colors: str | np.ndarray | None = None
@@ -237,6 +279,11 @@ class ScatterLayer3D:
 
 @dataclass(frozen=True, slots=True)
 class ArrowLayer3D:
+    """Arrows from the origin to each ``(n, 3)`` vector in a 3-D panel.
+
+    ``labels``, when given, has one entry per vector and is written at the arrow
+    tip; ``normalize`` asks matplotlib to draw every arrow with unit length.
+    """
     vectors: np.ndarray
     labels: tuple[str, ...] | None = None
     color: str = "tab:blue"
@@ -252,6 +299,12 @@ class ArrowLayer3D:
 
 @dataclass(frozen=True, slots=True)
 class FigureSpec3D:
+    """A complete 3-D panel: axis labels and the layers drawn on it.
+
+    The 3-D counterpart of :class:`FigureSpec2D`, rendered by
+    :func:`render_figure_spec_3d` with equal aspect. ``unit_sphere_radius``
+    draws a reference sphere, used for unit vectors and quaternion plots.
+    """
     title: str | None = None
     xlabel: str = "x"
     ylabel: str = "y"
@@ -314,6 +367,20 @@ def render_figure_spec(
     *,
     ax: Any | None = None,
 ) -> Any:
+    """Render any figure specification to a matplotlib figure.
+
+    Dispatches a :class:`MultiFigureSpec2D` to
+    :func:`render_multi_figure_spec_2d`, a :class:`FigureSpec3D` to
+    :func:`render_figure_spec_3d` and a :class:`FigureSpec2D` to
+    :func:`render_figure_spec_2d`. ``ax`` draws into an existing axes instead of
+    a new figure (not for a grid of panels).
+
+    Returns
+    -------
+    matplotlib.figure.Figure
+        The figure drawn on; the caller closes it.
+    """
+
     if isinstance(spec, MultiFigureSpec2D):
         return render_multi_figure_spec_2d(spec)
     if isinstance(spec, FigureSpec3D):
@@ -322,6 +389,12 @@ def render_figure_spec(
 
 
 def render_figure_spec_2d(spec: FigureSpec2D, *, ax: Any | None = None) -> Any:
+    """Render one 2-D panel to a matplotlib figure.
+
+    Draws into ``ax`` when given, otherwise into a new 6.2 x 6.2 inch figure, and
+    applies ``tight_layout``. Returns the figure; the caller closes it.
+    """
+
     plt, _ = _matplotlib()
     if ax is None:
         fig, axes = plt.subplots(figsize=(6.2, 6.2))
@@ -500,6 +573,14 @@ def _draw_figure_spec_2d(spec: FigureSpec2D, axes: Any) -> Any | None:
 
 
 def render_multi_figure_spec_2d(spec: MultiFigureSpec2D) -> Any:
+    """Render a grid of 2-D panels to one matplotlib figure.
+
+    Panels fill ``ncols`` columns row by row. When ``shared_colorbar_label`` is
+    set, one colour bar for the whole grid is drawn from the last panel's
+    colours, so the panels must share their levels. Returns the figure; the
+    caller closes it.
+    """
+
     plt, _ = _matplotlib()
     n_panels = len(spec.panels)
     ncols = min(spec.ncols, n_panels)
@@ -542,6 +623,12 @@ def render_multi_figure_spec_2d(spec: MultiFigureSpec2D) -> Any:
 
 
 def render_figure_spec_3d(spec: FigureSpec3D, *, ax: Any | None = None) -> Any:
+    """Render one 3-D panel to a matplotlib figure with equal axis scaling.
+
+    Draws into ``ax`` (a 3-D axes) when given, otherwise into a new figure.
+    Returns the figure; the caller closes it.
+    """
+
     plt, _ = _matplotlib()
     if ax is None:
         fig = plt.figure(figsize=(7.0, 6.2))

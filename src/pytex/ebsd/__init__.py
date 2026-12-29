@@ -1,3 +1,5 @@
+"""EBSD crystal maps: neighbour graphs, grains, boundaries, texture and GND density."""
+
 from pytex.ebsd.csl import (
     CUBIC_CSL_TYPES,
     CUBIC_TWIN_LAWS,

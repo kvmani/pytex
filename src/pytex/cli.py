@@ -1,3 +1,5 @@
+"""The ``pytex`` command line: repository information, validation, inventories, HREM."""
+
 from __future__ import annotations
 
 import argparse

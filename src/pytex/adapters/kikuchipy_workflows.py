@@ -1,3 +1,10 @@
+"""kikuchipy workflows: pattern normalization, Hough indexing and refinement.
+
+Thin, validated wrappers around the optional kikuchipy (and PyEBSDIndex)
+stack whose results come back as PyTex crystal maps; importing this module
+does not import kikuchipy.
+"""
+
 from __future__ import annotations
 
 from collections.abc import Iterable

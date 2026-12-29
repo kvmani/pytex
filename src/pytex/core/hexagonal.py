@@ -1,3 +1,5 @@
+"""Three-index and four-index (Miller-Bravais) conversions for hexagonal phases."""
+
 from __future__ import annotations
 
 from collections.abc import Iterable

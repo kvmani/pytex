@@ -158,6 +158,7 @@ class KinematicSimulationConfig:
 
     @property
     def wavelength_angstrom(self) -> float:
+        """The relativistic electron wavelength for ``beam_energy_kev``, angstrom."""
         return electron_wavelength_angstrom(self.beam_energy_kev)
 
 
@@ -503,9 +504,16 @@ class SpotTable:
 
     @property
     def wavelength_angstrom(self) -> float:
+        """The electron wavelength the spots were simulated with, angstrom."""
         return self.config.wavelength_angstrom
 
     def zone_axis_label(self) -> str:
+        """The zone axis as plain text.
+
+        ``"[110]"`` for a rational zone axis; for a beam direction without integer
+        indices, its components to three decimals inside direction brackets.
+        """
+
         if isinstance(self.zone_axis, ZoneAxis):
             return format_direction_indices(
                 tuple(int(value) for value in self.zone_axis.indices), style="plain"
@@ -516,9 +524,11 @@ class SpotTable:
         return "[" + " ".join(f"{value:.3f}" for value in coordinates) + "]"
 
     def hkl_labels(self) -> tuple[str, ...]:
+        """Each spot's indices as text, ``"1 -1 1"``, in table order."""
         return tuple(" ".join(str(int(value)) for value in row) for row in self.hkl)
 
     def detector_radius_mm(self) -> np.ndarray:
+        """Distance of each spot from the pattern centre on the detector, mm."""
         return np.asarray(np.linalg.norm(self.detector_mm, axis=1), dtype=np.float64)
 
     def forbidden_mask(self) -> np.ndarray:

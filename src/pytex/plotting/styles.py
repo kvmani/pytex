@@ -1,3 +1,5 @@
+"""Plot themes: the bundled style files, reading YAML styles, and resolving overrides."""
+
 from __future__ import annotations
 
 import importlib.resources as resources

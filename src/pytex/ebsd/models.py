@@ -1,3 +1,5 @@
+"""Crystal maps and their analysis: neighbour graphs, segmentation, grains and boundaries."""
+
 from __future__ import annotations
 
 import heapq
@@ -26,9 +28,9 @@ from pytex.core.orientation import (
     _operator_quaternions,
     _reduced_pair_disorientation_angles,
     _reduced_pair_disorientation_angles_from_quaternions,
-    quaternions_multiply,
 )
 from pytex.core.provenance import ProvenanceRecord
+from pytex.core.quaternions import quaternions_multiply
 from pytex.core.symmetry import SymmetrySpec
 from pytex.ebsd._map_topology import (
     _check_map_phase_entries,

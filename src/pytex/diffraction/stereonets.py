@@ -1,3 +1,5 @@
+"""Stereonet geometry: projection radii, great and small circles, and stereonet grids."""
+
 from __future__ import annotations
 
 from dataclasses import dataclass

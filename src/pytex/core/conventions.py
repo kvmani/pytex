@@ -1,3 +1,9 @@
+"""The named conventions of PyTex: frame domains, handedness, bases, Euler angles, reciprocal basis.
+
+:class:`ConventionSet` records which of them a body of data or results was
+produced under.
+"""
+
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -64,6 +70,14 @@ class AngleConvention(StrEnum):
 
 
 class ReciprocalConvention(StrEnum):
+    """How the reciprocal basis is normalized against the direct one.
+
+    ``KRONECKER_DELTA`` is the crystallographic convention,
+    ``a_i . a*_j = delta_ij`` without a factor of ``2 pi`` (International Tables
+    Vol. B, section 1.1), so ``|g_hkl| = 1 / d_hkl``. It is the only convention
+    PyTex uses; the enumeration exists so that the choice is recorded with the
+    data instead of being assumed.
+    """
     KRONECKER_DELTA = "kronecker_delta"
 
 

@@ -1,3 +1,5 @@
+"""Harmonic ODFs: series expansions on SO(3) in symmetry-projected harmonics (Bunge method)."""
+
 from __future__ import annotations
 
 from collections.abc import Sequence

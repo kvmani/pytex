@@ -372,6 +372,18 @@ class NumberParameter(Parameter):
         return "short" if span < 1.0e4 else "medium"
 
     def coerce(self, value: Any) -> float:
+        """A finite float within the declared bounds.
+
+        Accepts a number or numeric text; booleans are refused although Python
+        treats them as integers. The minimum is exclusive when
+        ``exclusive_minimum`` is set.
+
+        Raises
+        ------
+        InvalidInputError
+            Naming this parameter, with the reason, when the value is refused.
+        """
+
         if isinstance(value, bool) or not isinstance(value, int | float | str):
             raise self._invalid(f"expected a number, got {type(value).__name__}.")
         try:
@@ -420,6 +432,17 @@ class IntegerParameter(Parameter):
         return "medium"
 
     def coerce(self, value: Any) -> int:
+        """A whole number within the declared bounds.
+
+        Accepts an integer, an integral float (``3.0``) or integer text; a boolean or
+        a fractional value is refused.
+
+        Raises
+        ------
+        InvalidInputError
+            Naming this parameter, with the reason, when the value is refused.
+        """
+
         if isinstance(value, bool):
             raise self._invalid("expected an integer, got a boolean.")
         if isinstance(value, float) and not value.is_integer():
@@ -468,6 +491,17 @@ class TextParameter(Parameter):
         return "long"
 
     def coerce(self, value: Any) -> str:
+        """The text with surrounding white space removed.
+
+        Empty text is refused when the parameter is ``required``, and text longer
+        than ``max_length`` characters is refused.
+
+        Raises
+        ------
+        InvalidInputError
+            Naming this parameter, with the reason, when the value is refused.
+        """
+
         if not isinstance(value, str):
             raise self._invalid(f"expected text, got {type(value).__name__}.")
         text = value.strip()
@@ -490,6 +524,17 @@ class BooleanParameter(Parameter):
         return "full"
 
     def coerce(self, value: Any) -> bool:
+        """A boolean from ``True``/``False`` or the text ``"true"``/``"false"``.
+
+        Letter case of the text is ignored; anything else is refused rather than
+        guessed at.
+
+        Raises
+        ------
+        InvalidInputError
+            Naming this parameter, with the reason, when the value is refused.
+        """
+
         if isinstance(value, bool):
             return value
         if isinstance(value, str) and value.lower() in {"true", "false"}:
@@ -524,6 +569,14 @@ class ChoiceParameter(Parameter):
         return tuple(value for value, _, _ in self.options)
 
     def coerce(self, value: Any) -> str:
+        """The value, which must be one of the declared choices exactly.
+
+        Raises
+        ------
+        InvalidInputError
+            Naming this parameter, with the reason, when the value is refused.
+        """
+
         if not isinstance(value, str) or value not in self.values:
             allowed = ", ".join(self.values)
             raise self._invalid(f"must be one of {allowed}; got {value!r}.")
@@ -568,6 +621,19 @@ class IndicesParameter(Parameter):
         return "index"
 
     def coerce(self, value: Any) -> tuple[int, ...]:
+        """One row of ``width`` integer indices from text or a sequence.
+
+        Text may use spaces or commas and may be wrapped in ``()``, ``[]``, ``{}``
+        or ``<>``; indices run together (``"111"``) are refused because they do not
+        say which digits belong to which index. An all-zero row is refused unless
+        ``allow_zero`` is set.
+
+        Raises
+        ------
+        InvalidInputError
+            Naming this parameter, with the reason, when the value is refused.
+        """
+
         return _coerce_index_row(value, parameter=self)
 
 
@@ -605,6 +671,18 @@ class IndicesListParameter(Parameter):
         return "full"
 
     def coerce(self, value: Any) -> tuple[tuple[int, ...], ...]:
+        """Rows of indices from a list of rows or from text, one row per line.
+
+        Text rows may also be separated by ``;``. ``None`` gives no rows. Each row
+        is parsed as :meth:`IndicesParameter.coerce` parses one, and at most
+        ``max_rows`` rows are accepted.
+
+        Raises
+        ------
+        InvalidInputError
+            Naming this parameter, with the reason, when the value is refused.
+        """
+
         rows: list[Any]
         if value is None:
             rows = []
@@ -641,6 +719,16 @@ class ObjectParameter(Parameter):
         return "full"
 
     def coerce(self, value: Any) -> dict[str, Any]:
+        """A copy of the supplied JSON object, as a dictionary.
+
+        Only the type is checked here; the service validates the contents.
+
+        Raises
+        ------
+        InvalidInputError
+            Naming this parameter, with the reason, when the value is refused.
+        """
+
         if not isinstance(value, Mapping):
             raise self._invalid(f"expected an object, got {type(value).__name__}.")
         return dict(value)

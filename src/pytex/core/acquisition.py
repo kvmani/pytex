@@ -1,3 +1,9 @@
+"""Acquisition geometry: detectors, pattern centres, calibration and measurement quality.
+
+Also the relativistic electron wavelength used by every electron-diffraction
+calculation.
+"""
+
 from __future__ import annotations
 
 from collections.abc import Mapping

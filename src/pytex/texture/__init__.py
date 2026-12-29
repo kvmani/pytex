@@ -1,3 +1,5 @@
+"""Texture: pole figures, inverse pole figures, ODFs, kernels, harmonics and reconstruction."""
+
 from pytex.texture.components import (
     ODF_COMPONENT_FIT_SCHEMA,
     STANDARD_BCC_ROLLING_COMPONENTS,

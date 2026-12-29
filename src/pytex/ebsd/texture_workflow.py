@@ -1,3 +1,5 @@
+"""From an EBSD crystal map to texture: quality weights, a kernel ODF and a texture report."""
+
 from __future__ import annotations
 
 from dataclasses import dataclass, field

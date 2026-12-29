@@ -80,10 +80,24 @@ class DeLaValleePoussinKernel:
 
     @cached_property
     def kappa(self) -> float:
+        """The shape exponent ``kappa`` of ``cos^(2 kappa)(omega / 2)``.
+
+        Solved in closed form from ``psi(halfwidth) = psi(0) / 2``:
+        ``kappa = ln(1/2) / (2 ln cos(halfwidth / 2))``. A narrower kernel has a
+        larger ``kappa``.
+        """
+
         return _kappa_from_halfwidth(self.halfwidth_rad)
 
     @cached_property
     def normalization(self) -> float:
+        """The constant ``C = B(3/2, 1/2) / B(3/2, kappa + 1/2)``.
+
+        With it the kernel integrates to one over SO(3) under the normalized Haar
+        measure, so ``A_0 = 1``; computed through log-beta functions to stay finite
+        for narrow kernels.
+        """
+
         from scipy.special import betaln
 
         return math.exp(float(betaln(1.5, 0.5) - betaln(1.5, self.kappa + 0.5)))
@@ -262,6 +276,12 @@ class GaussianSO3Kernel:
 
     @cached_property
     def epsilon(self) -> float:
+        """The spread ``epsilon`` of ``A_l = (2l + 1) exp(-l (l + 1) epsilon)``.
+
+        Solved numerically from ``psi(halfwidth) = psi(0) / 2``; a broader kernel
+        has a larger ``epsilon``.
+        """
+
         return _solve_halfwidth_parameter(
             self.halfwidth_rad,
             lambda parameter: _truncated_coefficients(
@@ -391,6 +411,12 @@ class AbelPoissonKernel:
 
     @cached_property
     def kappa(self) -> float:
+        """The parameter ``kappa`` in (0, 1) of ``A_l = (2l + 1) kappa^(2l)``.
+
+        Solved numerically from ``psi(halfwidth) = psi(0) / 2``; a narrower kernel
+        has ``kappa`` closer to one.
+        """
+
         return _solve_halfwidth_parameter(
             self.halfwidth_rad,
             lambda parameter: _truncated_coefficients(

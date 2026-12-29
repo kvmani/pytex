@@ -1,3 +1,11 @@
+"""Orientation relationships, transformation variants and their analysis.
+
+Parallel plane and direction correspondences, variant enumeration,
+intervariant misorientations and boundary fingerprints, deviation from an
+ideal relationship, fitting a relationship to measured pairs, and parallelism
+searches.
+"""
+
 from __future__ import annotations
 
 import csv
@@ -44,9 +52,9 @@ from pytex.core.orientation import (
     Rotation,
     _plane_direction_rotation_matrices,
     _reduced_pair_disorientation_angles,
-    matrices_to_quaternions,
 )
 from pytex.core.provenance import ProvenanceRecord
+from pytex.core.quaternions import matrices_to_quaternions
 
 
 def _miller_index(values: tuple[int, int, int], *, phase: Phase) -> MillerIndex:

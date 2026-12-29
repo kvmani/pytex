@@ -1,3 +1,5 @@
+"""LaboTex pole-figure files: reading, loading as PyTex pole figures, and ODF inversion."""
+
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence

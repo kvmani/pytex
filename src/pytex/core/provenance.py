@@ -1,3 +1,5 @@
+""":class:`ProvenanceRecord`: where a value came from and how it was produced."""
+
 from __future__ import annotations
 
 from collections.abc import Mapping

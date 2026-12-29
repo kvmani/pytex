@@ -1,3 +1,11 @@
+"""EBSD import manifests and normalization of kikuchipy and PyEBSDIndex results.
+
+Turns orientation data produced by external EBSD tools into a
+:class:`NormalizedEBSDDataset`, a PyTex crystal map with explicit frames,
+phases and symmetry, and records how it was imported in an
+:class:`EBSDImportManifest` validated against its JSON schema.
+"""
+
 from __future__ import annotations
 
 import json

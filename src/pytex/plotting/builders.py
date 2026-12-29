@@ -1,3 +1,5 @@
+"""Figure-specification builders for vectors, rotations, orientations, pole figures and ODFs."""
+
 from __future__ import annotations
 
 import numpy as np
@@ -210,6 +212,13 @@ def build_vector_figure_spec(
     normalize: bool = False,
     title: str | None = None,
 ) -> FigureSpec3D:
+    """A 3-D arrow plot of the vectors of a :class:`VectorSet`.
+
+    Axes are labelled with the vectors' reference-frame axes and arrows are
+    named ``v0``, ``v1``, ...; with ``normalize`` the vectors are drawn as unit
+    arrows inside a unit sphere.
+    """
+
     plotted = vectors.normalized() if normalize else vectors
     xlabel, ylabel, zlabel = _frame_axis_labels(plotted.reference_frame.axes)
     labels = tuple(f"v{i}" for i in range(plotted.values.shape[0]))
@@ -231,6 +240,27 @@ def build_symmetry_orbit_figure_spec(
     method: str = "equal_area",
     title: str | None = None,
 ) -> FigureSpec2D:
+    """A projection of the symmetry orbit of one direction and its sector representative.
+
+    Plots every symmetry-equivalent copy of ``seed_vector``, the copy chosen by
+    :meth:`SymmetrySpec.reduce_vector_to_fundamental_sector` (highlighted) and
+    the outline of the fundamental sector, so the reduction can be checked by
+    eye. A :class:`VectorSet` seed must hold one vector in the symmetry's frame.
+
+    Parameters
+    ----------
+    symmetry : SymmetrySpec
+        The symmetry whose orbit is drawn.
+    seed_vector : ArrayLike or VectorSet
+        The direction; normalized.
+    antipodal : bool
+        Treat a direction and its reverse as equivalent (default).
+    method : {"equal_area", "stereographic"}
+        The projection of the sphere.
+    title : str, optional
+        Defaults to the point group and the projection.
+    """
+
     if isinstance(seed_vector, VectorSet):
         if seed_vector.reference_frame != symmetry.reference_frame:
             raise ValueError("VectorSet.reference_frame must match SymmetrySpec.reference_frame.")
@@ -273,6 +303,13 @@ def build_symmetry_elements_figure_spec(
     *,
     title: str | None = None,
 ) -> FigureSpec2D:
+    """A stereogram of the rotation axes of a symmetry.
+
+    Kept here for the builder namespace; see
+    :func:`pytex.plotting.spherical.build_symmetry_elements_figure_spec`, which
+    this calls with the defaults.
+    """
+
     from pytex.plotting.spherical import build_symmetry_elements_figure_spec as _build
 
     return _build(symmetry, title=title)
@@ -285,6 +322,13 @@ def build_euler_figure_spec(
     sizes: np.ndarray | None = None,
     title: str | None = None,
 ) -> FigureSpec2D:
+    """A scatter of Euler angles: the first angle against the second, coloured by the third.
+
+    Angles are shown in degrees with the convention's symbols
+    (``phi1, Phi, phi2`` for Bunge). ``values`` colours the points by another
+    quantity instead, and ``sizes`` sets one marker size per point.
+    """
+
     angles = euler_set.angles if euler_set.degrees else np.rad2deg(euler_set.angles)
     x = angles[:, 0]
     y = angles[:, 1]
@@ -318,6 +362,12 @@ def build_quaternion_figure_spec(
     *,
     title: str | None = None,
 ) -> FigureSpec3D:
+    """A 3-D scatter of quaternions: the vector part as position, ``w`` as colour.
+
+    Unit quaternions lie in the unit ball; ``q`` and ``-q`` are the same
+    rotation, so canonicalize first when the representative matters.
+    """
+
     vector_part = quaternions.quaternions[:, 1:]
     scalar_part = quaternions.quaternions[:, 0]
     return FigureSpec3D(
@@ -343,6 +393,7 @@ def build_rotation_figure_spec(
     *,
     title: str | None = None,
 ) -> FigureSpec3D:
+    """A 3-D scatter of rotation axes on the unit sphere, coloured and sized by angle."""
     axes = np.stack([Rotation(quaternion).axis for quaternion in rotations.quaternions], axis=0)
     angles = np.asarray(
         [Rotation(quaternion).angle_deg for quaternion in rotations.quaternions],
@@ -371,6 +422,12 @@ def build_orientation_figure_spec(
     *,
     title: str | None = None,
 ) -> FigureSpec3D:
+    """A 3-D scatter of orientation axes, labelled with the crystal-frame axes.
+
+    As :func:`build_rotation_figure_spec` for the rotations of the orientations;
+    no symmetry reduction is applied.
+    """
+
     rotation_set = orientations.as_rotation_set()
     xlabel, ylabel, zlabel = _frame_axis_labels(orientations.crystal_frame.axes)
     spec = build_rotation_figure_spec(rotation_set, title=title or "Orientation Axes")
@@ -395,6 +452,31 @@ def build_pole_figure_spec(
     levels: int = 12,
     title: str | None = None,
 ) -> FigureSpec2D:
+    """A pole figure as a scatter, a histogram image or a contour plot.
+
+    Parameters
+    ----------
+    pole_figure : PoleFigure
+        The poles and their intensities.
+    method : {"equal_area", "stereographic"}
+        The projection of the sphere.
+    kind : {"scatter", "histogram", "contour"}
+        ``"scatter"`` draws each pole sized and coloured by intensity;
+        ``"histogram"`` bins the projected poles in ``bins`` by ``bins`` cells;
+        ``"contour"`` smooths that histogram by ``sigma_bins`` cells and draws
+        ``levels`` contours. The contour form smooths in the projection plane and
+        is a diagnostic view; for a publication figure use
+        :func:`pytex.plotting.pole_figures.build_pole_figure_contour_spec`,
+        which estimates the density on the sphere.
+    title : str, optional
+        Defaults to the pole label.
+
+    Raises
+    ------
+    ValueError
+        For an unknown ``kind``.
+    """
+
     projected = pole_figure.project(method=method)
     radius = _projection_radius(method)
     if kind == "scatter":
@@ -528,6 +610,12 @@ def build_inverse_pole_figure_spec(
     method: str = "equal_area",
     title: str | None = None,
 ) -> FigureSpec2D:
+    """An inverse pole figure: the reduced directions and the fundamental sector.
+
+    The sector outline is drawn and its vertices labelled with the crystal-frame
+    axes when the symmetry defines a sector.
+    """
+
     projected = inverse_pole_figure.project(method=method)
     radius = _projection_radius(method)
     line_layers: tuple[LineLayer2D, ...] = ()
@@ -694,6 +782,20 @@ def coerce_vector_set(
     *,
     reference_frame: object | None = None,
 ) -> VectorSet:
+    """``vectors`` as a :class:`VectorSet`.
+
+    A :class:`VectorSet` is returned unchanged; a raw array needs the
+    ``reference_frame`` it is expressed in, because a bare array does not say
+    which frame it belongs to.
+
+    Raises
+    ------
+    ValueError
+        When a raw array is given without a frame.
+    TypeError
+        When ``reference_frame`` is not a :class:`ReferenceFrame`.
+    """
+
     if isinstance(vectors, VectorSet):
         return vectors
     if reference_frame is None:
@@ -709,6 +811,7 @@ def coerce_vector_set(
 def coerce_rotation_set(
     rotations: Rotation | RotationSet | QuaternionSet | EulerSet,
 ) -> RotationSet:
+    """A :class:`Rotation`, quaternion set or Euler set as a :class:`RotationSet`."""
     if isinstance(rotations, RotationSet):
         return rotations
     if isinstance(rotations, Rotation):
@@ -719,6 +822,7 @@ def coerce_rotation_set(
 
 
 def coerce_orientation_set(orientations: Orientation | OrientationSet) -> OrientationSet:
+    """An :class:`Orientation` or :class:`OrientationSet` as an :class:`OrientationSet`."""
     if isinstance(orientations, OrientationSet):
         return orientations
     return OrientationSet.from_orientations([orientations])

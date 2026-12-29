@@ -43,8 +43,8 @@
   "module_lines": {
     "src/pytex/core/transformation.py": 4988,
     "src/pytex/app/services/xrd.py": 4664,
-    "src/pytex/core/orientation.py": 4244,
     "src/pytex/app/services/tem.py": 4189,
+    "src/pytex/core/orientation.py": 3902,
     "src/pytex/ebsd/models.py": 3804,
     "src/pytex/app/services/variants.py": 3620,
     "src/pytex/diffraction/xrd_residual_stress.py": 3112,
@@ -59,30 +59,8 @@
     "src/pytex/contracts.py": 2140,
     "src/pytex/diffraction/xrd_lattice_parameter.py": 2098
   },
-  "docstring_gaps": {
-    "src/pytex/adapters/scan_files.py": 3,
-    "src/pytex/app/derivation.py": 2,
-    "src/pytex/app/feedback.py": 1,
-    "src/pytex/app/registry.py": 8,
-    "src/pytex/core/_arrays.py": 9,
-    "src/pytex/core/_chemistry.py": 1,
-    "src/pytex/core/_parent_scoring.py": 7,
-    "src/pytex/core/conventions.py": 1,
-    "src/pytex/core/orientation.py": 12,
-    "src/pytex/core/point_groups.py": 5,
-    "src/pytex/diffraction/composite.py": 10,
-    "src/pytex/diffraction/export.py": 2,
-    "src/pytex/diffraction/kinematic.py": 5,
-    "src/pytex/diffraction/solving.py": 9,
-    "src/pytex/experimental/parent_grain_reconstruction.py": 4,
-    "src/pytex/plotting/_plotting_validation_cases.py": 1,
-    "src/pytex/plotting/_render.py": 14,
-    "src/pytex/plotting/builders.py": 12,
-    "src/pytex/plotting/composite_saed.py": 1,
-    "src/pytex/plotting/spherical.py": 8,
-    "src/pytex/texture/kernels.py": 4
-  },
+  "docstring_gaps": {},
   "type_ignores": 22,
   "broad_excepts": 12,
-  "property_test_files_minimum": 2
+  "property_test_files_minimum": 3
 }

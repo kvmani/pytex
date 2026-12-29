@@ -1,3 +1,11 @@
+"""PyTex: crystallographic texture, diffraction and orientation analysis.
+
+The top-level namespace re-exports the stable public API of the subpackages
+(``core``, ``diffraction``, ``texture``, ``ebsd``, ``properties``,
+``plotting`` and the tool adapters), so ``from pytex import Phase,
+Orientation, PoleFigure`` works without knowing where each object lives.
+"""
+
 from pytex.adapters import (
     BENCHMARK_MANIFEST_SCHEMA_ID,
     BENCHMARK_MANIFEST_SCHEMA_VERSION,

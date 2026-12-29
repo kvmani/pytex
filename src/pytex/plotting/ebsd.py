@@ -1,3 +1,5 @@
+"""EBSD map plots: IPF, KAM, GND density, phase and scalar-property maps."""
+
 from __future__ import annotations
 
 from typing import Any

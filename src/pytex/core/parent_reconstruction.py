@@ -1,3 +1,5 @@
+"""Parent-orientation reconstruction from child variants, with standard OR catalogs."""
+
 from __future__ import annotations
 
 from dataclasses import dataclass

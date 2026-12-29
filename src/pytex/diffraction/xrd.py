@@ -1,3 +1,5 @@
+"""Powder X-ray diffraction: radiation, reflections, preferred orientation and profiles."""
+
 from __future__ import annotations
 
 from collections.abc import Sequence

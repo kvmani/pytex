@@ -1,3 +1,5 @@
+"""PANalytical XRDML files: texture pole-figure scans and powder diffraction scans."""
+
 from __future__ import annotations
 
 import bz2

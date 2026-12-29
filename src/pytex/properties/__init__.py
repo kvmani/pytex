@@ -1,3 +1,5 @@
+"""Physical properties: slip systems, Taylor factors and elastic tensors with their surfaces."""
+
 from pytex.properties.slip import (
     SlipSystem,
     SlipSystemFamily,

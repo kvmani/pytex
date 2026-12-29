@@ -1,3 +1,5 @@
+"""Conversions between PyTex phases, planes and directions and orix ``Phase`` and ``Miller``."""
+
 from __future__ import annotations
 
 from typing import Any

@@ -1,3 +1,11 @@
+"""Versioned JSON contracts for the canonical data model.
+
+:func:`to_json_contract` and :func:`from_json_contract` serialize frames,
+symmetry, lattices, phases, orientations, patterns and other stable objects
+to JSON payloads that carry a schema id and version; reading one back
+re-runs every construction-time check, so a tampered payload is refused.
+"""
+
 from __future__ import annotations
 
 import json

@@ -16,12 +16,8 @@ from numpy.typing import ArrayLike
 from pytex.core._arrays import as_float_array, normalize_vector, normalized_orientation_weights
 from pytex.core.frames import ReferenceFrame
 from pytex.core.lattice import Phase
-from pytex.core.orientation import (
-    OrientationSet,
-    quaternion_from_axis_angle,
-    quaternions_multiply,
-    specimen_direction_vector,
-)
+from pytex.core.orientation import OrientationSet, specimen_direction_vector
+from pytex.core.quaternions import quaternion_from_axis_angle, quaternions_multiply
 from pytex.core.symmetry import SymmetrySpec
 
 

@@ -21,8 +21,8 @@ from numpy.typing import ArrayLike
 from pytex.core.orientation import (
     OrientationSet,
     _reduced_pair_disorientation_angles_from_quaternions,
-    quaternions_multiply,
 )
+from pytex.core.quaternions import quaternions_multiply
 from pytex.core.symmetry import SymmetrySpec
 
 # Pairs whose relative quaternions are formed at once. Bounds the transient

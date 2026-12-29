@@ -61,6 +61,23 @@ class Equations:
     collected: list[ResultEquation] = field(default_factory=list)
 
     def add(self, *items: mm.Node | str, lead: str | None = None, note: str | None = None) -> str:
+        """Add a numbered equation and return its tag.
+
+        Parameters
+        ----------
+        *items : Node or str
+            The parts of the equation, joined by :func:`pytex.app.mathml.equation`.
+        lead : str, optional
+            A sentence shown before the equation.
+        note : str, optional
+            A sentence shown after it.
+
+        Returns
+        -------
+        str
+            The equation number, for a later lead to cite as ``f"Eq. ({tag})"``.
+        """
+
         self.count += 1
         tag = str(self.count)
         self.collected.append(
@@ -69,6 +86,12 @@ class Equations:
         return tag
 
     def take(self) -> tuple[ResultEquation, ...]:
+        """Hand over the equations added since the last call, and start a new batch.
+
+        Numbering continues across batches, so each stage gets its own equations
+        while the tags stay unique in the whole derivation.
+        """
+
         taken = tuple(self.collected)
         self.collected = []
         return taken

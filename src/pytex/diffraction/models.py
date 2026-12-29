@@ -1,3 +1,5 @@
+"""Diffraction geometry, kinematic spots and patterns, and pattern indexing."""
+
 from __future__ import annotations
 
 from dataclasses import dataclass, field

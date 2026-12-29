@@ -1,3 +1,5 @@
+"""Diffraction physics: scattering factors, structure factors, reflection conditions, LP factor."""
+
 from __future__ import annotations
 
 from dataclasses import dataclass, field

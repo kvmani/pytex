@@ -22,6 +22,13 @@ downstream analyses depend on them.
   `docs/development/public_api_snapshot.json` survives refactoring.
 - `SECURITY.md`, `CODE_OF_CONDUCT.md` and optional local pre-commit hooks
   (`.pre-commit-config.yaml`, using the installed tools only).
+- Every public module, class, method and function of the library has a
+  docstring (2,720 of 2,720 public definitions, from 95.6%), and ruff now
+  enforces it for `src/` (`D100`-`D104`; tests and scripts are exempt).
+- `pytex.core.quaternions`: the quaternion algebra (Hamilton products,
+  matrix, axis-angle and Rodrigues conversions) in a module of its own. The
+  functions are the same objects as before and stay importable from
+  `pytex.core.orientation`.
 - Point-group settings. `SymmetrySpec.setting_rotation` states where a group's
   symmetry elements lie relative to the crystal axes, and the setting symbols of
   International Tables name them: `121`, `1m1`, `12/m1` (b unique), `211`,

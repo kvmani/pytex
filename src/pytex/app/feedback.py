@@ -221,6 +221,7 @@ class FeedbackReceipt:
     delivery_detail: str
 
     def to_json(self) -> dict[str, Any]:
+        """The receipt as a JSON-ready dictionary of its four fields."""
         return asdict(self)
 
 

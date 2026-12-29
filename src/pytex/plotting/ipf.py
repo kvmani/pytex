@@ -1,3 +1,5 @@
+"""Inverse-pole-figure colouring and its colour key."""
+
 from __future__ import annotations
 
 from dataclasses import dataclass, field

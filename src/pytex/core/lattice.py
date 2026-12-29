@@ -1,3 +1,9 @@
+"""Lattices, bases, metric tensors, unit cells, phases, and crystal directions and planes.
+
+The reciprocal basis follows the crystallographic convention
+``a_i . a*_j = delta_ij`` without ``2 pi``, so ``|g_hkl| = 1 / d_hkl``.
+"""
+
 from __future__ import annotations
 
 import warnings

@@ -472,6 +472,19 @@ def point_group_setting_symbols(symbol: str) -> tuple[str, ...]:
 
 
 def normalize_point_group_symbol(symbol: str) -> str:
+    """The canonical Hermann-Mauguin symbol of any accepted point-group name.
+
+    Spaces and letter case are ignored, Schoenflies names (``"Oh"``, ``"D6h"``)
+    and setting symbols (``"-4m2"``, ``"12/m1"``) are accepted, and the canonical
+    symbol of the group is returned (``"m-3m"``, ``"6/mmm"``, ``"-42m"``,
+    ``"2/m"``). The setting itself is read with :func:`point_group_setting`.
+
+    Raises
+    ------
+    ValueError
+        For an unknown symbol; the message lists the supported ones.
+    """
+
     normalized = symbol.replace(" ", "").lower()
     resolved = _symbol_aliases().get(normalized)
     if resolved is None:
@@ -484,18 +497,37 @@ def normalize_point_group_symbol(symbol: str) -> str:
 
 
 def all_point_group_symbols() -> tuple[str, ...]:
+    """The canonical symbols of the 32 crystallographic point groups.
+
+    In the order of International Tables Vol. A, Table 10.1.2.2: triclinic,
+    monoclinic, orthorhombic, tetragonal, trigonal, hexagonal, cubic.
+    """
+
     return tuple(_definition_table())
 
 
 def proper_subgroup_symbol_for(symbol: str) -> str:
+    """The rotation subgroup of a point group, by its canonical symbol.
+
+    The group of proper operations, which acts on orientations: ``"m-3m"`` gives
+    ``"432"``, ``"-3m"`` gives ``"32"``, ``"mm2"`` gives ``"2"``.
+    """
+
     return _definition_table()[normalize_point_group_symbol(symbol)].proper_subgroup
 
 
 def laue_class_symbol_for(symbol: str) -> str:
+    """The Laue class of a point group: the group with an inversion centre added.
+
+    Diffraction intensities (Friedel's law) and pole figures have the Laue
+    symmetry: ``"-43m"`` gives ``"m-3m"``, ``"6mm"`` gives ``"6/mmm"``.
+    """
+
     return _definition_table()[normalize_point_group_symbol(symbol)].laue_class
 
 
 def laue_class_symbols() -> tuple[str, ...]:
+    """The 11 Laue classes, each once, in International Tables order."""
     return tuple(dict.fromkeys(entry.laue_class for entry in _definition_table().values()))
 
 

@@ -1,3 +1,5 @@
+"""Stereograms: Wulff nets, crystal directions and planes, symmetry elements and OR pairs."""
+
 from __future__ import annotations
 
 from collections.abc import Sequence
@@ -145,6 +147,22 @@ def build_wulff_net_figure_spec(
     style_path: str | None = None,
     style_overrides: dict[str, Any] | None = None,
 ) -> FigureSpec2D:
+    """A Wulff net: great and small circles at regular intervals on a projection.
+
+    The reference grid for reading angles off a stereogram.
+
+    Parameters
+    ----------
+    method : {"stereographic", "equal_area"}
+        The projection; a Wulff net is stereographic, the equal-area grid is
+        the Schmidt net.
+    title : str, optional
+        Defaults to ``"Wulff Net"``.
+    theme, style_path, style_overrides
+        The plotting theme (``"journal"`` by default), an optional style file and
+        individual overrides, resolved by :mod:`pytex.plotting.styles`.
+    """
+
     _, spherical_style = _style_bundle(
         theme=theme,
         style_path=style_path,
@@ -178,6 +196,34 @@ def build_crystal_direction_figure_spec(
     style_path: str | None = None,
     style_overrides: dict[str, Any] | None = None,
 ) -> FigureSpec2D:
+    """A stereogram of crystal directions, each as a labelled pole.
+
+    Directions are projected along their Cartesian unit vectors in the crystal
+    frame, with antipodal folding onto the upper hemisphere.
+
+    Parameters
+    ----------
+    directions : CrystalDirection or sequence of CrystalDirection
+        The directions to plot.
+    labels : sequence, optional
+        One per direction: text, indices to format, or ``None`` for the
+        direction's own indices.
+    method : {"stereographic", "equal_area"}
+        The projection.
+    include_wulff_net : bool
+        Draw the Wulff net underneath (default).
+    title : str, optional
+        The panel title.
+    theme, style_path, style_overrides
+        The plotting theme (``"journal"`` by default), an optional style file and
+        individual overrides, resolved by :mod:`pytex.plotting.styles`.
+
+    Raises
+    ------
+    ValueError
+        When the number of labels differs from the number of directions.
+    """
+
     direction_items = _as_tuple(directions)
     label_items = tuple(labels) if labels is not None else (None,) * len(direction_items)
     if len(label_items) != len(direction_items):
@@ -256,6 +302,34 @@ def build_crystal_plane_figure_spec(
     style_path: str | None = None,
     style_overrides: dict[str, Any] | None = None,
 ) -> FigureSpec2D:
+    """A stereogram of crystal planes, as poles, great-circle traces or both.
+
+    Parameters
+    ----------
+    planes : CrystalPlane or sequence of CrystalPlane
+        The planes to plot.
+    labels : sequence, optional
+        One per plane: text, indices to format, or ``None`` for the plane's own
+        indices.
+    method : {"stereographic", "equal_area"}
+        The projection.
+    render : {"trace", "pole", "both"}
+        Draw each plane as its great-circle trace (default), its normal's pole,
+        or both.
+    include_wulff_net : bool
+        Draw the Wulff net underneath (default).
+    title : str, optional
+        The panel title.
+    theme, style_path, style_overrides
+        The plotting theme (``"journal"`` by default), an optional style file and
+        individual overrides, resolved by :mod:`pytex.plotting.styles`.
+
+    Raises
+    ------
+    ValueError
+        For an unknown ``render`` or a label count that differs from the planes.
+    """
+
     if render not in {"pole", "trace", "both"}:
         raise ValueError("render must be one of 'pole', 'trace', or 'both'.")
     plane_items = _as_tuple(planes)
@@ -538,6 +612,29 @@ def build_symmetry_elements_figure_spec(
     style_path: str | None = None,
     style_overrides: dict[str, Any] | None = None,
 ) -> FigureSpec2D:
+    """A stereogram of the rotation axes of a symmetry, one symbol per axis.
+
+    Axes are grouped by order (2, 3, 4, 6), each order with its own colour and
+    marker size from the style; ``annotate_axes`` writes the order beside each
+    axis. The axes follow the symmetry's setting.
+
+    Parameters
+    ----------
+    symmetry : SymmetrySpec
+        The symmetry whose rotation axes are drawn.
+    method : {"stereographic", "equal_area"}
+        The projection.
+    include_wulff_net : bool
+        Draw the Wulff net underneath (default).
+    annotate_axes : bool
+        Label each axis with its order.
+    title : str, optional
+        The panel title.
+    theme, style_path, style_overrides
+        The plotting theme (``"journal"`` by default), an optional style file and
+        individual overrides, resolved by :mod:`pytex.plotting.styles`.
+    """
+
     common, spherical_style = _style_bundle(
         theme=theme,
         style_path=style_path,
@@ -614,6 +711,7 @@ def plot_wulff_net(
     style_overrides: dict[str, Any] | None = None,
     ax: Any | None = None,
 ) -> Any:
+    """Render :func:`build_wulff_net_figure_spec`; returns the matplotlib figure."""
     return render_figure_spec(
         build_wulff_net_figure_spec(
             method=method,
@@ -638,6 +736,7 @@ def plot_crystal_directions(
     style_overrides: dict[str, Any] | None = None,
     ax: Any | None = None,
 ) -> Any:
+    """Render :func:`build_crystal_direction_figure_spec`; returns the matplotlib figure."""
     return render_figure_spec(
         build_crystal_direction_figure_spec(
             directions,
@@ -666,6 +765,7 @@ def plot_crystal_planes(
     style_overrides: dict[str, Any] | None = None,
     ax: Any | None = None,
 ) -> Any:
+    """Render :func:`build_crystal_plane_figure_spec`; returns the matplotlib figure."""
     return render_figure_spec(
         build_crystal_plane_figure_spec(
             planes,
@@ -694,6 +794,7 @@ def plot_symmetry_elements(
     style_overrides: dict[str, Any] | None = None,
     ax: Any | None = None,
 ) -> Any:
+    """Render :func:`build_symmetry_elements_figure_spec`; returns the matplotlib figure."""
     return render_figure_spec(
         build_symmetry_elements_figure_spec(
             symmetry,

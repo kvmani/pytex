@@ -24,6 +24,44 @@ Baseline (2026-12-29; `python scripts/quality_metrics.py`, coverage at `0415246`
 - 1 property-test file;
 - full suite about 54 minutes.
 
+### Q5.1 every public definition documented; ruff D100-D104 enforced (2026-12-29, Claude; done)
+
+- Docstrings for the 119 undocumented public definitions the metric listed, in 21 modules:
+  - the array and quaternion primitives;
+  - the point-group helpers and parameter coercion;
+  - the parent-scoring result and scan-file results;
+  - the diffraction tables and solutions, the kernel parameters;
+  - the figure-specification layers, builders and renderers.
+- Each docstring was written from the code, and its factual claims were checked by running the
+  code. Examples: symbol normalization, Laue and proper subgroups, label formats such as
+  `[110]` versus `[1 -1 0]`, and the closed form of the de la Vallee Poussin `kappa`. Two first
+  drafts were wrong and corrected before commit: `is_conclusive` compares only the
+  highest-ranked competitor, and plain labels drop spaces for single digits. An equation number
+  I could not verify was removed instead of guessed.
+- Module docstrings for the 41 modules and 8 packages that had none (D100, D104). Their claims
+  were checked too, for example that importing `pytex.plotting`, the kikuchipy adapter and the
+  orix adapter loads none of matplotlib, kikuchipy or orix.
+- `pyproject.toml` enforces ruff D100-D104 for `src/`; `"!src/**"` exempts tests, scripts and
+  worked examples. D105 (magic methods) and D107 (`__init__`) are left to the class docstring,
+  numpydoc style. Underscore modules are private to ruff, so the metric's ratchet covers them.
+- The module-size ratchet refused the change, because the docstrings grew `core/orientation.py`
+  past its ceiling plus the 50-line allowance. Ceilings are not raised, so the quaternion algebra
+  (12 functions) moved to the new public module `pytex.core.quaternions`. This starts Q4.2;
+  `orientation.py` went from 4,194 to 3,867 lines. The functions are the same objects and stay
+  importable from `pytex.core.orientation`. The 12 library modules that imported them now import
+  from `quaternions`, because mypy does not treat a plain import as a re-export. The API
+  reference lists the new module.
+- Metrics: docstrings 95.62% to 100.0% (2,720 of 2,720); baseline lowered to no gaps.
+- Evidence:
+  - the 172 unit test files that touch orientations, quaternions, batches, representations,
+    transformations, CSL, fibres, parents, orix, texture, EBSD, rotation, symmetry or variants,
+    plus integration and parity: 6,492 passed, 13 skipped, in 19.7 min;
+  - docstring-reading tests, plotting, CLI, app manifest, CI policy and integrity: 4,343 passed,
+    6 skipped (the one failure was the module-size ratchet, which led to the move);
+  - ratchets, documentation policy and public-API docstrings after the move: 3,212 passed;
+  - Sphinx `--max-warnings 0`: 0 warnings, both before and after the module docstrings;
+  - ruff, mypy (215 files) and integrity clean.
+
 ### Q2.2 symmetry property tests in every setting (2026-12-29, Claude; done)
 
 - New `tests/unit/test_symmetry_properties.py`: Hypothesis laws over all 32 groups and every setting

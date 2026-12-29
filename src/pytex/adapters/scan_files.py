@@ -105,6 +105,25 @@ def _readonly_float(values: np.ndarray) -> np.ndarray:
 
 @dataclass(frozen=True, slots=True)
 class EBSDScanFileResult:
+    """What a scan-file reader returns: the normalized dataset and the extras.
+
+    The readers (:func:`read_ang`, :func:`read_ctf`, :func:`read_oh5` for EDAX
+    HDF5, and :func:`read_scan`, which picks one by extension) turn a vendor
+    file into a :class:`NormalizedEBSDDataset` whose crystal map and manifest
+    follow PyTex conventions. Columns that are not part of the
+    crystal map (image quality, confidence index, band contrast, fit and the
+    like) are kept in ``properties`` with one value per map point, and the text
+    header is kept verbatim in ``header_metadata`` for provenance.
+
+    Attributes
+    ----------
+    dataset : NormalizedEBSDDataset
+        The crystal map and its manifest.
+    properties : Mapping[str, numpy.ndarray]
+        Per-point scalar channels by their file column name, read-only.
+    header_metadata : Mapping[str, str]
+        Header keys and values as written in the file.
+    """
     dataset: NormalizedEBSDDataset
     properties: Mapping[str, np.ndarray] = field(default_factory=dict)
     header_metadata: Mapping[str, str] = field(default_factory=dict)
@@ -138,10 +157,12 @@ class EBSDScanFileResult:
 
     @property
     def crystal_map(self) -> Any:
+        """The crystal map of the dataset, a shortcut for ``dataset.crystal_map``."""
         return self.dataset.crystal_map
 
     @property
     def manifest(self) -> Any:
+        """The dataset manifest, a shortcut for ``dataset.manifest``."""
         return self.dataset.manifest
 
 

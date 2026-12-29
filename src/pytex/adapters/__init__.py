@@ -1,3 +1,12 @@
+"""Adapters between PyTex and external tools and file formats.
+
+Readers for vendor files (EBSD scans, LaboTex and XRDML pole figures),
+conversions to and from orix, kikuchipy and PyEBSDIndex, and the
+machine-readable manifests that record a workflow crossing a tool boundary.
+External semantics stop here: everything returned is a PyTex object with
+explicit frames and symmetry.
+"""
+
 from pytex.adapters.abtem import (
     from_ase_atoms,
     is_abtem_available,

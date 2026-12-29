@@ -77,6 +77,10 @@ support objects that are imported elsewhere in the library.
 ```
 
 ```{eval-rst}
+.. automodule:: pytex.core.quaternions
+```
+
+```{eval-rst}
 .. automodule:: pytex.core.orientation_geometry
 ```
 

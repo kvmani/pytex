@@ -1,3 +1,9 @@
+"""Conversions between PyTex and orix symmetry, rotations, orientations and Miller objects.
+
+orix is optional and imported only when a conversion is called. Frames and
+the full point group, with its setting, are carried across explicitly.
+"""
+
 from __future__ import annotations
 
 from typing import Any, Literal
@@ -9,13 +15,9 @@ from pytex.core.batches import RotationSet
 from pytex.core.conventions import BasisKind
 from pytex.core.frames import ReferenceFrame
 from pytex.core.lattice import CrystalDirection, CrystalPlane, MillerIndex, Phase
-from pytex.core.orientation import (
-    Orientation,
-    OrientationSet,
-    Rotation,
-    matrices_to_quaternions,
-)
+from pytex.core.orientation import Orientation, OrientationSet, Rotation
 from pytex.core.provenance import ProvenanceRecord
+from pytex.core.quaternions import matrices_to_quaternions
 from pytex.core.symmetry import SymmetrySpec, _same_operator_set
 
 # Element-wise tolerance for matching orix operations against PyTex ones. Both

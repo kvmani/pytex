@@ -1,3 +1,5 @@
+"""The repository's phase-fixture catalog (``fixtures/phases/catalog.json``) and its loaders."""
+
 from __future__ import annotations
 
 import json

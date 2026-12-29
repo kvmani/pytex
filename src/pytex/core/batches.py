@@ -1,3 +1,5 @@
+"""Batches of vectors, Euler angles, quaternions and rotations with their frames and conventions."""
+
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -317,7 +319,8 @@ class RotationSet:
         angles cannot be interpreted under the wrong convention.
         """
 
-        from pytex.core.orientation import _euler_axes_for_convention, quaternions_multiply
+        from pytex.core.orientation import _euler_axes_for_convention
+        from pytex.core.quaternions import quaternions_multiply
 
         # Vectorized form of Rotation.from_euler: the product of the three
         # elementary axis quaternions, evaluated for every row at once. The
@@ -349,7 +352,7 @@ class RotationSet:
         Angles are in radians; axes need not be normalized.
         """
 
-        from pytex.core.orientation import quaternions_from_axes_angles
+        from pytex.core.quaternions import quaternions_from_axes_angles
 
         return cls(
             quaternions=quaternions_from_axes_angles(axes, angles_rad),
@@ -371,7 +374,7 @@ class RotationSet:
         rotation angle of ``pi``.
         """
 
-        from pytex.core.orientation import quaternions_from_rodrigues
+        from pytex.core.quaternions import quaternions_from_rodrigues
 
         return cls(
             quaternions=quaternions_from_rodrigues(rodrigues, frank=frank),
@@ -390,7 +393,7 @@ class RotationSet:
         Each matrix must be proper orthogonal.
         """
 
-        from pytex.core.orientation import matrices_to_quaternions
+        from pytex.core.quaternions import matrices_to_quaternions
 
         return cls(quaternions=matrices_to_quaternions(matrices), provenance=provenance)
 
@@ -404,7 +407,7 @@ class RotationSet:
         """``(n, 3, 3)`` rotation matrices, in the active convention ``v' = R v``.
         """
 
-        from pytex.core.orientation import quaternions_to_matrices
+        from pytex.core.quaternions import quaternions_to_matrices
 
         return quaternions_to_matrices(self.quaternions)
 
@@ -450,7 +453,7 @@ class RotationSet:
             ``(n, 3)`` unit axes and ``(n,)`` angles in radians, in ``[0, pi]``.
         """
 
-        from pytex.core.orientation import quaternions_to_axes_angles
+        from pytex.core.quaternions import quaternions_to_axes_angles
 
         return quaternions_to_axes_angles(self.quaternions)
 
@@ -462,7 +465,7 @@ class RotationSet:
         and so stays exactly invertible at a rotation angle of ``pi``.
         """
 
-        from pytex.core.orientation import quaternions_to_rodrigues
+        from pytex.core.quaternions import quaternions_to_rodrigues
 
         return quaternions_to_rodrigues(self.quaternions, frank=frank)
 

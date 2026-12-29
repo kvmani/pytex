@@ -1,3 +1,5 @@
+"""Plots of direction-dependent elastic properties, such as the Young's modulus surface."""
+
 from __future__ import annotations
 
 from typing import Any

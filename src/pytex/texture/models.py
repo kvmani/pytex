@@ -1,3 +1,5 @@
+"""Pole figures, inverse pole figures and kernel ODFs, with ODF sections and inversion reports."""
+
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
@@ -1879,7 +1881,7 @@ def _symmetric_support_copies(
 ) -> np.ndarray:
     """``(copies, n, 4)`` quaternions of ``t g_i s`` for every ``t`` and ``s``."""
 
-    from pytex.core.orientation import matrices_to_quaternions
+    from pytex.core.quaternions import matrices_to_quaternions
 
     return np.stack(
         [

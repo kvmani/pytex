@@ -113,6 +113,19 @@ def _element(symbol: str) -> Any:
 
 
 def normalize_species_symbol(species: str) -> str:
+    """The element symbol at the start of a species label.
+
+    Site labels and species strings from CIF and structure files carry an
+    oxidation state or a site number after the element (``"Fe3+"``, ``"O2-"``,
+    ``"Ni1"``); scattering factors and atomic data are looked up by the element
+    alone. ``"Fe3+"`` gives ``"Fe"``.
+
+    Raises
+    ------
+    ValueError
+        When the label does not start with a capitalized element symbol.
+    """
+
     match = re.match(r"([A-Z][a-z]?)", species.strip())
     if match is None:
         raise ValueError(f"Could not parse element symbol from species {species!r}.")

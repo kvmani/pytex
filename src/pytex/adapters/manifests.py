@@ -1,3 +1,11 @@
+"""Workflow manifests: experiment, benchmark, validation, workflow-result and transformation.
+
+Each manifest is a frozen dataclass with a JSON schema under
+``schemas/``; the ``validate_*``, ``read_*`` and ``write_*`` functions check a
+payload against its schema so that a record crossing a tool boundary is
+machine-checkable.
+"""
+
 from __future__ import annotations
 
 import json

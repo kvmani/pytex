@@ -1,3 +1,5 @@
+"""Plots of powder XRD patterns, SAED patterns and Kikuchi patterns."""
+
 from __future__ import annotations
 
 import re

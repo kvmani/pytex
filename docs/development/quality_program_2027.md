@@ -112,14 +112,14 @@ may take any open WP.
 | Q3.5 | Complexity: `adapters` (`read_oh5`, `read_ctf` and others) | `src/pytex/adapters/*` | Q0 | Codex | open |
 | Q3.6 | Complexity: the rest (`core`, `texture`), then the McCabe 10–15 band | as listed in the baseline | Q3.1–Q3.5 | either | open |
 | Q4.1 | Split `core/transformation.py` (4,938 lines) | `core/transformation*` | Q0 | Claude | open |
-| Q4.2 | Split `core/orientation.py` (4,194) | `core/orientation*` | Q0 | Claude | open |
+| Q4.2 | Split `core/orientation.py` (4,194; 3,867 after Q5.1 moved the quaternion algebra to `core/quaternions.py`) | `core/orientation*`, `core/quaternions.py` | Q0 | Claude | open |
 | Q4.3 | Split `ebsd/models.py` (4,033; 3,754 after Q3.1 moved the topology helpers to `ebsd/_map_topology.py`) | `ebsd/models*`, `ebsd/_*` | Q3.1 | Claude | open |
 | Q4.4 | Split `app/services/xrd.py` (4,614) and `xrd_stress.py` | `app/services/xrd*` | Q3.4 | Codex | open |
 | Q4.5 | Split `app/services/tem.py` (4,139) and `tem_hrem.py` | `app/services/tem*` | Q0 | Codex | open |
 | Q4.6 | Split `app/services/variants.py` (3,570) | `app/services/variants*` | Q0 | Claude | open |
 | Q4.7 | Split `diffraction/xrd_residual_stress.py` (3,062) and `xrd_lattice_parameter.py` | those modules | Q3.2 | Codex | open |
 | Q4.8 | The remaining modules above 2,000 lines (`texture/models.py`, `diffraction/models.py`, `contracts.py`, `plotting/crystal3d.py`, `app/services/{calculator,ebsd,crystal}.py`) | those modules | Q4.1–Q4.7 | either | open |
-| Q5.1 | Docstrings: the 122 undocumented public definitions (baseline list), then ruff `D1` enforced | docstrings only | Q0 | Claude | claimed by Claude 2026-12-29 |
+| Q5.1 | Docstrings: the 122 undocumented public definitions (baseline list), then ruff `D1` enforced | docstrings only | Q0 | Claude | done (commit tagged `[Q5.1]`; D100-D104 enforced, D105/D107 left to class docstrings) |
 | Q5.2 | Docstring contract: purpose, when to use, inputs, outputs and an example on every stable surface; numpydoc validation | docstrings only | Q5.1 | either | open |
 | Q6.1 | Typing: audit the 22 `type: ignore` (code and reason each), shrink `Any` in public signatures | as needed | Q0 | Codex | open |
 | Q6.2 | Typing: enable mypy `type-arg` per subpackage, starting with `core` (`NDArray[np.float64]`) | as needed | Q6.1 | Codex | open |
@@ -159,6 +159,7 @@ Update after each finished WP with the script's output.
 | 2026-12-29 | Q1.1, Q1.2 | 37 | 93 | 17 | 95.62% | 22 | 2 | `cli.py` 61% to 99%, `core/batches.py` 63% to 100% (own tests) |
 | 2026-12-29 | Q3.1 | 35 | 93 | 17 | 95.62% | 22 | 2 | (refactor; highest complexity 46 to 29) |
 | 2026-12-29 | Q2.2 | 35 | 93 | 17 | 95.62% | 22 | 3 | (property tests; found one sector-membership defect) |
+| 2026-12-29 | Q5.1 | 35 | 93 | 17 | 100.0% | 22 | 3 | (documentation; ruff D100-D104 enforced) |
 
 ## Owner decisions and actions
 

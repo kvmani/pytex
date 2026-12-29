@@ -18,6 +18,12 @@ def _validate_shape(array: np.ndarray, shape: tuple[int | None, ...]) -> None:
 
 
 def freeze_array(array: np.ndarray) -> np.ndarray:
+    """Mark ``array`` read-only in place and return it.
+
+    Stored arrays of the canonical data model are immutable, so a value object
+    cannot be changed behind the back of something that validated it.
+    """
+
     array.setflags(write=False)
     return array
 
@@ -27,6 +33,26 @@ def as_float_array(
     *,
     shape: tuple[int | None, ...] | None = None,
 ) -> FloatArray:
+    """A contiguous, read-only ``float64`` copy of ``values``.
+
+    Parameters
+    ----------
+    values : ArrayLike
+        Anything numpy can convert.
+    shape : tuple of int or None, optional
+        Required shape; ``None`` in a position accepts any length there.
+
+    Returns
+    -------
+    numpy.ndarray
+        The converted array, frozen with :func:`freeze_array`.
+
+    Raises
+    ------
+    ValueError
+        When the number of dimensions or a fixed length differs from ``shape``.
+    """
+
     array = np.ascontiguousarray(np.asarray(values, dtype=np.float64))
     if shape is not None:
         _validate_shape(array, shape)
@@ -38,6 +64,12 @@ def as_int_array(
     *,
     shape: tuple[int | None, ...] | None = None,
 ) -> IntArray:
+    """A contiguous, read-only ``int64`` copy of ``values``.
+
+    The integer counterpart of :func:`as_float_array`, with the same ``shape``
+    check; used for phase IDs, indices and Miller indices.
+    """
+
     array = np.ascontiguousarray(np.asarray(values, dtype=np.int64))
     if shape is not None:
         _validate_shape(array, shape)
@@ -64,10 +96,20 @@ def grain_adjacency(values: ArrayLike, grain_count: int) -> IntArray:
 
 
 def as_str_tuple(values: Iterable[str]) -> tuple[str, ...]:
+    """``values`` as a tuple of strings, so a stored sequence is immutable."""
     return tuple(str(value) for value in values)
 
 
 def normalize_vector(vector: ArrayLike) -> FloatArray:
+    """The unit vector along a nonzero 3-vector.
+
+    Raises
+    ------
+    ValueError
+        When ``vector`` is not of shape ``(3,)`` or its norm is zero to numpy's
+        default tolerance.
+    """
+
     array = as_float_array(vector, shape=(3,))
     norm = float(np.linalg.norm(array))
     if np.isclose(norm, 0.0):
@@ -76,6 +118,13 @@ def normalize_vector(vector: ArrayLike) -> FloatArray:
 
 
 def normalize_vectors(vectors: ArrayLike) -> FloatArray:
+    """Every row of an ``(n, 3)`` array scaled to unit length.
+
+    The batch form of :func:`normalize_vector`; raises ``ValueError`` when any
+    row is a zero vector. Use :func:`unit_vectors` instead where a value that is
+    already unit must come back bit-for-bit unchanged.
+    """
+
     array = as_float_array(vectors, shape=(None, 3))
     norms = np.linalg.norm(array, axis=1)
     if np.any(np.isclose(norms, 0.0)):
@@ -101,6 +150,12 @@ def unit_vectors(vectors: ArrayLike) -> FloatArray:
 
 
 def normalize_quaternion(quaternion: ArrayLike) -> FloatArray:
+    """The unit quaternion along a nonzero ``(w, x, y, z)`` 4-vector.
+
+    The sign is kept: ``q`` and ``-q`` are the same rotation, and choosing one is
+    the caller's decision. Raises ``ValueError`` for a zero quaternion.
+    """
+
     array = as_float_array(quaternion, shape=(4,))
     norm = float(np.linalg.norm(array))
     if np.isclose(norm, 0.0):
@@ -109,6 +164,12 @@ def normalize_quaternion(quaternion: ArrayLike) -> FloatArray:
 
 
 def normalize_quaternions(quaternions: ArrayLike) -> FloatArray:
+    """Every row of an ``(n, 4)`` quaternion array scaled to unit norm.
+
+    The batch form of :func:`normalize_quaternion`; raises ``ValueError`` when any
+    row is zero.
+    """
+
     array = as_float_array(quaternions, shape=(None, 4))
     norms = np.linalg.norm(array, axis=1)
     if np.any(np.isclose(norms, 0.0)):
@@ -117,6 +178,13 @@ def normalize_quaternions(quaternions: ArrayLike) -> FloatArray:
 
 
 def is_rotation_matrix(matrix: ArrayLike, *, atol: float = 1e-8) -> bool:
+    """Whether ``matrix`` is a finite proper rotation: ``R^T R = I`` and ``det R = +1``.
+
+    Both conditions are tested to the absolute tolerance ``atol``. A reflection
+    or rotoinversion (``det R = -1``) is not a rotation here; improper symmetry
+    operations are kept separately as point-group operators.
+    """
+
     array = np.asarray(matrix, dtype=np.float64)
     if array.shape != (3, 3) or not np.all(np.isfinite(array)):
         return False

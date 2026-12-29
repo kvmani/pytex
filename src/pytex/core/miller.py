@@ -1,3 +1,5 @@
+"""Miller and Miller-Bravais indices: planes, directions, families, and the angles between them."""
+
 from __future__ import annotations
 
 from dataclasses import dataclass

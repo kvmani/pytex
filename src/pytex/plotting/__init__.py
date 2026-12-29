@@ -1,3 +1,10 @@
+"""Publication figures: stereograms, pole and inverse pole figures, ODFs, maps and patterns.
+
+Builders return figure specifications that can be inspected or composed;
+``plot_*`` functions render them with matplotlib, which is imported only
+when a figure is drawn.
+"""
+
 from pytex.plotting._render import save_documentation_figure_svg
 from pytex.plotting.colormaps import (
     OKABE_ITO_COLORS,

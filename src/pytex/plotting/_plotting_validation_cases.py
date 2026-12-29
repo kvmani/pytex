@@ -53,6 +53,20 @@ def _fixture_phase(fixture_id: str) -> Any:
 
 
 def build_plotting_validation_figures() -> dict[str, Any]:
+    """Build the reference figures the structural plotting checks inspect.
+
+    One figure per plotting family, from the ``ni_fcc`` and ``zr_hcp`` fixture
+    phases with fixed inputs and themes: an XRD pattern, a SAED pattern, a
+    Kikuchi pattern, a crystal structure, an inverse pole figure, stereograms of
+    directions and planes, and the symmetry elements of ``m-3m``.
+
+    Returns
+    -------
+    dict
+        Matplotlib figures by case name (``"xrd_ni_fcc_journal"``, ...). The
+        caller closes them.
+    """
+
     ni_fcc = _fixture_phase("ni_fcc")
     zr_hcp = _fixture_phase("zr_hcp")
     specimen = _make_specimen_frame()

@@ -245,6 +245,11 @@ class AnnotationResult:
 
 
 def as_float_array_2d(values: Any, *, rows: int) -> np.ndarray:
+    """``values`` as a contiguous ``(rows, 2)`` float array of spot positions.
+
+    Empty input gives a ``(0, 2)`` array; any other shape raises ``ValueError``.
+    """
+
     array = np.asarray(values, dtype=np.float64)
     if array.size == 0:
         return np.zeros((0, 2), dtype=np.float64)

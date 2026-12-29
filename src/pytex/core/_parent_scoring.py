@@ -125,6 +125,31 @@ def _predicted_child_matrices(
 
 @dataclass(frozen=True, slots=True)
 class ParentReconstructionResult:
+    """Scores of candidate parent orientations against observed children.
+
+    Returned by :func:`score_parent_orientations`. For every candidate parent
+    the variants of the orientation relationship predict child orientations;
+    ``scores_rad`` holds, per candidate, the ``reduction`` (mean, median or
+    maximum) of the angles between those predictions and the observed children,
+    taken as disorientations under the child symmetry when ``symmetry_aware``.
+    A smaller score is a better parent.
+
+    Attributes
+    ----------
+    record : PhaseTransformationRecord
+        The orientation relationship and the observed child orientations.
+    candidate_parents : OrientationSet
+        The parent hypotheses that were scored, in input order.
+    scores_rad : numpy.ndarray
+        One score per candidate, radians, read-only.
+    reduction : {"mean", "median", "max"}
+        How the per-child residuals were combined.
+    symmetry_aware : bool
+        Whether residuals are disorientations (``True``) or raw misorientation
+        angles.
+    provenance : ProvenanceRecord, optional
+        Carried onto orientations materialized from the result.
+    """
     record: PhaseTransformationRecord
     candidate_parents: OrientationSet
     scores_rad: np.ndarray
@@ -144,26 +169,48 @@ class ParentReconstructionResult:
 
     @property
     def scores_deg(self) -> np.ndarray:
+        """The candidate scores in degrees, read-only."""
         values = np.asarray(np.rad2deg(self.scores_rad), dtype=np.float64)
         values.setflags(write=False)
         return values
 
     @property
     def best_index(self) -> int:
+        """Index of the candidate with the smallest score (the first on a tie)."""
         return int(np.argmin(self.scores_rad))
 
     @property
     def best_score_rad(self) -> float:
+        """The smallest candidate score, radians."""
         return float(self.scores_rad[self.best_index])
 
     @property
     def best_score_deg(self) -> float:
+        """The smallest candidate score, degrees."""
         return float(np.rad2deg(self.best_score_rad))
 
     def best_parent_orientation(self) -> Orientation:
+        """The best-scoring candidate parent orientation."""
         return self.candidate_parents[self.best_index]
 
     def predicted_child_orientations(self, *, index: int | None = None) -> OrientationSet:
+        """The child orientations a candidate parent predicts, one per variant.
+
+        Applies every variant of the orientation relationship to the candidate
+        (``C = P V^T`` in the crystal-to-specimen convention), so the predictions can
+        be compared with or plotted beside the observed children.
+
+        Parameters
+        ----------
+        index : int, optional
+            The candidate to expand; the best-scoring one by default.
+
+        Returns
+        -------
+        OrientationSet
+            In the child frames, symmetry and phase of the record.
+        """
+
         candidate_index = self.best_index if index is None else int(index)
         candidate_matrix = self.candidate_parents.as_matrices()[
             candidate_index : candidate_index + 1

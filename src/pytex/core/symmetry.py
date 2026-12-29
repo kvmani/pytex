@@ -1,3 +1,10 @@
+"""Crystal and specimen symmetry: :class:`SymmetrySpec` and its fundamental sector.
+
+A symmetry stores its proper rotations, the full point group and an
+explicit setting, so groups such as ``-4m2`` and ``-42m`` keep their
+orientation; the fundamental sector turns with the setting.
+"""
+
 from __future__ import annotations
 
 from dataclasses import dataclass, field

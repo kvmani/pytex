@@ -201,9 +201,15 @@ target-version = "py311"
 extend-exclude = ["docs/site/tutorials/notebooks/*.ipynb"]
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "B", "UP", "N", "RUF"]
+# D100-D104: every public module, package, class, method and function of the
+# library has a docstring (quality program Q5.1). Magic methods (D105) and
+# __init__ (D107) are documented in the class docstring, numpydoc style.
+select = ["E", "F", "I", "B", "UP", "N", "RUF", "D100", "D101", "D102", "D103", "D104"]
 
 [tool.ruff.lint.per-file-ignores]
+# The docstring rules are for the library. A test's name states what it checks,
+# and scripts and worked examples document themselves in their module text.
+"!src/**" = ["D100", "D101", "D102", "D103", "D104"]
 "scripts/generate_worked_examples.py" = ["E501"]
 "worked_examples/examples/*.py" = ["E501"]
 # Greek alpha and beta are the published names of the TEM holder tilt axes, so

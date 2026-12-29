@@ -1,3 +1,5 @@
+"""Euler-convention transforms, IPF sector boundaries and orientation fundamental regions."""
+
 from __future__ import annotations
 
 from dataclasses import dataclass

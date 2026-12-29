@@ -126,6 +126,10 @@ from pytex.core.orientation import (
     Rotation,
     _euler_axes_for_convention,
     _matrices_to_repeated_axis_euler,
+    specimen_direction_vector,
+)
+from pytex.core.provenance import ProvenanceRecord
+from pytex.core.quaternions import (
     matrices_to_quaternions,
     quaternions_from_axes_angles,
     quaternions_from_rodrigues,
@@ -133,9 +137,7 @@ from pytex.core.orientation import (
     quaternions_to_axes_angles,
     quaternions_to_matrices,
     quaternions_to_rodrigues,
-    specimen_direction_vector,
 )
-from pytex.core.provenance import ProvenanceRecord
 
 __all__ = [
     "CUBOCHORIC_CUBE_EDGE",

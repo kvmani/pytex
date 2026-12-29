@@ -1,3 +1,11 @@
+"""The canonical crystallographic data model.
+
+Reference frames and conventions, lattices and phases, Miller indices,
+symmetry, rotations and orientations, orientation relationships and their
+variants, acquisition geometry and provenance. Every other subpackage builds
+on these objects instead of defining its own frame or symmetry model.
+"""
+
 from pytex.core.acquisition import (
     AcquisitionGeometry,
     CalibrationRecord,

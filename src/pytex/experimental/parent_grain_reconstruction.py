@@ -20,14 +20,10 @@ from numpy.typing import ArrayLike
 
 from pytex.core._arrays import grain_adjacency
 from pytex.core.lattice import phases_semantically_match
-from pytex.core.orientation import (
-    OrientationSet,
-    Rotation,
-    _reduced_pair_disorientation_angles,
-    matrices_to_quaternions,
-)
+from pytex.core.orientation import OrientationSet, Rotation, _reduced_pair_disorientation_angles
 from pytex.core.point_groups import normalize_point_group_symbol
 from pytex.core.provenance import ProvenanceRecord
+from pytex.core.quaternions import matrices_to_quaternions
 from pytex.core.transformation import (
     OrientationRelationship,
     boundary_fingerprint_distances_deg,
@@ -99,18 +95,27 @@ class ParentGrainReconstructionResult:
 
     @property
     def parent_count(self) -> int:
+        """Number of reconstructed parent grains."""
         return int(self.cluster_sizes.size)
 
     @property
     def singleton_count(self) -> int:
+        """Number of parents that hold one child grain only.
+
+        A large share of singletons means the clustering found little evidence for
+        grouping children under a common parent.
+        """
+
         return int(np.count_nonzero(self.cluster_sizes == 1))
 
     @property
     def mean_deviation_deg(self) -> float:
+        """Mean over child grains of the deviation from their parent's prediction, degrees."""
         return float(np.mean(self.per_grain_deviation_deg))
 
     @property
     def max_deviation_deg(self) -> float:
+        """Largest deviation of a child grain from its parent's prediction, degrees."""
         return float(np.max(self.per_grain_deviation_deg))
 
     def describe(self) -> str:

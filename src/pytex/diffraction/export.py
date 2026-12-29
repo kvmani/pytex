@@ -106,6 +106,7 @@ class ReflectionTableRow:
 
     @property
     def detector_radius_mm(self) -> float:
+        """Distance of the spot from the pattern centre on the detector, mm."""
         return float(np.hypot(*self.detector_mm))
 
     @property
@@ -173,6 +174,11 @@ class ReflectionTable:
 
     @property
     def variant_indices(self) -> tuple[int, ...]:
+        """The variant numbers present in the rows, each once, in first-seen order.
+
+        Rows of the parent pattern carry no variant and are not counted.
+        """
+
         seen: list[int] = []
         for row in self.rows:
             if row.variant_index is not None and row.variant_index not in seen:
