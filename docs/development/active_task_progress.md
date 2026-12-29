@@ -45,6 +45,53 @@ Baseline (2026-12-29; `python scripts/quality_metrics.py`, coverage at `0415246`
 - Done when no module under `src/` exceeds 2,000 lines and the module-size ratchet's limit holds
   without a single per-module exception.
 
+### Q4.4 split `app/services/xrd.py` and `xrd_stress.py` (2026-12-29, Claude; done)
+
+- Layout: `xrd.py` goes from 3,603 lines to a 28-line facade over eight new private parts
+  (beside `_xrd_stages`, split out in Q3.4), and `xrd_stress.py` from 2,122 to a 26-line facade
+  over five:
+
+  | Part | Lines | Holds |
+  | --- | ---: | --- |
+  | `_xrd_scan` | 374 | the panel's citations; measured-scan upload, its demonstration stand-in, `PATTERN_FILE_SUFFIXES` |
+  | `_xrd_powder` | 316 | `xrd.powder_pattern` |
+  | `_xrd_refinement` | 564 | `xrd.background`, `xrd.rietveld` |
+  | `_xrd_size_strain` | 374 | `xrd.size_strain` |
+  | `_xrd_lattice` | 823 | `xrd.lattice_parameters` |
+  | `_xrd_identification_stages` | 421 | the staged report of a phase identification |
+  | `_xrd_identification` | 697 | `xrd.phase_identification` |
+  | `_xrd_examples` | 269 | the powder-XRD examples |
+  | `_xrd_stress_inputs` | 385 | citations, labels, measurement geometry, elastic constants, table columns |
+  | `_xrd_stress_stages` | 668 | the staged report and its uncertainty budget |
+  | `_xrd_stress_result` | 305 | the result and its plot data |
+  | `_xrd_stress_operation` | 774 | `xrd.residual_stress` |
+  | `_xrd_stress_examples` | 130 | the residual-stress examples |
+
+- Code moved verbatim: `xrd` 50 statements and `xrd_stress` 38, each found verbatim in exactly one
+  part; all 56 and 13 comment lines survive. No part uses a later one. Both facades import every
+  part. `xrd.PATTERN_FILE_SUFFIXES`, imported by `kearns_sections`, is re-exported. No source
+  module imports a private name from either service; two test files now import theirs from
+  `_xrd_scan` (`test_app_xrd_figures`, `test_app_xrd_lattice_report`). Both facades keep their
+  `__all__` (empty).
+- Tool: `split_module` now keeps the source's `__all__` exactly as declared, and re-exports as
+  `name as name` any public name that `__all__` leaves out (here `PATTERN_FILE_SUFFIXES`); before,
+  it rebuilt `__all__` from the public names, which would have widened `xrd`'s declared surface.
+  It also carries a file-level `# ruff: noqa: CODES` directive into each written file that ruff
+  still flags for one of those codes, and into no other: 10 of the 13 parts here. Both behaviours
+  are covered by the toy-service test (6 tests in `test_refactoring_tools.py`).
+- Evidence:
+  - registry snapshot, old tree (archive of `389f904`, identical to `d543db9` by the Q4.5
+    snapshot) against new, each in its own process: the manifest's SHA-256 is identical;
+    operations, examples and handlers in the same order; all 108 examples give identical results;
+  - workbench lane, one pytest per file, four at a time, on a frozen copy of the tree: every
+    `test_app_*.py` plus the CLI, integration, documentation-policy, ratchet, integrity,
+    release-metadata, refactoring-tool, class-atlas and manifest tests (56 files): 2,548 passed,
+    12 skipped, 0 failed, no warnings;
+  - `ruff`, `mypy src` (264 files), the integrity check, the API snapshot (no change) and the
+    class atlas (no change) pass; `module_lines` loses the `xrd.py` and `xrd_stress.py` entries.
+- Metrics: modules above 2,000 lines 11 to 9, above 3,000 lines 2 to 1; the largest is now
+  `diffraction/xrd_residual_stress.py` (3,062).
+
 ### Q4.5 split `app/services/tem.py` and `tem_hrem.py` (2026-12-29, Claude; done)
 
 - Layout: `tem.py` goes from 4,139 lines to a 46-line facade over eight private parts, and

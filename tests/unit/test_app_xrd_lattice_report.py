@@ -27,7 +27,7 @@ from pytex.app import REGISTRY
 from pytex.app.export import result_to_bundle, result_to_markdown
 from pytex.app.phases import phase_from_request
 from pytex.app.radiation import radiation_from_request
-from pytex.app.services.xrd import _measured_from_request
+from pytex.app.services._xrd_scan import _measured_from_request
 from pytex.app.services.xrd_lattice_report import (
     lattice_warnings,
     normalized_residuals,
@@ -498,7 +498,7 @@ class TestPrecisionIsNotAccuracy:
 
     @staticmethod
     def _true_a() -> float:
-        from pytex.app.services.xrd import _DEMO_LATTICE_SCALE
+        from pytex.app.services._xrd_scan import _DEMO_LATTICE_SCALE
 
         return float(phase_from_request({"builtin": "ni_fcc"})[1].lattice.a) * _DEMO_LATTICE_SCALE
 
@@ -511,7 +511,7 @@ class TestPrecisionIsNotAccuracy:
         assert any(item.startswith("Poor lattice fit") for item in cohen["warnings"])
 
     def test_the_exact_form_for_a_zero_error_recovers_the_true_cell(self) -> None:
-        from pytex.app.services.xrd import _DEMO_ZERO_SHIFT_DEG
+        from pytex.app.services._xrd_scan import _DEMO_ZERO_SHIFT_DEG
 
         data = _run(extrapolation="cot_theta")["data"]
         assert abs(data["a"] - self._true_a()) < 3.0 * data["a_standard_uncertainty"]

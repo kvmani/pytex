@@ -443,6 +443,12 @@ Module layout, no effect on results:
   manifest is byte-identical and every example gives the same result.
   `tem_hrem` now declares `__all__` (its six size limits and the accepted
   structure-file suffixes); before, it declared none.
+- `pytex.app.services.xrd` and `pytex.app.services.xrd_stress` (3,603 and 2,122
+  lines) are now facades over private parts (`app/services/_xrd_*`, eight new
+  parts beside the existing `_xrd_stages`, and `app/services/_xrd_stress_*`, five;
+  none above 830 lines). The workbench manifest is byte-identical and every
+  example gives the same result. `xrd.PATTERN_FILE_SUFFIXES` keeps its import
+  path.
 - The class-model atlas places a class defined in a private module under the
   public module that exports it. This also adds `ParentReconstructionResult`,
   which it had left out (359 public classes, was 358).

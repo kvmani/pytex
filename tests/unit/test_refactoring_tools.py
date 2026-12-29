@@ -126,7 +126,8 @@ def test_a_split_keeps_the_import_path_and_breaks_the_run_time_cycle(toy_package
     assert big.Batch(values=np.array([4.0])).first() == big.Item(4.0)
 
 
-TOY_SERVICE = '''"""A toy service: it has no public name and registers two handlers when it runs."""
+TOY_SERVICE = '''# ruff: noqa: RUF001
+"""A toy service: it declares no public name and registers two handlers."""
 
 from __future__ import annotations
 
@@ -136,6 +137,9 @@ __all__: tuple[str, ...] = ()
 
 #: Shared with another module, which imports it from here.
 _LABEL = "toy"
+
+#: Public by its name, but deliberately not declared public.
+LIMIT = 3
 
 
 def _register(name: str) -> None:
@@ -150,6 +154,9 @@ def _second_handler() -> str:
 
 
 _register("second")
+
+#: A Greek letter, which RUF001 flags, so this part alone needs the directive.
+_PHASE = "\u03b1-Fe"
 '''
 
 
@@ -175,12 +182,15 @@ def test_a_split_service_still_registers_in_order_and_keeps_shared_names(
     _run("scripts.refactoring.split_module", "spec.json", cwd=toy_package)
 
     facade = (package / "service.py").read_text()
-    assert "__all__: tuple[str, ...] = ()" in facade
+    assert "__all__: tuple[str, ...] = ()" in facade  # kept as declared, LIMIT left out
     assert "from toypkg._service_first import _LABEL as _LABEL\n" in facade
     assert "from toypkg._service_first import _register as _register\n" in facade
     assert "_service_second as _service_second" in facade
     for part in ("_service_first", "_service_second"):
         assert "__all__" not in (package / f"{part}.py").read_text()
+    assert "# ruff: noqa: RUF001" not in facade
+    assert "# ruff: noqa" not in (package / "_service_first.py").read_text()
+    assert (package / "_service_second.py").read_text().startswith("# ruff: noqa: RUF001\n")
     assert "from toypkg._service_first import _LABEL, _register" in (
         package / "_service_second.py"
     ).read_text()
@@ -188,6 +198,7 @@ def test_a_split_service_still_registers_in_order_and_keeps_shared_names(
     service = importlib.import_module("toypkg.service")
     assert importlib.import_module("toypkg.registry").REGISTERED == ["toy.first", "toy.second"]
     assert service._LABEL == "toy"
+    assert service.LIMIT == 3
     assert service._register is importlib.import_module("toypkg._service_first")._register
 
 

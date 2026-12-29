@@ -26,9 +26,11 @@ earlier parts. A use of a *later* part is allowed only where it cannot create an
 import cycle: in an annotation (imported under ``TYPE_CHECKING``) or at run time
 inside a function body (imported locally, first thing after the docstring). A
 module- or class-level use of a later part aborts the split. Unused imports are
-removed with ruff. The facade keeps the module docstring, imports every public
-name and declares ``__all__`` (``__all__: tuple[str, ...] = ()`` when there is no
-public name). The source's own ``__all__`` statement is dropped, not moved.
+removed with ruff. The facade keeps the module docstring and imports every public
+name. It keeps the source's ``__all__`` statement as written, so the declared
+surface does not change even where it leaves out a public name; a source without
+one gets a sorted ``__all__`` of its public names (``__all__: tuple[str, ...] = ()``
+when there is none). No part declares ``__all__``.
 
 Two options exist for modules whose import has an effect, such as the workbench
 services, which register their operations when they run:
@@ -40,6 +42,9 @@ services, which register their operations when they run:
 - ``import_parts`` makes the facade import every part, so a part none of whose
   names the facade re-exports still runs. Ruff sorts these imports by name: a part
   whose import-time effect needs another part to have run must import it itself.
+
+A file-level ``# ruff: noqa: CODES`` directive above the source's docstring goes to
+every written file that ruff still flags for one of those codes, and to no other.
 """
 
 from __future__ import annotations
@@ -164,6 +169,10 @@ def main() -> None:
         n.lineno for n in tree.body if isinstance(n, (ast.Import, ast.ImportFrom, ast.If))
     )
     header = "".join(lines[first_import - 1 : h_end])
+    docstring_line = tree.body[0].lineno if docstring else 1
+    directives = [
+        line for line in lines[: docstring_line - 1] if line.startswith("# ruff: noqa")
+    ]
     package = spec["package"]
     parts: dict[str, dict] = spec["parts"]
     order = list(parts)
@@ -268,9 +277,24 @@ def main() -> None:
     facade_imports = ""
     if spec.get("import_parts"):
         facade_imports += "".join(f"from {package} import {part} as {part}\n" for part in order)
-    facade_imports += import_block(package, by_part(public_in_order))
-    facade_imports += import_block(package, by_part(spec.get("facade_private", [])), reexport=True)
-    if public_in_order:
+    # A public name the source's own __all__ leaves out is still an attribute of the module, so
+    # it is re-exported explicitly; otherwise ruff's fix would delete its import as unused.
+    declared_names: set[str] | None = None
+    if dropped:
+        value = getattr(dropped[-1], "value", None)
+        try:
+            declared_names = set(ast.literal_eval(value)) if value is not None else None
+        except ValueError:
+            declared_names = None
+    listed = [n for n in public_in_order if declared_names is None or n in declared_names]
+    unlisted = [n for n in public_in_order if n not in listed]
+    facade_imports += import_block(package, by_part(listed))
+    facade_imports += import_block(
+        package, by_part(unlisted + spec.get("facade_private", [])), reexport=True
+    )
+    if dropped:
+        declared = "".join((ast.get_source_segment(src, node) or "") + "\n" for node in dropped)
+    elif public_in_order:
         declared = (
             "__all__ = [\n" + "".join(f'    "{n}",\n' for n in sorted(public_in_order)) + "]\n"
         )
@@ -286,6 +310,17 @@ def main() -> None:
     subprocess.run(
         ["ruff", "check", "--fix", "--select", "F401,I001,RUF022", "-q", *written], check=False
     )
+    for directive in directives:
+        codes = directive.partition("noqa")[2].lstrip(":").strip()
+        for written_path in written:
+            flagged = not codes or subprocess.run(
+                ["ruff", "check", "--select", codes.replace(" ", ""), "-q", written_path],
+                capture_output=True,
+                check=False,
+            ).returncode
+            if flagged:
+                target = Path(written_path)
+                target.write_text(directive + target.read_text())
     for written_path in written:
         print(written_path, len(Path(written_path).read_text().splitlines()))
 

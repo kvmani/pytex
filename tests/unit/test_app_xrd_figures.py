@@ -70,7 +70,7 @@ class TestRietveld:
 
         from pytex.app.phases import phase_from_request
         from pytex.app.radiation import radiation_from_request
-        from pytex.app.services.xrd import _measured_from_request
+        from pytex.app.services._xrd_scan import _measured_from_request
         from pytex.app.services.xrd_figures import rietveld_weighted_residuals
         from pytex.diffraction.rietveld import refine_rietveld
 
