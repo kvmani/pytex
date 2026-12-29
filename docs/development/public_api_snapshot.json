@@ -1424,6 +1424,13 @@
   "or_dossier",
   "or_dossier_schema_path"
  ],
+ "pytex.core.orientation": [
+  "Misorientation",
+  "Orientation",
+  "OrientationSet",
+  "Rotation",
+  "specimen_direction_vector"
+ ],
  "pytex.core.orientation_geometry": [
   "EulerConventionTransform",
   "IPFSectorBoundary",
@@ -1498,6 +1505,43 @@
   "symbol",
   "symbol_latex",
   "symbol_text"
+ ],
+ "pytex.core.transformation": [
+  "DEFAULT_OR_TOLERANCE_DEG",
+  "DEFAULT_RATIONALIZATION_MAX_INDEX",
+  "DeformationGradientReport",
+  "DirectionCorrespondence",
+  "IntervariantMisorientation",
+  "ORCharacterizationReport",
+  "ORDeviationReport",
+  "ORParallelismStatement",
+  "OrientationRelationship",
+  "OrientationRelationshipFitReport",
+  "ParallelismMatch",
+  "ParallelismReport",
+  "PhaseTransformationRecord",
+  "PlaneCorrespondence",
+  "RationalizedORResult",
+  "TransformationVariant",
+  "VariantCorrespondenceRow",
+  "VariantCorrespondenceTable",
+  "VariantPoleFigure",
+  "boundary_fingerprint_distances_deg",
+  "characterize_orientation_relationship",
+  "describe_orientation_relationship",
+  "find_parallel_directions",
+  "find_parallel_planes",
+  "fit_orientation_relationship",
+  "intervariant_boundary_fingerprint",
+  "intervariant_misorientation_angles_deg",
+  "intervariant_misorientations",
+  "map_direction_across_variants",
+  "map_plane_across_variants",
+  "or_deviation",
+  "orientation_relationship_from_euler",
+  "variant_close_packed_groups",
+  "variant_correspondence_table",
+  "variant_pole_figure"
  ],
  "pytex.core.variant_identification": [
   "DEFAULT_ASSIGNMENT_TOLERANCE_DEG",
@@ -2175,6 +2219,19 @@
   "geometrically_necessary_dislocation_density",
   "lattice_curvature_tensor",
   "nye_dislocation_density_tensor"
+ ],
+ "pytex.ebsd.models": [
+  "CoordinateNeighborGraph",
+  "CrystalMap",
+  "CrystalMapPhase",
+  "FittedEllipse",
+  "Grain",
+  "GrainBoundaryNetwork",
+  "GrainBoundarySegment",
+  "GrainGraph",
+  "GrainGraphEdge",
+  "GrainSegmentation",
+  "TextureReport"
  ],
  "pytex.ebsd.texture_workflow": [
   "EBSDTextureWorkflow",

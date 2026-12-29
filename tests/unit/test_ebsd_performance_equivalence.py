@@ -230,7 +230,7 @@ def test_majority_smoothed_matches_point_by_point_vote(
     # a grain exactly when the reference vote gave them one label and a path joins them.
     pairs = crystal_map.neighbor_pairs(connectivity=connectivity)
     pairs = pairs[crystal_map._same_phase_pair_mask(pairs)]
-    from pytex.ebsd.models import _connected_grain_labels
+    from pytex.ebsd._map_helpers import _connected_grain_labels
 
     joined = pairs[voted[pairs[:, 0]] == voted[pairs[:, 1]]]
     expected = _connected_grain_labels(voted.size, joined, source_labels=voted)

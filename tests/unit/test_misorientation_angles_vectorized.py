@@ -13,8 +13,7 @@ from pytex import (
     Rotation,
     SymmetrySpec,
 )
-from pytex.core.misorientation_distribution import _haar_uniform_quaternions
-from pytex.core.orientation import (
+from pytex.core._orientation_kernels import (
     _align_quaternions_to_common_branch,
     _certified_single_branch_row_sums,
     _disorientation_medoid_index,
@@ -22,6 +21,9 @@ from pytex.core.orientation import (
     _exact_pair_angle_row_sums,
     _group_minimum_nonidentity_angle,
     _reduced_pair_disorientation_angles,
+)
+from pytex.core.misorientation_distribution import _haar_uniform_quaternions
+from pytex.core.orientation import (
     matrices_to_quaternions,
     quaternions_from_axes_angles,
     quaternions_multiply,
@@ -417,7 +419,10 @@ def test_core_and_outlier_row_sums_match_the_full_group_search(
     reference of the whole-set alignment), and must pick the same medoid.
     """
 
-    from pytex.core.orientation import _common_branch_and_spread, _core_and_outlier_row_sums
+    from pytex.core._orientation_kernels import (
+        _common_branch_and_spread,
+        _core_and_outlier_row_sums,
+    )
 
     rng = np.random.default_rng(len(point_group) * 31 + outliers)
     members = _clustered_set(120, 4.0, point_group, seed=outliers * 7 + 3)
@@ -455,7 +460,7 @@ def test_trimed_medoid_matches_the_full_row_sums(
 ) -> None:
     """The pruned medoid search returns exactly the member the full sums pick."""
 
-    import pytex.core.orientation as orientation_module
+    import pytex.core._orientation_kernels as orientation_module
 
     members = _clustered_set(1500, spread_deg, point_group, seed=seed)
     monkeypatch.setattr(orientation_module, "_TRIMED_MIN_COUNT", 10**9)
@@ -469,7 +474,7 @@ def test_trimed_medoid_keeps_the_lowest_index_among_exact_ties(
 ) -> None:
     """Mirror-image members tie exactly; the pruning must not skip the lower one."""
 
-    import pytex.core.orientation as orientation_module
+    import pytex.core._orientation_kernels as orientation_module
 
     crystal, specimen = _frames()
     rng = np.random.default_rng(3)

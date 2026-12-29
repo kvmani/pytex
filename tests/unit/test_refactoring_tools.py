@@ -1,0 +1,197 @@
+"""The refactoring tools in ``scripts/refactoring`` do what the handoff protocol relies on.
+
+The module splitter and the family extractor rewrite source files, and the call recorder is the
+evidence that a refactor changed no output, so each is checked on a small synthetic package.
+"""
+
+from __future__ import annotations
+
+import importlib
+import json
+import os
+import subprocess
+import sys
+from collections.abc import Iterator
+from dataclasses import dataclass
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from scripts.refactoring.record_calls import canonical, compare
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+
+TOY_MODULE = '''"""A toy module: values, a model needing a later part at run time, a batch."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import numpy as np
+
+#: Scale applied by every value.
+_SCALE = 2.0
+
+
+def _scaled(value: float) -> float:
+    return _SCALE * value
+
+
+@dataclass(frozen=True)
+class Item:
+    """One value."""
+
+    value: float
+
+    def doubled(self) -> float:
+        """The scaled value."""
+
+        return _scaled(self.value)
+
+    def as_batch(self) -> Batch:
+        """A batch holding only this item."""
+
+        return Batch(values=np.array([self.value]))
+
+
+@dataclass(frozen=True)
+class Batch:
+    """Several values."""
+
+    values: np.ndarray
+
+    def first(self) -> Item:
+        """The first value as an item."""
+
+        return Item(float(self.values[0]))
+'''
+
+
+@pytest.fixture
+def toy_package(tmp_path: Path) -> Iterator[Path]:
+    package = tmp_path / "toypkg"
+    package.mkdir()
+    (package / "__init__.py").write_text('"""Toy package."""\n')
+    (package / "big.py").write_text(TOY_MODULE)
+    sys.path.insert(0, str(tmp_path))
+    yield tmp_path
+    sys.path.remove(str(tmp_path))
+    for name in [name for name in sys.modules if name.startswith("toypkg")]:
+        del sys.modules[name]
+
+
+def _run(module: str, *arguments: str, cwd: Path) -> str:
+    environment = {**os.environ, "PYTHONPATH": str(REPO_ROOT)}
+    completed = subprocess.run(
+        [sys.executable, "-m", module, *arguments],
+        cwd=cwd,
+        env=environment,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return completed.stdout
+
+
+def _line_of(source: str, text: str) -> int:
+    return next(number for number, line in enumerate(source.splitlines(), 1) if text in line)
+
+
+def test_a_split_keeps_the_import_path_and_breaks_the_run_time_cycle(toy_package: Path) -> None:
+    batch_line = _line_of(TOY_MODULE, "class Batch:") - 1
+    spec = {
+        "source": "toypkg/big.py",
+        "package": "toypkg",
+        "parts": {
+            "_items": {"doc": "Single values.", "ranges": [[10, batch_line - 2]]},
+            "_batches": {"doc": "Batches.", "ranges": [[batch_line - 1, 999]]},
+        },
+        "facade_doc_note": "The implementation lives in private parts.",
+    }
+    (toy_package / "spec.json").write_text(json.dumps(spec))
+    output = _run("scripts.refactoring.split_module", "spec.json", cwd=toy_package)
+
+    assert "local import in as_batch" in output
+    facade = (toy_package / "toypkg" / "big.py").read_text()
+    assert '__all__ = [\n    "Batch",\n    "Item",\n]' in facade
+    items = (toy_package / "toypkg" / "_items.py").read_text()
+    assert "#: Scale applied by every value." in items
+    assert "if TYPE_CHECKING:" in items
+
+    big = importlib.import_module("toypkg.big")
+    item = big.Item(1.5)
+    assert item.doubled() == 3.0
+    assert isinstance(item.as_batch(), big.Batch)
+    assert big.Batch(values=np.array([4.0])).first() == big.Item(4.0)
+
+
+def test_extracting_a_family_imports_it_back_one_way(toy_package: Path) -> None:
+    source = toy_package / "toypkg" / "big.py"
+    _run(
+        "scripts.refactoring.extract_family",
+        str(source),
+        "_scaling",
+        "Scaling helpers.",
+        "_SCALE,_scaled",
+        cwd=toy_package,
+    )
+
+    host = source.read_text()
+    assert "from toypkg._scaling import _scaled" in host
+    assert "_SCALE = 2.0" not in host
+    moved = (toy_package / "toypkg" / "_scaling.py").read_text()
+    assert "#: Scale applied by every value." in moved
+    assert importlib.import_module("toypkg.big").Item(2.0).doubled() == 4.0
+
+
+def test_extracting_refuses_a_family_that_needs_what_stays(toy_package: Path) -> None:
+    source = toy_package / "toypkg" / "big.py"
+    with pytest.raises(subprocess.CalledProcessError) as raised:
+        _run(
+            "scripts.refactoring.extract_family",
+            str(source),
+            "_part",
+            "Part.",
+            "_scaled",
+            cwd=toy_package,
+        )
+    assert "names that stay: ['_SCALE']" in raised.value.stderr
+    assert source.read_text() == TOY_MODULE
+
+
+@dataclass(frozen=True)
+class _Sample:
+    label: str
+    values: np.ndarray
+
+
+def test_the_canonical_form_separates_values_and_ignores_identity() -> None:
+    first = _Sample("a", np.arange(3.0))
+    assert canonical(first) == canonical(_Sample("a", np.arange(3.0)))
+    assert canonical(first) != canonical(_Sample("a", np.arange(3.0) + 1e-12))
+    assert canonical({"b": 1, "a": 2}) == canonical({"a": 2, "b": 1})
+
+    import matplotlib.pyplot as plt
+
+    figure, axes = plt.subplots()
+    try:
+        (line,) = axes.plot([0.0, 1.0], [0.0, 1.0])
+        assert canonical(line) == "artist:Line2D"
+        drawn_axes, drawn_figure = canonical(axes), canonical(figure)
+        assert drawn_axes.startswith("ax:") and drawn_figure.startswith("fig:")
+        assert drawn_axes.removeprefix("ax:") == drawn_figure.removeprefix("fig:")
+    finally:
+        plt.close(figure)
+
+
+def test_compare_reports_the_tests_whose_calls_differ(tmp_path: Path, capsys) -> None:  # type: ignore[no-untyped-def]
+    old, new = tmp_path / "old.txt", tmp_path / "new.txt"
+    old.write_text("#pytex\told\nt1\tm.f\taaa\nt2\tm.f\tbbb\nt3\tm.f\tccc\n")
+    new.write_text("#pytex\tnew\nt1\tm.f\taaa\nt2\tm.f\tBBB\nt4\tm.f\tddd\n")
+
+    assert compare(str(old), str(new)) == 1
+    printed = capsys.readouterr().out
+    assert "DIFFERS t2" in printed
+    assert "ONLY OLD t3" in printed
+    assert "ONLY NEW t4" in printed

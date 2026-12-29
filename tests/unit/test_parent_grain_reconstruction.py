@@ -20,7 +20,7 @@ from pytex.core import (
     Rotation,
     SymmetrySpec,
 )
-from pytex.core.transformation import _symmetry_reduced_angle_between_deg
+from pytex.core._or_fitting import _symmetry_reduced_angle_between_deg
 from pytex.experimental import reconstruct_parent_grains, reconstruct_parent_grains_from_graph
 
 
@@ -620,7 +620,7 @@ def test_variant_pole_figure_predicts_packet_plane_coincidence() -> None:
     """
 
     from pytex.core import CrystalPlane, MillerIndex, variant_pole_figure
-    from pytex.core.transformation import _integer_index_orbit
+    from pytex.core._or_characterization import _integer_index_orbit
 
     parent_phase, child_phase, specimen = _phases()
     ks = OrientationRelationship.from_kurdjumov_sachs_correspondence(
@@ -766,7 +766,7 @@ def test_edge_test_matches_the_full_rotation_not_only_the_angle() -> None:
         intervariant_boundary_fingerprint,
         intervariant_misorientation_angles_deg,
     )
-    from pytex.core.orientation import _reduced_pair_disorientation_angles
+    from pytex.core._orientation_kernels import _reduced_pair_disorientation_angles
 
     children, adjacency, planted, ks = _many_parent_microstructure()
     matrices = children.as_matrices()
@@ -994,7 +994,7 @@ def test_single_parent_consistency_splits_a_coincidentally_joined_cluster() -> N
         boundary_fingerprint_distances_deg,
         intervariant_boundary_fingerprint,
     )
-    from pytex.core.transformation import _symmetry_reduced_angle_between_deg
+    from pytex.core._or_fitting import _symmetry_reduced_angle_between_deg
 
     children, adjacency, planted, parents, ks = _ambiguously_joined_parents()
     matrices = children.as_matrices()

@@ -251,7 +251,7 @@ def test_the_page_does_not_hand_transcribe_the_model_counts(model) -> None:  # t
 
     page = ATLAS_PAGE.read_text(encoding="utf-8")
     match = re.search(
-        r"Of (\d+) classes declared in public modules, (\d+) are dataclasses and only "
+        r"Of (\d+) classes in the public API, (\d+) are dataclasses and only "
         r"(\d+)\s+inheritance relations",
         page,
     )

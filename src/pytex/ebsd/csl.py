@@ -19,7 +19,7 @@ from dataclasses import dataclass
 import numpy as np
 from numpy.typing import ArrayLike
 
-from pytex.core.orientation import _reduced_pair_disorientation_angles_from_quaternions
+from pytex.core._orientation_kernels import _reduced_pair_disorientation_angles_from_quaternions
 from pytex.core.quaternions import matrices_to_quaternions
 
 # Ideal cubic CSL misorientations as (Sigma, angle_deg, axis, variant). Values are

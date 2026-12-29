@@ -133,10 +133,35 @@ cadence").
 
 ## 9. Refactoring rules
 
-- **Import paths.** When a module becomes a package (`core/orientation.py` to
-  `core/orientation/`), its `__init__.py` re-exports every name in the API snapshot, and
-  `test_public_import_paths_survive_refactoring` must pass without editing the snapshot. Pickled or
-  JSON-serialized type names (`contracts.py`) must still resolve, so run `test_json_contracts.py`.
+- **Import paths.** Split a large module into private sibling parts behind a facade, the way
+  Q4.1-Q4.3 split `core/transformation.py` (`core/_or_*`), `core/orientation.py`
+  (`core/_orientation_*`) and `ebsd/models.py` (`ebsd/_map_*`, `ebsd/_crystal_map.py`). The
+  facade keeps the module docstring, imports every public name and declares a sorted `__all__`,
+  so autodoc and the API snapshot keep seeing the same surface; run
+  `python scripts/quality_metrics.py --write-api-snapshot` (it only adds) and
+  `test_public_import_paths_survive_refactoring` must pass. Pickled or JSON-serialized type names
+  (`contracts.py`) must still resolve, so run `test_json_contracts.py`. Parts import earlier parts
+  at module level; a later part is imported under `TYPE_CHECKING` for annotations, or locally
+  inside the one function that needs it at run time. Never import a facade from its own parts.
+- **What a split moves with it.** Code that imported a private name from the old module now
+  imports it from its part (`mypy src` finds every one). A `monkeypatch.setattr(module, "_NAME",
+  ...)` must patch the part that reads the name, or it silently stops having an effect: the
+  import rewrite cannot see these, so grep for `setattr(` in the tests. A baseline complexity
+  entry is keyed by file, so rename the key of a function that moved, at the same ceiling;
+  `--write-baseline` keeps only keys it already knows. When the module-size ratchet refuses an
+  in-place split, move the extracted family, with the leaf helpers it shares, to a private
+  sibling so the import runs one way (Q3.1 `ebsd/_map_topology.py`, Q3.4 `app/services/_xrd_stages.py`).
+- **Tools.** `scripts/refactoring/` holds what Q3.3-Q4.3 used, each checked by
+  `tests/unit/test_refactoring_tools.py`:
+  - `split_module` splits a module into private parts behind a facade from a JSON spec of line
+    ranges, moving code verbatim (comments travel with the definition below them), and adds the
+    `TYPE_CHECKING` and local imports a back reference needs. It refuses a module-level use of a
+    later part.
+  - `extract_family` moves a family of definitions to a new private sibling and imports them back;
+    it refuses a family that needs, at run time, a name that stays behind.
+  - `record_calls` is a pytest plugin that records a digest of what the named functions return and
+    draw, on the old tree (`git archive`) and on the new one; `compare` lists the tests that differ.
+    Its docstring gives the exact commands and the two differences that are not behaviour changes.
 - **No behaviour drift.** A refactor commit changes no numerical output. Worked examples
   (`python scripts/generate_worked_examples.py`, then `test_worked_examples.py`) and the generated
   galleries must come out byte-identical. If they do not, the refactor changed behaviour.

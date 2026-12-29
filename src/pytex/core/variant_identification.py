@@ -64,15 +64,11 @@ from typing import Literal
 import numpy as np
 
 from pytex.core._angles import angle_between_unit_vectors_rad, rotation_angle_from_matrix_rad
+from pytex.core._or_model import _symmetry_image_direction, _symmetry_image_plane
 from pytex.core.lattice import CrystalDirection, CrystalPlane, phases_semantically_match
 from pytex.core.notation import format_direction_indices, format_plane_indices
 from pytex.core.orientation import Orientation, Rotation
-from pytex.core.transformation import (
-    OrientationRelationship,
-    TransformationVariant,
-    _symmetry_image_direction,
-    _symmetry_image_plane,
-)
+from pytex.core.transformation import OrientationRelationship, TransformationVariant
 
 __all__ = [
     "DEFAULT_ASSIGNMENT_TOLERANCE_DEG",

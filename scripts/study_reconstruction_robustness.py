@@ -56,7 +56,7 @@ from pytex import (
     boundary_fingerprint_distances_deg,
     intervariant_boundary_fingerprint,
 )
-from pytex.core.transformation import _symmetry_reduced_angle_between_deg
+from pytex.core._or_fitting import _symmetry_reduced_angle_between_deg
 from pytex.experimental import reconstruct_parent_grains
 
 _IDENTITY = np.eye(3, dtype=np.float64)[None, :, :]

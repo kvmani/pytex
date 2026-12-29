@@ -6,12 +6,8 @@ from typing import Any
 
 import numpy as np
 
-from pytex.ebsd.models import (
-    CrystalMap,
-    GrainBoundaryNetwork,
-    GrainSegmentation,
-    _specimen_direction_vector,
-)
+from pytex.ebsd._map_helpers import _specimen_direction_vector
+from pytex.ebsd.models import CrystalMap, GrainBoundaryNetwork, GrainSegmentation
 from pytex.plotting.colormaps import categorical_colors, register_pytex_colormaps
 from pytex.plotting.figure import add_scale_bar
 from pytex.plotting.ipf import IPFColorKey

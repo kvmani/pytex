@@ -19,8 +19,9 @@ import numpy as np
 from numpy.typing import ArrayLike
 
 from pytex.core._arrays import grain_adjacency
+from pytex.core._orientation_kernels import _reduced_pair_disorientation_angles
 from pytex.core.lattice import phases_semantically_match
-from pytex.core.orientation import OrientationSet, Rotation, _reduced_pair_disorientation_angles
+from pytex.core.orientation import OrientationSet, Rotation
 from pytex.core.point_groups import normalize_point_group_symbol
 from pytex.core.provenance import ProvenanceRecord
 from pytex.core.quaternions import matrices_to_quaternions

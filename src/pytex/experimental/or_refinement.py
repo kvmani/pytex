@@ -22,13 +22,12 @@ from numpy.typing import ArrayLike
 from scipy.optimize import least_squares
 
 from pytex.core._arrays import grain_adjacency
-from pytex.core.orientation import OrientationSet, Rotation, _batched_fundamental_representatives
+from pytex.core._or_fitting import _symmetry_reduced_angle_between_deg
+from pytex.core._orientation_kernels import _batched_fundamental_representatives
+from pytex.core.orientation import OrientationSet, Rotation
 from pytex.core.provenance import ProvenanceRecord
 from pytex.core.quaternions import matrices_to_quaternions, quaternions_to_matrices
-from pytex.core.transformation import (
-    OrientationRelationship,
-    _symmetry_reduced_angle_between_deg,
-)
+from pytex.core.transformation import OrientationRelationship
 
 
 @dataclass(frozen=True, slots=True)

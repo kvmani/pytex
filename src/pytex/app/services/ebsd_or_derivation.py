@@ -53,8 +53,8 @@ def or_fit_derivation(
 ) -> tuple[ResultStage, ...]:
     """Four steps from measured pairs to a named relationship."""
 
+    from pytex.core._or_fitting import _align_measured_rotations, _normalized_pair_weights
     from pytex.core.quaternions import matrices_to_quaternions
-    from pytex.core.transformation import _align_measured_rotations, _normalized_pair_weights
 
     measured = np.stack(
         [

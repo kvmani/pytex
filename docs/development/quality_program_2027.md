@@ -92,9 +92,9 @@ may take any open WP.
 | Q1.2 | Coverage: `core/batches.py` | none (tests only) | Q0 | Claude | done (commit tagged `[Q1.1][Q1.2]`) |
 | Q1.3 | Coverage: `tem/stage.py`, `tem/*` branches | none | Q0 | Codex | open |
 | Q1.4 | Coverage: `app/server.py` (HTTP routes, errors, limits) | none | Q0 | Codex | open |
-| Q1.5 | Coverage: `adapters/kikuchipy_workflows.py`, adapter branches | none | Q0 | Claude | open |
+| Q1.5 | Coverage: `adapters/kikuchipy_workflows.py`, adapter branches | none | Q0 | either (released by Claude 2026-12-29) | open |
 | Q1.6 | Coverage: `texture/reconstruction.py`, texture branches | none | Q0 | Codex | open |
-| Q1.7 | Branch coverage: `core` (73.7%) | none | Q0 | Claude | open |
+| Q1.7 | Branch coverage: `core` (73.7%) | none | Q0 | either (released by Claude 2026-12-29) | open |
 | Q1.8 | Branch coverage: `ebsd`, `diffraction` | none | Q0 | Codex | open |
 | Q1.9 | Coverage: the 12 other modules with more than 150 statements below 85% (`core/acquisition.py`, `diffraction/xrd_instrument.py`, `plotting/builders.py`, `app/services/fib_lamella.py`, `diffraction/models.py`, `adapters/ebsd.py`, `core/lattice.py`, `diffraction/xrd_measurement.py`, `core/miller.py`, `plotting/ebsd.py`, `adapters/labotex.py`, `diffraction/xrd.py`) | none | Q0 | either, split by module | open |
 | Q2.1 | Properties: rotations, quaternions, Euler and axis-angle round trips, composition and inverse laws | none | Q0 | Codex | open |
@@ -111,12 +111,12 @@ may take any open WP.
 | Q3.4 | Complexity: `app/services` (7 functions) | `src/pytex/app/services/*` | Q0 | Claude | done (commit tagged `[Q3.3][Q3.4]`; the 4 service functions plus `app/mathml.to_latex` and `app/export.result_to_markdown`, so nothing in `app/` is above 15; the XRD stage builders moved to `app/services/_xrd_stages.py`, the scan-summary rows to `app/services/_ebsd_summary_rows.py`) |
 | Q3.5 | Complexity: `adapters` (`read_oh5`, `read_ctf` and others) | `src/pytex/adapters/*` | Q0 | Codex | open |
 | Q3.6 | Complexity: the rest (`core`, `texture`), then the McCabe 10–15 band | as listed in the baseline | Q3.1–Q3.5 | either | open |
-| Q4.1 | Split `core/transformation.py` (4,938 lines) | `core/transformation*` | Q0 | Claude | claimed by Claude 2026-12-29 |
-| Q4.2 | Split `core/orientation.py` (4,194; 3,867 after Q5.1 moved the quaternion algebra to `core/quaternions.py`) | `core/orientation*`, `core/quaternions.py` | Q0 | Claude | claimed by Claude 2026-12-29 |
-| Q4.3 | Split `ebsd/models.py` (4,033; 3,754 after Q3.1 moved the topology helpers to `ebsd/_map_topology.py`) | `ebsd/models*`, `ebsd/_*` | Q3.1 | Claude | claimed by Claude 2026-12-29 |
+| Q4.1 | Split `core/transformation.py` (4,938 lines) | `core/transformation*` | Q0 | Claude | done (commit tagged `[Q4.1][Q4.2][Q4.3]`; facade over `core/_or_*`, five parts, largest 1,865 lines) |
+| Q4.2 | Split `core/orientation.py` (4,194; 3,867 after Q5.1 moved the quaternion algebra to `core/quaternions.py`) | `core/orientation*`, `core/quaternions.py` | Q0 | Claude | done (commit tagged `[Q4.1][Q4.2][Q4.3]`; facade over `core/_orientation_*`, five parts, largest 1,439) |
+| Q4.3 | Split `ebsd/models.py` (4,033; 3,754 after Q3.1 moved the topology helpers to `ebsd/_map_topology.py`) | `ebsd/models*`, `ebsd/_*` | Q3.1 | Claude | done (commit tagged `[Q4.1][Q4.2][Q4.3]`; facade over `ebsd/_map_*` and `ebsd/_crystal_map.py`, largest 1,768) |
 | Q4.4 | Split `app/services/xrd.py` (4,614; 3,603 after Q3.4 moved the result-stage builders to `app/services/_xrd_stages.py`) and `xrd_stress.py` | `app/services/xrd*`, `app/services/_xrd*` | Q3.4 | Codex | open |
 | Q4.5 | Split `app/services/tem.py` (4,139) and `tem_hrem.py` | `app/services/tem*` | Q0 | Codex | open |
-| Q4.6 | Split `app/services/variants.py` (3,570) | `app/services/variants*` | Q0 | Claude | open |
+| Q4.6 | Split `app/services/variants.py` (3,570) | `app/services/variants*` | Q0 | either (released by Claude 2026-12-29) | open |
 | Q4.7 | Split `diffraction/xrd_residual_stress.py` (3,062) and `xrd_lattice_parameter.py` | those modules | Q3.2 | Codex | open |
 | Q4.8 | The remaining modules above 2,000 lines (`texture/models.py`, `diffraction/models.py`, `contracts.py`, `plotting/crystal3d.py` (2,080 after Q3.3), `app/services/{calculator,ebsd,crystal}.py` (`ebsd.py` 2,310 after Q3.4)) | those modules | Q4.1–Q4.7 | either | open |
 | Q5.1 | Docstrings: the 122 undocumented public definitions (baseline list), then ruff `D1` enforced | docstrings only | Q0 | Claude | done (commit tagged `[Q5.1]`; D100-D104 enforced, D105/D107 left to class docstrings) |
@@ -164,6 +164,7 @@ Update after each finished WP with the script's output.
 | 2026-12-29 | Q2.6 | 35 | 93 | 17 | 100.0% | 22 | 4 | (property tests; found the half-turn hemisphere defect) |
 | 2026-12-29 | Q2.5 | 35 | 93 | 17 | 100.0% | 22 | 5 | (property tests; found the von Mises-Fisher pole-figure defect) |
 | 2026-12-29 | Q3.3, Q3.4 | 20 | 79 | 17 | 100.0% | 22 | 5 | (refactor; 15 functions below McCabe 15, outputs identical) |
+| 2026-12-29 | Q4.1–Q4.3 | 20 | 79 | 14 | 100.0% | 22 | 5 | 93.28% / 78.69% (full suite, per-file coverage run) |
 
 ## Owner decisions and actions
 

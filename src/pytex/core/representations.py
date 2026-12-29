@@ -114,6 +114,10 @@ from numpy.typing import ArrayLike
 
 from pytex.core._angles import angle_between_unit_vectors_rad
 from pytex.core._arrays import as_float_array, normalize_quaternions
+from pytex.core._orientation_euler import (
+    _euler_axes_for_convention,
+    _matrices_to_repeated_axis_euler,
+)
 from pytex.core.hexagonal import is_hexagonal_phase
 from pytex.core.miller import (
     direction_uvw_to_uvtw_array,
@@ -121,13 +125,7 @@ from pytex.core.miller import (
     reduce_indices,
 )
 from pytex.core.notation import format_direction_indices, format_plane_indices
-from pytex.core.orientation import (
-    Orientation,
-    Rotation,
-    _euler_axes_for_convention,
-    _matrices_to_repeated_axis_euler,
-    specimen_direction_vector,
-)
+from pytex.core.orientation import Orientation, Rotation, specimen_direction_vector
 from pytex.core.provenance import ProvenanceRecord
 from pytex.core.quaternions import (
     canonical_quaternions,

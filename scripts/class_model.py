@@ -378,6 +378,13 @@ def _kind(obj: type) -> str:
 # ---------------------------------------------------------------------------
 
 
+def _is_private_module(name: str) -> bool:
+    """``pytex.core._or_model`` is private; ``pytex.core.transformation`` is not."""
+
+    parts = name.split(".")
+    return parts[0] == "pytex" and any(part.startswith("_") for part in parts[1:])
+
+
 def _public_modules(package: types.ModuleType) -> list[str]:
     names: list[str] = [package.__name__]
     for info in pkgutil.walk_packages(package.__path__, f"{package.__name__}."):
@@ -395,7 +402,9 @@ def build_model(package_name: str = "pytex") -> ClassModel:
 
     Returns every public class declared in a public module — classes are
     attributed to the module that *defines* them, so a symbol re-exported by a
-    package ``__init__`` appears once, at its definition site.
+    package ``__init__`` appears once, at its definition site — and every public
+    class defined in a private part module, attributed to the most specific public
+    module that lists it in ``__all__`` (its facade).
     """
 
     package = importlib.import_module(package_name)
@@ -414,6 +423,19 @@ def build_model(package_name: str = "pytex") -> ClassModel:
             if obj.__module__ != module_name:
                 continue
             classes[obj] = f"{module_name}.{attr}"
+    # A class defined in a private part module (``pytex.core._or_model``) belongs
+    # to the most specific public module that exports it in ``__all__`` (its
+    # facade, ``pytex.core.transformation``): the import path the documentation
+    # gives it, and where it was defined before the module was split.
+    for module_name, module in sorted(modules.items(), key=lambda item: -len(item[0])):
+        for attr in getattr(module, "__all__", ()):
+            obj = getattr(module, attr, None)
+            if (
+                inspect.isclass(obj)
+                and obj not in classes
+                and _is_private_module(obj.__module__)
+            ):
+                classes[obj] = f"{module_name}.{attr}"
 
     bare_index = _bare_name_index(classes)
     hints_by_class: dict[str, dict[str, object]] = {}
@@ -448,7 +470,7 @@ def build_model(package_name: str = "pytex") -> ClassModel:
         entries[qualname] = ClassEntry(
             qualname=qualname,
             name=obj.__name__,
-            module=obj.__module__,
+            module=qualname.rsplit(".", 1)[0],
             kind=_kind(obj),
             summary=_summary(obj),
             fields=tuple(fields),

@@ -1207,7 +1207,7 @@ def _random_gt_pairs(
 def _symmetry_reduced_distance_deg(
     left: OrientationRelationship, right: OrientationRelationship
 ) -> float:
-    from pytex.core.transformation import _symmetry_reduced_angle_between_deg
+    from pytex.core._or_fitting import _symmetry_reduced_angle_between_deg
 
     return _symmetry_reduced_angle_between_deg(
         left.parent_to_child_rotation.as_matrix(),
@@ -1457,7 +1457,7 @@ def test_shoji_nishiyama_correspondence_and_catalog() -> None:
 
 def test_pitsch_schrader_correspondence_and_hcp_bcc_catalog() -> None:
     from pytex.core import standard_hcp_bcc_relationships
-    from pytex.core.transformation import _symmetry_reduced_angle_between_deg
+    from pytex.core._or_fitting import _symmetry_reduced_angle_between_deg
 
     _, _, _, cubic_child = make_phases()
     hex_frame = ReferenceFrame(
@@ -1505,7 +1505,7 @@ def test_pitsch_schrader_correspondence_and_hcp_bcc_catalog() -> None:
 
 
 def test_potter_correspondence_pins_pyramidal_parallelism_and_burgers_proximity() -> None:
-    from pytex.core.transformation import _symmetry_reduced_angle_between_deg
+    from pytex.core._or_fitting import _symmetry_reduced_angle_between_deg
 
     _, _, _, cubic_child = make_phases()
     hex_frame = ReferenceFrame(
@@ -1593,7 +1593,7 @@ def _make_ferrite_and_cementite() -> tuple[Phase, Phase]:
 
 
 def test_bagaryatsky_correspondence_pins_all_three_axis_parallelisms() -> None:
-    from pytex.core.transformation import _crystal_direction
+    from pytex.core._or_indices import _crystal_direction
 
     ferrite, cementite = _make_ferrite_and_cementite()
     bag = OrientationRelationship.from_bagaryatsky_correspondence(
@@ -1624,10 +1624,8 @@ def test_bagaryatsky_correspondence_pins_all_three_axis_parallelisms() -> None:
 
 def test_isaichev_correspondence_and_ferrite_cementite_catalog() -> None:
     from pytex.core import standard_ferrite_cementite_relationships
-    from pytex.core.transformation import (
-        _crystal_direction,
-        _symmetry_reduced_angle_between_deg,
-    )
+    from pytex.core._or_fitting import _symmetry_reduced_angle_between_deg
+    from pytex.core._or_indices import _crystal_direction
 
     ferrite, cementite = _make_ferrite_and_cementite()
     isa = OrientationRelationship.from_isaichev_correspondence(
@@ -2024,7 +2022,7 @@ def test_boundary_fingerprint_rejects_unrelated_boundaries_far_better_than_angle
         intervariant_boundary_fingerprint,
         intervariant_misorientation_angles_deg,
     )
-    from pytex.core.orientation import _reduced_pair_disorientation_angles
+    from pytex.core._orientation_kernels import _reduced_pair_disorientation_angles
 
     _, _, parent, child = make_phases()
     relationship = OrientationRelationship.from_kurdjumov_sachs_correspondence(
@@ -2192,7 +2190,7 @@ def test_boundary_fingerprint_distance_is_blocked_but_exact() -> None:
         boundary_fingerprint_distances_deg,
         intervariant_boundary_fingerprint,
     )
-    from pytex.core.transformation import _FINGERPRINT_BLOCK_SIZE
+    from pytex.core._or_variants import _FINGERPRINT_BLOCK_SIZE
 
     _, _, parent, child = make_phases()
     relationship = OrientationRelationship.from_nishiyama_wassermann_correspondence(

@@ -24,6 +24,114 @@ Baseline (2026-12-29; `python scripts/quality_metrics.py`, coverage at `0415246`
 - 1 property-test file;
 - full suite about 54 minutes.
 
+### Handoff to Codex (2026-12-29, Claude)
+
+Handoff (Claude, 2026-12-29, at the `[Q4.1][Q4.2][Q4.3]` commit):
+
+- State: every WP Claude claimed is done: Q0, Q1.1, Q1.2, Q2.2, Q2.5, Q2.6, Q3.1, Q3.3, Q3.4,
+  Q4.1, Q4.2, Q4.3, Q5.1, Q6.3. Claude holds no claim. Q1.5, Q1.7 and Q4.6, planned for
+  Claude, are released to either agent. Nothing is half-done or uncommitted.
+- Done this session: 4765994 [Q0], b981ded [Q1.1][Q1.2], 8588a43 [Q3.1], a150e16 [Q2.2],
+  7c3fe03 [Q5.1], 4e57cad [Q6.3], 5103e8f [Q2.6], 47dfa5f [Q2.5], 5d8fea4 [Q3.3][Q3.4], and
+  the [Q4.1][Q4.2][Q4.3] commit (claims omitted).
+- Evidence: each WP's entry below, and the table after this note.
+- Not done / known gaps:
+  - Q2.7 starts from a finding in hand: Phase accepts a point group that is not a symmetry of its
+    lattice; 5 such constructions exist in tests (Q2.5 entry lists them).
+  - Two functions above 15 only moved with the splits (_coerce_plane_direction_vectors 20,
+    GrainSegmentation.merge_small_grains 17); they are Q3.6 work.
+  - 14 modules are still above 2,000 lines (Q4.4-Q4.8). xrd.py is 3,603 lines after Q3.4.
+  - CI was not run (workflow_dispatch only; the owner did not ask). The browser lane was not run:
+    no workbench UI change.
+- Next exact step, in the order I would take them:
+  1. Q2.7, Phase first (a correctness gap, not hygiene).
+  2. Q3.2 then Q4.7: diffraction holds the highest remaining complexity
+     (DiffractionGeometry.__post_init__ 29) and 12 offenders.
+  3. Q3.5: read_oh5 (29), read_ctf (23), read_ang (18).
+  4. Q4.4: continue from app/services/_xrd_stages.py.
+  5. Q1.3, Q1.4, Q1.6, Q1.8 coverage; Q6.1 typing; Q7.1 suite speed.
+- Traps:
+  - Refactors: use scripts/refactoring/ and protocol section 9. Record calls before and after;
+    run the "old" side with -o pythonpath="OLD/src ." or the repository's pytest configuration
+    imports the new code; link fixtures/ and schemas/ beside the archive.
+  - A monkeypatch of a module constant must follow the constant to its new module.
+  - A moved offender's baseline key is renamed by hand; --write-baseline drops unknown keys.
+  - The module-size ratchet refuses growth from extracting helpers in place; move the family to
+    a private sibling (one-way import).
+  - test_class_model_atlas pins the counts stated on the atlas page; regenerate the figures with
+    scripts/generate_class_model_figures.py after moving classes.
+  - "or_dossier" in two roadmap documents is a planned function, not a missing one.
+
+Program start (baseline at `0415246`) to now, from `scripts/quality_metrics.py` and the coverage run
+in the Q4 entry:
+
+| Metric | Start | Now |
+| --- | ---: | ---: |
+| Functions above McCabe 15 / 10 | 37 / 93 | 20 / 79 |
+| Highest McCabe complexity | 46 | 29 |
+| Modules above 2,000 / 3,000 lines | 17 / 7 | 14 / 4 |
+| Largest module (lines) | 4,938 | 4,139 |
+| Public definitions with a docstring | 95.51% | 100% (2,720) |
+| Broad `except` handlers | 13 | 4 |
+| `type: ignore` | 22 | 22 |
+| Property-based test files | 1 | 5 |
+| Tests collected (unit, integration, parity) | 9,960 | 10,141 |
+| Line / branch coverage | 92.8% / 77.9% | 93.28% / 78.69% |
+| Defects found by the new property tests, fixed | – | 3 |
+
+### Q4.1-Q4.3 the three largest core modules split behind facades (2026-12-29, Claude; done)
+
+- Layout (lines; every part below 1,900):
+
+  | Facade (stable import path) | Private parts |
+  | --- | --- |
+  | `core/transformation.py` 4,946 to 97 | `_or_indices` 306 (correspondences), `_or_model` 1,865 (relationships, variants, records, symmetry images, deformation gradients), `_or_fitting` 560, `_or_characterization` 1,533 (parallelism, rationalization), `_or_variants` 855 (tables, pole figures, intervariant fingerprints) |
+  | `core/orientation.py` 3,847 to 72 | `_orientation_euler` 150, `_orientation_kernels` 801 (fundamental-region keys, disorientation kernels, robust centres), `_orientation_inputs` 262, `_orientation_model` 1,376 (`Rotation`, `Orientation`, `Misorientation`), `_orientation_set` 1,439 |
+  | `ebsd/models.py` 3,747 to 36 | `_map_helpers` 310, `_map_values` 834 (phases, neighbour graphs, grains, boundaries, grain graphs), `_map_segmentation` 940, `_crystal_map` 1,768 |
+
+- Code moved verbatim by `scripts/refactoring/split_module.py` (committed with a test): each
+  definition keeps the comments above it. Parts import earlier parts at module level; a later
+  part is imported under `TYPE_CHECKING` for annotations, and locally in the two functions that
+  need one at run time (`Orientation.from_miller`, `Orientation.equivalent_orientations` build an
+  `OrientationSet`). No part imports a facade.
+- Each facade keeps its module docstring, adds a note on the layout, and declares a sorted
+  `__all__` (35, 5 and 11 names). The API snapshot gained those 51 entries. `orientation` still
+  re-exports the 14 quaternion primitives it used to import, outside `__all__`. A facade no longer
+  exposes what its module only imported (`pytex.core.transformation.Orientation`,
+  `pytex.ebsd.models.np`): a scan of every `.py`, `.md` and `.ipynb` file in the repository found
+  no use of one. Recorded in the CHANGELOG.
+- Imports of private names were repointed to their parts: 9 source modules besides the parts,
+  7 test files and 1 script. Two monkeypatches would have silently stopped working; they now
+  patch the part that reads the constant: `_OR_ALIGNMENT_CHUNK_SIZE` (`_or_fitting`, in
+  `test_or_weighted_fitting`) and `_TRIMED_MIN_COUNT` (`_orientation_kernels`, in
+  `test_misorientation_angles_vectorized`).
+- Baseline: the three module ceilings are gone. Two complexity entries moved with their functions
+  at the same ceilings (`_orientation_inputs.py::_coerce_plane_direction_vectors` 20,
+  `_map_segmentation.py::GrainSegmentation.merge_small_grains` 17), by hand, because
+  `--write-baseline` keeps only keys it already knows.
+- Class atlas: `scripts/class_model.py` places a class defined in a private part under the most
+  specific public module that exports it in `__all__`, so every card keeps its import path. The
+  eight figures are otherwise byte-identical. The rule also picked up `ParentReconstructionResult`
+  (public, defined in `core/_parent_scoring.py`), which the atlas had left out: 359 classes, was
+  358. The atlas page now says "classes in the public API", and its count test follows.
+- `scripts/refactoring/`: `split_module`, `extract_family` and the `record_calls` plugin with
+  `compare`, used for Q3.3-Q4.3, are committed with `tests/unit/test_refactoring_tools.py`
+  (5 tests, a toy package) and described in the handoff protocol, section 9, with the traps below.
+- Evidence:
+  - in the scratch worktree with the three splits only: the transformation, OR and variant test
+    files plus integration, 3,670 passed, 12 skipped (the one failure, the atlas `KeyError`, led
+    to the attribution rule); Sphinx 0 warnings;
+  - the whole suite under coverage, one `pytest --cov=pytex` per test file, four at a time (211
+    files): 10,121 passed, 21 skipped, 0 failed, no warnings. `test_multislice_abtem_parity.py`
+    skips as a module because abTEM is not installed. Line coverage 92.8% to 93.28%, branch
+    77.9% to 78.69%, combined 90.15% (CI floor 88%);
+  - worked examples regenerated byte-identically; Sphinx with `--max-warnings 0` passes on the
+    combined tree;
+  - `ruff`, `mypy src` (232 files), integrity check, ratchets (10), documentation policy, atlas and
+    figure-marker tests (115) pass; `facade_check` finds every name the repository imports.
+- Metrics: modules above 2,000 lines 17 to 14, above 3,000 lines 7 to 4, largest module 4,946 to
+  4,139 (`app/services/tem.py`).
+
 ### Q3.3 and Q3.4 plotting and app complexity (2026-12-29, Claude; done)
 
 - Fifteen functions above McCabe 15 are now sequences of named steps, each below 15:

@@ -257,7 +257,7 @@ def test_hexagonal_symmetry_orbit_recovers_integer_indices(
     metric disagree.
     """
 
-    from pytex.core.transformation import _integer_index_orbit
+    from pytex.core._or_characterization import _integer_index_orbit
 
     orbit = _integer_index_orbit(
         np.asarray(triple, dtype=np.int64), phase=_ALPHA, reciprocal=True

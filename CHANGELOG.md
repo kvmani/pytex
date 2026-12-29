@@ -413,6 +413,22 @@ Performance only; results are unchanged except where noted.
   re-validating 3x3 matrices, and raw (symmetry-unaware) angles now keep full
   precision near zero.
 
+Module layout, no effect on results:
+
+- `pytex.core.transformation`, `pytex.core.orientation` and `pytex.ebsd.models`
+  (4,946, 3,847 and 3,747 lines) are now facades over private part modules
+  (`core/_or_*`, `core/_orientation_*`, `ebsd/_map_*` and `ebsd/_crystal_map`,
+  none above 1,900 lines). Every public name keeps its import path and each
+  facade now declares `__all__`, so `from ... import *` gives exactly the public
+  surface. Names a module only imported for its own use (for example
+  `pytex.core.transformation.Orientation` or `pytex.ebsd.models.np`) are no
+  longer attributes of it; import them from where they are defined. Nothing in
+  the repository used them. The quaternion primitives stay importable from
+  `pytex.core.orientation`, as before.
+- The class-model atlas places a class defined in a private module under the
+  public module that exports it. This also adds `ParentReconstructionResult`,
+  which it had left out (359 public classes, was 358).
+
 Tooling, no effect on results:
 
 - Coverage is measured for branches as well as lines (`[tool.coverage.run]`

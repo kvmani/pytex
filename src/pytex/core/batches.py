@@ -319,7 +319,7 @@ class RotationSet:
         angles cannot be interpreted under the wrong convention.
         """
 
-        from pytex.core.orientation import _euler_axes_for_convention
+        from pytex.core._orientation_euler import _euler_axes_for_convention
         from pytex.core.quaternions import quaternions_multiply
 
         # Vectorized form of Rotation.from_euler: the product of the three

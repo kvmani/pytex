@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 
 from pytex.core import OrientationRelationship
-from pytex.core.transformation import _symmetry_reduced_angle_between_deg
+from pytex.core._or_fitting import _symmetry_reduced_angle_between_deg
 from pytex.experimental import refine_orientation_relationship_from_boundaries
 from tests.unit.test_or_identification import _microstructure
 from tests.unit.test_parent_grain_reconstruction import _phases

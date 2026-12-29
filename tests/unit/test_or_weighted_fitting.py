@@ -105,7 +105,7 @@ def test_invalid_convergence_tolerance(tolerance: float) -> None:
 
 
 def test_chunk_size_does_not_change_multi_variant_fit(monkeypatch: pytest.MonkeyPatch) -> None:
-    import pytex.core.transformation as module
+    import pytex.core._or_fitting as module
 
     _, _, nominal = measured_pairs()
     parents, children = _planted_pairs(
