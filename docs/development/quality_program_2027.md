@@ -110,7 +110,7 @@ may take any open WP.
 | Q3.3 | Complexity: `plotting` (9 functions) | `src/pytex/plotting/*` | Q0 | Claude | done (commit tagged `[Q3.3][Q3.4]`; all 9 below 15, drawn SVG identical; the mesh renderer moved to `plotting/_crystal_mesh.py`) |
 | Q3.4 | Complexity: `app/services` (7 functions) | `src/pytex/app/services/*` | Q0 | Claude | done (commit tagged `[Q3.3][Q3.4]`; the 4 service functions plus `app/mathml.to_latex` and `app/export.result_to_markdown`, so nothing in `app/` is above 15; the XRD stage builders moved to `app/services/_xrd_stages.py`, the scan-summary rows to `app/services/_ebsd_summary_rows.py`) |
 | Q3.5 | Complexity: `adapters` (`read_oh5`, `read_ctf` and others) | `src/pytex/adapters/*` | Q0 | Codex | done by Claude (owner reassigned; commit tagged `[Q3.5]`; five functions from 18-29 to 1-8, 45 new edge tests, `record_calls` A/B 319 calls identical) |
-| Q3.6 | Complexity: the rest (`core`, `texture`), then the McCabe 10–15 band | as listed in the baseline | Q3.1–Q3.5 | either | the three above 15 done (Claude, 2026-12-29: no function in `src` above 15); the 10–15 band (59 functions) open |
+| Q3.6 | Complexity: the rest (`core`, `texture`), then the McCabe 10–15 band | as listed in the baseline | Q3.1–Q3.5 | either | done (Claude, 2026-12-29; commits tagged `[Q3.6]`: the three above 15, then the 59 in the 10–15 band, 734 to 218 in sum; no function in `src` above 10, and ruff `C901` enforces 10; `record_calls` A/B 346,321 calls identical; 184 new edge tests) |
 | Q4.1 | Split `core/transformation.py` (4,938 lines) | `core/transformation*` | Q0 | Claude | done (commit tagged `[Q4.1][Q4.2][Q4.3]`; facade over `core/_or_*`, five parts, largest 1,865 lines) |
 | Q4.2 | Split `core/orientation.py` (4,194; 3,867 after Q5.1 moved the quaternion algebra to `core/quaternions.py`) | `core/orientation*`, `core/quaternions.py` | Q0 | Claude | done (commit tagged `[Q4.1][Q4.2][Q4.3]`; facade over `core/_orientation_*`, five parts, largest 1,439) |
 | Q4.3 | Split `ebsd/models.py` (4,033; 3,754 after Q3.1 moved the topology helpers to `ebsd/_map_topology.py`) | `ebsd/models*`, `ebsd/_*` | Q3.1 | Claude | done (commit tagged `[Q4.1][Q4.2][Q4.3]`; facade over `ebsd/_map_*` and `ebsd/_crystal_map.py`, largest 1,768) |
@@ -173,6 +173,7 @@ Update after each finished WP with the script's output.
 | 2026-12-29 | Q4.8 (libraries) | 20 | 79 | 0 | 100.0% | 22 | 5 | 93.38% / 78.69% (full suite, per-file coverage run; no module above 2,000 lines) |
 | 2026-12-29 | Q3.5 | 15 | 74 | 0 | 100.0% | 22 | 5 | (refactor; recorded calls identical; adapter modules +6 points each) |
 | 2026-12-29 | Q3.2, Q3.6 | 0 | 59 | 0 | 100.0% | 22 | 5 | (refactor; 2,924 recorded calls identical; highest complexity 29 to 15) |
+| 2026-12-29 | Q3.6 (10–15 band) | 0 | 0 | 0 | 100.0% | 22 | 5 | (refactor; 346,321 recorded calls identical; highest complexity 15 to 10) |
 
 ## Owner decisions and actions
 

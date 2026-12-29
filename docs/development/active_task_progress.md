@@ -24,7 +24,7 @@ Baseline (2026-12-29; `python scripts/quality_metrics.py`, coverage at `0415246`
 - 1 property-test file;
 - full suite about 54 minutes.
 
-### Q3.6 the McCabe 10-15 band: no function in `src` above 10 (2026-12-29, Claude; in progress)
+### Q3.6 the McCabe 10-15 band: no function in `src` above 10 (2026-12-29, Claude; done)
 
 - Owner's instruction (2026-12-29): reduce the 59 functions above McCabe 10, the band the
   previous entry left open. Claude holds Q3.6; nothing else is claimed.
@@ -111,9 +111,53 @@ Baseline (2026-12-29; `python scripts/quality_metrics.py`, coverage at `0415246`
   `scripts/quality_metrics.py`, whose report now has a row for functions above 15 in place of
   the row for the limit; `quality_baseline.json` regenerated (limit 10, `complexity` empty).
   The ratchet, documentation-policy, CI-policy and repository-integrity tests pass (61).
-- Next: coverage of the changed functions over the A/B test set (83 functions have a line or
-  branch no test runs, nearly all refusals); tests for those, passing on both trees; then the
-  register, the scoreboard and the CHANGELOG.
+- Coverage of the final tree over the 172 test files of the A/B (line and branch, four shards):
+  83 of the changed functions had a line or branch no test ran, nearly all of them refusals.
+  Three tests failed in that run only because it measured a copy of `src` outside the
+  repository, from which the library cannot find the repository's own files (the phase-fixture
+  catalogue, the CLI's repository root, the manifest schema); all three pass on the repository.
+- New tests for those gaps, each passing on `2ae2c27` and on the final tree, 184 in all:
+  - with the tranches: `test_labotex_reader_edges.py` (13), `test_defocus_calibration_validation.py`
+    (23), `test_xrd_measurement_validation.py` (32);
+  - then `test_diffraction_request_validation.py` (39: the powder, stress, lattice-parameter,
+    SAED, Kikuchi and multislice refusals, the spot table's finiteness checks and the order in
+    which a doubly wrong request is refused), `test_texture_inversion_validation.py` (17),
+    `test_core_phase_and_or_validation.py` (15), `test_ebsd_graph_request_validation.py` (10),
+    `test_ebsd_adapter_phase_binding.py` (8), `test_fib_tem_request_validation.py` (7),
+    `test_plotting_request_validation.py` (9), `test_app_request_validation.py` (9) and two in
+    `test_parent_grain_reconstruction.py` (no child grain; no adjacency).
+  - `record_calls` A/B against `2ae2c27` over those nine files, all 58 targets: 156 tests passed
+    on both trees, 593 recorded calls in 37 targets (99 raising, in 25), 0 differ.
+- With them, 33 changed functions still have a line or branch no test runs. None is a step the
+  refactor added a decision to; each is a branch the original function had. By kind:
+  - a check the workbench's parameter validation makes first, so the operation's own check is a
+    second line: `_stress_reflection` (three indices), `_stress_free_spacing` (0 0 0) and
+    `_section_sources` (scans not an object) are refused by the registry before the handler runs;
+  - a route from a failure message to the field to fix, reached only by a failing determination
+    of that kind: two routes of `_stress_failure_field` (the existing tests reach the same fields
+    through earlier checks) and three of `_lattice_failure_field`;
+  - conditions the library makes impossible or very hard to reach: in `_kikuchi_reflections`, no
+    reflection after the centring condition, all structure factors zero, and none above
+    `min_relative_intensity` (after normalization the strongest is 1 and the threshold is at
+    most 1, so the last cannot happen); `_searched_correspondence` finding none;
+    `_proper_setting` and `_setting_rotation_between` with no proper rotation between settings;
+    `_set_ang_block_field`, whose caller passes only the four block keys; `_orix_points` for a
+    map without phase IDs (every orix map carries them);
+  - a `continue` or `return None` filter inside a search that no fixture triggers:
+    `_spot_deviations`, `_angle_deviations`, `_assignment_solution`, `_zone_spot`,
+    `_atlas_entry`, `_plane_primitives`, `_direction_arrows`, `_propagate_through_slices`,
+    `_regularized_system`, `_overlay_band`, `_name_drawn_connecting_band`, `_cohen_system`,
+    `_cohen_cell`, `_score_rows`, `_plan_notes`, `_correlation_warnings`,
+    `_tensor_unavailable_reason`;
+  - inputs a test would have to build a file or structure for: `_scalar_channel_values` (a scan
+    without the chosen channel), `_imported_specimen` and `_crystal_specimen` (an imported
+    structure; a dislocation specimen sized by thickness), `_cell_system` (a phase outside the
+    seven systems), `_random_reference` (a measured random standard).
+  These are left for Q1 coverage work; each is listed here with its reason.
+- Checks for the test commit: `ruff check src tests scripts worked_examples`, `mypy src` (315
+  files) and `scripts/check_repo_integrity.py` pass; the ratchet, documentation-policy, CI-policy
+  and repository-integrity tests pass. CI was not run (owner's instruction).
+- Register row Q3.6 reads done; scoreboard row added; CHANGELOG states the 184 tests.
 
 ### Q3.2, Q3.5, Q3.6 every function above McCabe 15 (2026-12-29, Claude; done)
 

@@ -503,6 +503,14 @@ Tooling, no effect on results:
   report). Each returns the same result and raises the same error with the
   same message as before; 90 new tests pin the refusals and edge cases no test
   had reached.
+- The 59 functions between McCabe 11 and 15 are split into named steps as
+  well (734 to 218 in sum; highest now 10), so no function in the library is
+  above 10, and ruff's `C901` now enforces 10 on `src` at every commit. Each
+  returns the same result and raises the same error with the same message as
+  before, and a doubly invalid input still gets the message it got before;
+  184 new tests pin the refusals and edge cases no test had reached.
+- `scripts/refactoring/record_calls.py` also records a workbench operation
+  dispatched through its registry (it had recorded only direct calls).
 - `scripts/quality_metrics.py` reports the highest complexity of any function,
   not only of those above the limit (with none above it, it reported 0).
 - Coverage is measured for branches as well as lines (`[tool.coverage.run]`

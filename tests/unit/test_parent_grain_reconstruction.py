@@ -1316,3 +1316,20 @@ def test_neighbour_search_support_matches_a_brute_force_count(builder_name: str)
     disagreements = fast != brute
     assert np.all(np.abs(distances[disagreements] - tolerance) < 1e-9)
     assert brute.sum() > count * variants.shape[0]  # the comparison is not vacuous
+
+
+def test_reconstruction_needs_a_child_grain() -> None:
+    children, _, _, _, ks = _planted_microstructure()
+    with pytest.raises(ValueError, match="requires at least one child grain"):
+        reconstruct_parent_grains(children[:0], np.zeros((0, 2), dtype=np.int64), ks)
+
+
+def test_without_adjacency_every_child_is_its_own_parent_grain() -> None:
+    children, _, _, _, ks = _planted_microstructure()
+    result = reconstruct_parent_grains(
+        children, np.zeros((0, 2), dtype=np.int64), ks, tolerance_deg=2.0
+    )
+    assert result.edges_tested == 0
+    assert result.edges_linked == 0
+    assert result.parent_labels.tolist() == list(range(len(children)))
+    assert result.cluster_sizes.tolist() == [1] * len(children)
