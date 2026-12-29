@@ -100,9 +100,20 @@ Baseline (2026-12-29; `python scripts/quality_metrics.py`, coverage at `0415246`
     was copied back, checked file by file, and the phase recorded again under a 2-hour limit.)
   - The files with new tests, A/B again over their targets with the files that already tested
     them: 132 tests passed on both trees, 205 recorded calls (71 raising), 0 differ.
+- Commits, one per tranche: `6318e0e` core, adapters, texture (12), with `record_calls`, the
+  LaboTex and calibration tests and this entry; `3ffc5a4` diffraction (14); `d27e78b` the
+  workbench (15 and the nested `draw`; its message says sixteen, a miscount); `b33df82` EBSD,
+  experimental, FIB, TEM and plotting (17). No tranche imports a name another one adds, and no
+  module lost a top-level name, so each commit imports cleanly on its own; the tests ran on the
+  final tree.
+- Then the configuration: ruff `C901` with `max-complexity = 10` on `src` (tests, scripts and
+  worked examples are exempt, as from the docstring rules); `COMPLEXITY_LIMIT = 10` in
+  `scripts/quality_metrics.py`, whose report now has a row for functions above 15 in place of
+  the row for the limit; `quality_baseline.json` regenerated (limit 10, `complexity` empty).
+  The ratchet, documentation-policy, CI-policy and repository-integrity tests pass (61).
 - Next: coverage of the changed functions over the A/B test set (83 functions have a line or
   branch no test runs, nearly all refusals); tests for those, passing on both trees; then the
-  configuration commit (ruff `C901` at 10, the ratchet at 10, empty baseline) and the register.
+  register, the scoreboard and the CHANGELOG.
 
 ### Q3.2, Q3.5, Q3.6 every function above McCabe 15 (2026-12-29, Claude; done)
 

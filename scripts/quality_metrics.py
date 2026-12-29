@@ -56,8 +56,10 @@ API_SNAPSHOT_PATH = REPO_ROOT / "docs" / "development" / "public_api_snapshot.js
 # Thresholds of the ratchet. A function above COMPLEXITY_LIMIT, or a module
 # above MODULE_LINE_LIMIT, must be listed in the baseline; nothing new may join
 # the list. MODULE_GROWTH_ALLOWANCE lets a listed module take a bug fix without
-# a split, while a feature has to go into a new module.
-COMPLEXITY_LIMIT = 15
+# a split, while a feature has to go into a new module. The complexity limit was
+# 15 until Q3.6 brought every function under `src` to 10 or less (2026-12-29);
+# ruff's C901 now enforces the same 10 on `src` at every commit.
+COMPLEXITY_LIMIT = 10
 MODULE_LINE_LIMIT = 2000
 MODULE_GROWTH_ALLOWANCE = 50
 
@@ -317,6 +319,7 @@ def collect(coverage_json: Path | None = None) -> dict[str, Any]:
             "limit": COMPLEXITY_LIMIT,
             "over_limit": len(offenders),
             "over_10": len(over_ten),
+            "over_15": sum(1 for value in over_ten.values() if value > 15),
             "max": highest_complexity(over_ten),
             "offenders": dict(sorted(offenders.items(), key=lambda kv: (-kv[1], kv[0]))),
         },
@@ -393,7 +396,7 @@ def markdown(report: dict[str, Any]) -> str:
     lines = [
         "| Metric | Value |",
         "| --- | ---: |",
-        f"| Functions above McCabe {complexity['limit']} | {complexity['over_limit']} |",
+        f"| Functions above McCabe 15 | {complexity['over_15']} |",
         f"| Functions above McCabe 10 | {complexity['over_10']} |",
         f"| Highest McCabe complexity | {complexity['max']} |",
         f"| Modules above {modules['limit']} lines | {len(modules['over_limit'])} |",

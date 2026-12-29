@@ -1,6 +1,6 @@
 {
   "_comment": "Ratchet ceilings of the quality program (docs/development/quality_program_2027.md). Regenerate with `python scripts/quality_metrics.py --write-baseline` only after lowering debt; tests/unit/test_quality_ratchets.py refuses any increase.",
-  "complexity_limit": 15,
+  "complexity_limit": 10,
   "complexity": {},
   "module_line_limit": 2000,
   "module_growth_allowance": 50,
