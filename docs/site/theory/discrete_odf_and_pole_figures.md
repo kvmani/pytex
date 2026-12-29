@@ -48,8 +48,13 @@ of $f$ over the fibre of orientations taking $\mathbf{h}$ to $\mathbf{y}$. For a
 $K = \sum_l A_l\,\chi_l$ that integral is the kernel's Radon transform,
 $R_K(\theta) = \sum_l A_l\,P_l(\cos\theta)$, with $\theta$ the angle between $\mathbf{y}$ and
 $g_i \mathbf{h}$. PyTex uses $R_K$ (`KernelSpec.pole_response`); for de la Vallee Poussin it has
-the same closed form as the kernel, and for von Mises-Fisher the kernel itself is used as a
-documented approximation. A diffraction pole figure cannot tell $\mathbf{h}$ from $-\mathbf{h}$
+the same closed form as the kernel. Von Mises-Fisher, $K(\omega) = e^{\kappa(\cos\omega - 1)}$,
+has no finite series, but on the fibre $\cos(\omega/2) = \cos(\theta/2)\,|\cos(t/2)|$ for the
+spin $t$, so its transform is
+$R_K(\theta) \propto e^{\kappa(\cos\theta - 1)}\,\tilde I_0\!\left(\kappa(1 + \cos\theta)/2\right)$,
+with $\tilde I_0$ the exponentially scaled modified Bessel function. (Using $K(\theta)$ instead,
+as PyTex did before 2026-12-29, was 0.6 % of the peak off at a 10° halfwidth and 15 % at 40°.)
+A diffraction pole figure cannot tell $\mathbf{h}$ from $-\mathbf{h}$
 (Friedel's law), so with `antipodal=True` the response is
 $\tfrac{1}{2}\left[R_K(\theta) + R_K(\pi - \theta)\right]$, which annihilates every odd-degree term
 and leaves the random level, `random_pole_density`, unchanged.

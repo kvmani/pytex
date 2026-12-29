@@ -539,15 +539,35 @@ class KernelSpec:
         Vallee Poussin it keeps the closed form :math:`\cos^{2\kappa}(\theta/2)`,
         so ``evaluate`` and ``pole_response`` coincide; for Gaussian and
         Abel-Poisson they do not, and using ``K(theta)`` on the sphere made an
-        Abel-Poisson pole figure peak 1.8 times too high. The von Mises-Fisher
-        spec has no SO(3) series and keeps ``K(theta)``, within 0.5 % of its
-        transform at a 10-degree halfwidth.
+        Abel-Poisson pole figure peak 1.8 times too high.
+
+        The von Mises-Fisher spec has no SO(3) series, but its transform has a
+        closed form. On the fibre at polar angle ``theta``,
+        ``cos(omega / 2) = cos(theta / 2) |cos(t / 2)|`` for the spin ``t``, so
+        averaging ``exp(kappa (cos omega - 1))`` over ``t`` gives
+        :math:`e^{\kappa(\cos\theta - 1)}\,
+        \tilde I_0(\kappa (1 + \cos\theta) / 2) / \tilde I_0(\kappa)`, with
+        :math:`\tilde I_0` the exponentially scaled Bessel function. Using
+        ``K(theta)`` instead, as PyTex did before 2026-12-29, was 0.6 % of the
+        peak off at a 10-degree halfwidth but 4 % at 25 and 15 % at 40 degrees,
+        so a broad von Mises-Fisher ODF disagreed with its own pole figures.
 
         Values are scaled to 1 at ``theta = 0``, the "response" scale that
         :func:`random_pole_density` converts to multiples of random.
         """
 
         angle_array = np.asarray(angles_rad, dtype=np.float64)
+        if self.name == "von_mises_fisher":
+            from scipy.special import ive
+
+            kappa = float(np.log(2.0) / (1.0 - np.cos(np.deg2rad(self.halfwidth_deg))))
+            cosines = np.clip(np.cos(angle_array), -1.0, 1.0)
+            values = (
+                np.exp(kappa * (cosines - 1.0))
+                * ive(0, kappa * (1.0 + cosines) / 2.0)
+                / float(ive(0, kappa))
+            )
+            return np.ascontiguousarray(np.asarray(values, dtype=np.float64))
         if self.name not in {"gaussian", "abel_poisson"}:
             return np.asarray(self.evaluate(angle_array), dtype=np.float64)
         series_kernel = self.as_so3_kernel()

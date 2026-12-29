@@ -64,6 +64,14 @@ downstream analyses depend on them.
 
 ### Fixed
 
+- A von Mises-Fisher kernel ODF now agrees with its own pole figures. The pole
+  response used the kernel itself, `K(theta)`, on the sphere, which is not the
+  projection of the orientation kernel: 0.6 % of the peak off at a 10 degree
+  halfwidth, 4 % at 25 and 15 % at 40, so broad von Mises-Fisher pole figures,
+  their m.r.d. scaling and inversions built on them were distorted.
+  `KernelSpec.pole_response` now uses the exact transform,
+  `exp(kappa (cos theta - 1)) I0~(kappa (1 + cos theta) / 2) / I0~(kappa)`,
+  which the property tests check against the fibre mean of the density.
 - The fundamental-region representative of an orientation whose symmetry
   orbit holds only half turns (possible in monoclinic and lower groups) no
   longer depends on how the orientation was written. For a half turn `w = 0`,

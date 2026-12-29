@@ -24,6 +24,66 @@ Baseline (2026-12-29; `python scripts/quality_metrics.py`, coverage at `0415246`
 - 1 property-test file;
 - full suite about 54 minutes.
 
+### Q2.5 texture laws, and the von Mises-Fisher pole-figure defect (2026-12-29, Claude; done)
+
+- `tests/unit/test_texture_properties.py`, 9 laws over six Laue classes (`m-3m`, `6/mmm`, `-3m`,
+  `4/mmm`, `mmm`, `12/m1`), all four kernels and optional orthorhombic specimen symmetry:
+  - every SO(3) kernel equals its character series `sum A_l chi_l`, falls to half its peak at the
+    halfwidth, and integrates to 1 under the Haar measure;
+  - the density is a class function of crystal and specimen symmetry;
+  - the m.r.d. density has mean 1 over SO(3);
+  - a mixture is the weighted mean of its parts, and scaling the weights changes nothing;
+  - a specimen rotation turns the density and every pole figure;
+  - the scaled pole figure has mean 1 over the sphere;
+  - a family pole figure does not depend on which member names it;
+  - Friedel pole figures are centrosymmetric and are the mean of the `h` and `-h` figures;
+  - **a pole figure is the fibre mean of the density** (Bunge eq. 4.2), the identity that ties a
+    pole figure to its ODF.
+  - Monte Carlo means are judged at six standard errors of their own sample.
+- Discriminating power, each mutant patched into the library and killed:
+  - evaluation without symmetrization (class-function law);
+  - the old `|G_c|` scale error (mean-one law);
+  - pole figures of the named member only (family law);
+  - the old von Mises-Fisher response (fibre law).
+- **Defect found and fixed: a von Mises-Fisher ODF disagreed with its own pole figures.**
+  - `KernelSpec.pole_response` used `K(theta)` on the sphere. The docstring said "within 0.5 %
+    at a 10-degree halfwidth", but the error grows with halfwidth: measured against the exact
+    transform, it is 0.14 % of the peak at 5 deg, 0.56 % at 10, 1.3 % at 15, 4.0 % at 25 and
+    14.6 % at 40.
+  - Now the closed form `exp(kappa (cos theta - 1)) I0~(kappa (1 + cos theta) / 2) / I0~(kappa)`,
+    from `cos(omega/2) = cos(theta/2) |cos(t/2)|` on the fibre. The derivation was checked
+    against de la Vallee Poussin, where the same quadrature agrees to 7e-15.
+  - `random_pole_density` integrates the response, so it follows.
+  - The existing Radon test now includes von Mises-Fisher.
+  - Theory note `discrete_odf_and_pole_figures` updated.
+  - No worked example uses the kernel; the regenerated pages are unchanged.
+- **For Q2.7 (Codex): `Phase` does not check that its symmetry is a symmetry of its lattice.**
+  - Reproduce: `Phase(lattice=Lattice(5, 6, 7, 90, 100, 90), symmetry=from_point_group("2/m"))`
+    is accepted. The bare `2/m` is c-unique (documented in `notation_and_conventions.md`), and
+    its two-fold along `c` maps the Miller indices (110) to non-integer indices on this
+    b-unique cell. `12/m1` is the consistent choice.
+  - The readers already resolve the unique axis from the cell (`pytex.core.point_groups.point_group_for_cell`).
+    The gap is in direct construction.
+  - Suggested check in `Phase.__post_init__`: every operator `S` satisfies
+    `A^-1 S A` integral to 1e-6, with `A` the direct basis.
+  - Probe over the 33 test files that build monoclinic, triclinic or CIF phases (2,277 passed):
+    5 inconsistent constructions, all in tests:
+    - `test_tem_tilt_navigation.py:121`: monoclinic zirconia, beta 99.2, with bare `2/m`. It
+      should be `12/m1`.
+    - `test_orientation_utilities.py:224`: the groups `3`, `32`, `6` and `622` on a 3.6 A cubic
+      cell, a convenience in an orientation-projection test that never uses the lattice. A check
+      will need a hexagonal cell there.
+  - Library code built no inconsistent phase in these lanes. The first probe run reported 0 because its exception handler hid an
+    attribute error; the fixed probe flags the reproduction above.
+  - This test file uses `12/m1`. I did not change `Phase`: Q2.7 is Codex's work package.
+- Evidence:
+  - texture, XRDML, LaboTex, harmonic, pole-figure, ghost, component-fitting, Kearns and app
+    texture tests plus integration: 522 passed;
+  - explore profile (500 examples each): the first 8 laws passed in 32.9 min, and the fibre law
+    passed in 11.9 min;
+  - Sphinx `--max-warnings 0`: 0 warnings;
+  - ruff, mypy and integrity clean.
+
 ### Q2.6 EBSD segmentation laws, explore budgets, and the half-turn hemisphere defect (2026-12-29, Claude; done)
 
 - **Explore profile made real.** An explicit `@settings(max_examples=n)` overrides the Hypothesis

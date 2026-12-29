@@ -771,13 +771,16 @@ def test_specimen_symmetry_is_imposed_on_the_density() -> None:
         assert_allclose(np.asarray(odf.evaluate(turned, normalized=True)), base, rtol=1e-9)
 
 
-@pytest.mark.parametrize("name", ["de_la_vallee_poussin", "gaussian", "abel_poisson"])
+@pytest.mark.parametrize(
+    "name", ["de_la_vallee_poussin", "gaussian", "abel_poisson", "von_mises_fisher"]
+)
 def test_pole_response_is_the_radon_transform_of_the_kernel(name: str) -> None:
     """A single-orientation ODF's pole figure equals its fibre integral.
 
     ``K(theta)`` on the sphere is exact only for de la Vallee Poussin; the
     Abel-Poisson pole figure peaked 1.8 times too high before ``pole_response``
-    used the Legendre series.
+    used the Legendre series, and von Mises-Fisher, before its closed-form
+    transform, was 0.6 % of the peak off at this halfwidth and 15 % at 40 deg.
     """
 
     from pytex.texture.models import random_pole_density
