@@ -151,9 +151,12 @@ class SpaceGroupSpec:
                 # The operations are in the input basis. In a primitive cell
                 # the identity rotation occurs exactly once, with no extra
                 # lattice translations from a conventional centring.
-                rotations = analyzer.get_symmetry_dataset().rotations
-                pure_translations = np.all(rotations == np.eye(3, dtype=int), axis=(1, 2))
-                if np.count_nonzero(pure_translations) == 1:
+                operations = analyzer.get_symmetry_operations(cartesian=False)
+                identity = np.eye(3)
+                pure_translations = sum(
+                    np.array_equal(operation.rotation_matrix, identity) for operation in operations
+                )
+                if pure_translations == 1:
                     setting = "primitive"
             return cls(
                 symbol=symbol,

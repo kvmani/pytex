@@ -73,6 +73,11 @@ Starting point. `5960106f7582b89396128822ae22a8af015ef308`, independently matche
    crystallography, JSON, app CIF and class-atlas checks passed. This increment covers primitive
    imports. General nonstandard centred supercells and the manual workbench form remain scoped
    to their documented settings.
+8. Dependency compatibility. Read fractional space-group operations through pymatgen's
+   public API so primitive-setting detection also works when spglib returns a dictionary.
+   The two centring regressions passed with pymatgen 2024.5.1, spglib 2.4.0 and their older
+   numerical stack. The current-dependency lane passed 270 tests, along with Ruff, mypy and
+   repository integrity. The full Python run began before this compatibility adjustment.
 
 Resume. The first independent full Python run was interrupted by a concurrent push after
 1,108 passes and 14 skips. On 2026-12-29 the owner confirmed the other writer had finished.
