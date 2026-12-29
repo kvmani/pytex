@@ -5,7 +5,7 @@ current enough that work can resume after an interrupted agent session without r
 history. Governed by the cardinal rule in `AGENTS.md`: ledger plus commit-and-push to `main`
 after every substantial increment.
 
-## Independent PyTex codebase review (2026-12-28, Codex; active)
+## Independent PyTex codebase review (2026-12-28, Codex, complete on 2026-12-29)
 
 Goal. Independently audit the latest `main` after the six-tranche review for research and
 teaching correctness, repair demonstrated defects, and rank remaining improvements.
@@ -95,11 +95,23 @@ Starting point. `5960106f7582b89396128822ae22a8af015ef308`, independently matche
     the concurrent checks. It completed in 525 seconds on the retry with a 900-second local
     timeout and its assertions intact. The standard bundling script then passed using the
     notebook cache, producing 459 files. A clean wheel installation with no Sphinx served 324
-    HTML pages offline and passed six installed route checks and schema resource checks, plus a separate
-    workbench smoke test serving HTML, CSS and JavaScript and returning the planted 79° result.
+    HTML pages offline and passed six installed route checks and schema resource checks, plus
+    a workbench smoke test serving HTML, CSS and JavaScript and returning the planted 79° result.
     The checkout server and documentation-policy lane passed all 89 tests with the bundle.
+12. Full Python acceptance. The saved `python -m pytest -o addopts='' -q -ra --durations=20`
+    run completed on Linux with Python 3.12.14 in 53 minutes 45 seconds. It reported 9,949
+    passed, 21 skipped and zero failures. Nine skips required optional abTEM or ASE, six
+    manifest cases required user input, and six required the documentation bundle. The
+    separate 89-test server and documentation lane passed with the bundle present. The full
+    run started at `800d21b`. The only later production change was `b9e5b98`, the pymatgen
+    compatibility adjustment covered by the 270-test current-dependency lane and two tests
+    on the older stack. The later Chromium test change was verified separately.
 
-Review priorities after this checkpoint.
+Verdict. The code audit and local acceptance are complete. The repaired workflows are ready
+for owner review for teaching and controlled scientific analysis. Measured parent-reconstruction
+accuracy and parity with an independently reconstructed parent map remain unverified.
+
+Follow-up priorities.
 
 1. Validate measured parent reconstruction on registered maps and independently marked twin
    boundaries. Predefine overlap and boundary scoring, test all four Collins boundaries,
@@ -107,14 +119,15 @@ Review priorities after this checkpoint.
 2. Generalize centring to the actual translation subgroup of nonstandard centred cells.
    Persist the basis-dependent condition through phase exchange and workbench input. Accept it
    when permuted and transformed bases give the same allowed Cartesian reflections.
-3. Profile the TEM indexing tutorial and the browser's longest operations using isolated,
-   reproducible resource budgets. Preserve the current scientific and display assertions while
-   checking cold-cache duration and peak memory.
+3. Profile the TEM indexing tutorial, the longest workbench operations and OR dossier exports
+   under an isolated resource budget. The slowest dossier export test took 65 seconds in the
+   full run. Preserve the scientific and display assertions while checking cold-cache duration
+   and peak memory.
 
-Resume. The first independent full Python run was interrupted by a concurrent push after
+Run history. The first independent full Python run was interrupted by a concurrent push after
 1,108 passes and 14 skips. On 2026-12-29 the owner confirmed the other writer had finished.
 Saved a private copy of the pending diff and reconciled with `20db004`, preserving its class
-model regeneration. The independent full Python acceptance run is still in progress.
+model regeneration. The resumed acceptance results are recorded above.
 
 ## Code review and EBSD performance program (2026-12-27, Claude; T1-T6 complete on 2026-12-28)
 
