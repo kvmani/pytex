@@ -90,11 +90,31 @@ Starting point. `5960106f7582b89396128822ae22a8af015ef308`, independently matche
     Collins measured-parent maps and independent registration landmarks were absent from the
     authorized project locations. Measured spatial twin recovery and externally reconstructed
     parent-map parity remain open.
+11. Local distribution acceptance at `4eefd7c`. Strict Sphinx passed with warnings treated
+    as errors. The TEM indexing notebook exceeded the standard 300-second cell timeout under
+    the concurrent checks. It completed in 525 seconds on the retry with a 900-second local
+    timeout and its assertions intact. The standard bundling script then passed using the
+    notebook cache, producing 459 files. A clean wheel installation with no Sphinx served 324
+    HTML pages offline and passed six installed route checks and schema resource checks, plus a separate
+    workbench smoke test serving HTML, CSS and JavaScript and returning the planted 79° result.
+    The checkout server and documentation-policy lane passed all 89 tests with the bundle.
+
+Review priorities after this checkpoint.
+
+1. Validate measured parent reconstruction on registered maps and independently marked twin
+   boundaries. Predefine overlap and boundary scoring, test all four Collins boundaries,
+   and report vendor agreement separately. This depends on authorized maps and landmarks.
+2. Generalize centring to the actual translation subgroup of nonstandard centred cells.
+   Persist the basis-dependent condition through phase exchange and workbench input. Accept it
+   when permuted and transformed bases give the same allowed Cartesian reflections.
+3. Profile the TEM indexing tutorial and the browser's longest operations using isolated,
+   reproducible resource budgets. Preserve the current scientific and display assertions while
+   checking cold-cache duration and peak memory.
 
 Resume. The first independent full Python run was interrupted by a concurrent push after
 1,108 passes and 14 skips. On 2026-12-29 the owner confirmed the other writer had finished.
 Saved a private copy of the pending diff and reconciled with `20db004`, preserving its class
-model regeneration. Continue with fresh acceptance checks.
+model regeneration. The independent full Python acceptance run is still in progress.
 
 ## Code review and EBSD performance program (2026-12-27, Claude; T1-T6 complete on 2026-12-28)
 
