@@ -1035,6 +1035,34 @@ def test_single_parent_consistency_splits_a_coincidentally_joined_cluster() -> N
         assert distance == pytest.approx(0.0, abs=1e-6)
 
 
+def test_parent_vote_counts_and_removes_support_in_bounded_batches(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pytex.experimental import parent_grain_reconstruction as reconstruction
+
+    batches: dict[bool, list[int]] = {False: [], True: []}
+
+    class SmallBatchNeighbours(reconstruction._CandidateNeighbours):
+        def __init__(self, *args):
+            super().__init__(*args, block=48)
+
+        def unique_pairs(self, points, *, by_owner):
+            # KD-tree hits may be dense. The caller must consume batches,
+            # including when removing a parent's members from the vote.
+            assert points.size <= self.block
+            batches[by_owner].append(points.size)
+            return super().unique_pairs(points, by_owner=by_owner)
+
+    monkeypatch.setattr(reconstruction, "_CandidateNeighbours", SmallBatchNeighbours)
+    children, adjacency, planted, _, ks = _ambiguously_joined_parents()
+    result = reconstruct_parent_grains(children, adjacency, ks, tolerance_deg=2.0)
+
+    assert result.edges_linked == len(adjacency)
+    assert result.parent_count == 2
+    assert _partitions_equal(result.parent_labels, planted)
+    assert all(len(calls) >= 2 for calls in batches.values())
+
+
 def test_a_one_grain_parent_is_not_swallowed_by_a_large_neighbour() -> None:
     """A majority vote must not let a big parent claim grains it cannot explain.
 

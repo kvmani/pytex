@@ -54,7 +54,7 @@ class ParentGrainReconstructionResult:
     misorientations lying within ``tolerance_deg`` of the same-parent
     fingerprint. It is the controlling reliability number for the clustering:
     a densely connected grain graph gives many chances for such a coincidence,
-    and one is enough to merge two parents irreversibly. See
+    and one can connect two distinct parents before the consistency vote. See
     ``describe()``, which warns when the expected number of chance links is
     not small.
     """
@@ -273,10 +273,9 @@ class _CandidateNeighbours:
     ``P S_p``. Candidates are indexed with both quaternion signs; a query uses
     every parent-symmetric copy of ``P`` under the chord radius
     ``2 sin(tau / 4)``, the same test as ``angle <= tau`` for unit quaternions.
-    Symmetric copies are at least 90 degrees apart in every crystallographic
-    group, so a candidate matches at most one copy below 45 degrees. The
-    relation is symmetric (``angle(P S, Q) = angle(Q S^T, P)``), which lets the
-    vote remove a claimed group's support by searching from its members.
+    Matches against more than one symmetric copy are counted once per grain.
+    The relation is symmetric (``angle(P S, Q) = angle(Q S^T, P)``), which lets
+    the vote remove a claimed group's support by searching from its members.
     """
 
     def __init__(
@@ -385,8 +384,8 @@ def _vote_partition_cluster(
     Proposing ``C V_0`` alone was right only when the child happened to be
     stored on the branch ``P V_k^T``; on measured data it proposed a wrong
     parent for most members. Support is counted by a neighbour search over the
-    candidate parents (:func:`_support_pairs`), which keeps the cost near
-    linear in the cluster size where an all-pairs comparison is quadratic.
+    candidate parents. Hits are consumed in batches so dense matches do not
+    require storing a cluster-wide pair table.
 
     Returns ``(local_member_indices, seed_parent_matrix)`` per group.
     """
@@ -402,8 +401,14 @@ def _vote_partition_cluster(
     # support[p]: how many members could descend from candidate p. Counted
     # once, then reduced by each claimed group's members, so the vote costs
     # about one neighbour search per candidate however many groups form.
-    pair_points, _ = neighbours.unique_pairs(every_point, by_owner=False)
-    support = np.bincount(pair_points, minlength=neighbours.point_count)
+    support = np.zeros(neighbours.point_count, dtype=np.int64)
+    for start in range(0, neighbours.point_count, neighbours.block):
+        batch = every_point[start : start + neighbours.block]
+        pair_points, _ = neighbours.unique_pairs(batch, by_owner=False)
+        support[batch] = np.bincount(pair_points - start, minlength=batch.size)
+
+    branch_indices = np.arange(neighbours.branch_count, dtype=np.int64)
+    members_per_batch = max(1, neighbours.block // neighbours.branch_count)
     alive = np.ones(member_count, dtype=bool)
     groups: list[tuple[np.ndarray, np.ndarray]] = []
     while np.any(alive):
@@ -420,12 +425,13 @@ def _vote_partition_cluster(
         groups.append((members, neighbours.flat[best]))
         alive &= ~claimed
         if np.any(alive):
-            member_points = (
-                members[:, None] * neighbours.branch_count
-                + np.arange(neighbours.branch_count, dtype=np.int64)[None, :]
-            ).ravel()
-            supported, _ = neighbours.unique_pairs(member_points, by_owner=True)
-            support -= np.bincount(supported, minlength=neighbours.point_count)
+            # Keep all candidates of a member in the same batch. Otherwise
+            # two matching branches could subtract that member's vote twice.
+            for start in range(0, members.size, members_per_batch):
+                batch = members[start : start + members_per_batch]
+                member_points = (batch[:, None] * neighbours.branch_count + branch_indices).ravel()
+                supported, _ = neighbours.unique_pairs(member_points, by_owner=True)
+                np.add.at(support, supported, -1)
     return groups
 
 

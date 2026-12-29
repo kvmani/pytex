@@ -55,12 +55,19 @@ Starting point. `5960106f7582b89396128822ae22a8af015ef308`, independently matche
    failed the extreme halfwidth and spherical mean checks and returned zero for the narrow
    kernel's zeroth coefficient. All 273 tests in the combined adapter, texture, workbench
    derivation and parent reconstruction lane passed. Ruff, mypy and repository integrity passed.
+6. Parent reconstruction vote. Consume candidate hits in batches during both initial support
+   counting and removal of claimed grains. Keep all candidate branches for one grain together
+   when subtracting votes so an eligible grain is counted once. The old code passed the entire
+   192-candidate test cluster to the pair collector despite a 48-candidate batch limit. The
+   new regression forced multiple batches in both directions and kept the exact planted
+   two-parent partition. The combined 273-test lane passed, including OR refinement. Dense
+   candidate matches can still take quadratic time. This change establishes a bound on the
+   retained pair table with respect to batch size, with no measured EBSD inference claimed.
 
 Resume. The first independent full Python run was interrupted by a concurrent push after
 1,108 passes and 14 skips. On 2026-12-29 the owner confirmed the other writer had finished.
 Saved a private copy of the pending diff and reconciled with `20db004`, preserving its class
-model regeneration. Continue with parent-vote memory, basis-dependent centring, and fresh
-acceptance checks.
+model regeneration. Continue with basis-dependent centring and fresh acceptance checks.
 
 ## Code review and EBSD performance program (2026-12-27, Claude; T1-T6 complete on 2026-12-28)
 
