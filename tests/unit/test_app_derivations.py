@@ -228,7 +228,7 @@ class TestCtf:
     def test_the_first_zero_is_a_whole_multiple_of_pi(self) -> None:
         import math
 
-        from pytex.app.services.tem_hrem import _aberrations_from_request
+        from pytex.app.services._hrem_specimen import _aberrations_from_request
         from pytex.diffraction.hrem import DoubleCorrectionMode
 
         result = REGISTRY.call("tem.ctf_calculator", {})

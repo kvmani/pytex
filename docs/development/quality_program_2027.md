@@ -115,7 +115,7 @@ may take any open WP.
 | Q4.2 | Split `core/orientation.py` (4,194; 3,867 after Q5.1 moved the quaternion algebra to `core/quaternions.py`) | `core/orientation*`, `core/quaternions.py` | Q0 | Claude | done (commit tagged `[Q4.1][Q4.2][Q4.3]`; facade over `core/_orientation_*`, five parts, largest 1,439) |
 | Q4.3 | Split `ebsd/models.py` (4,033; 3,754 after Q3.1 moved the topology helpers to `ebsd/_map_topology.py`) | `ebsd/models*`, `ebsd/_*` | Q3.1 | Claude | done (commit tagged `[Q4.1][Q4.2][Q4.3]`; facade over `ebsd/_map_*` and `ebsd/_crystal_map.py`, largest 1,768) |
 | Q4.4 | Split `app/services/xrd.py` (4,614; 3,603 after Q3.4 moved the result-stage builders to `app/services/_xrd_stages.py`) and `xrd_stress.py` | `app/services/xrd*`, `app/services/_xrd*` | Q3.4 | Codex | claimed by Claude 2026-12-29 (owner reassigned) |
-| Q4.5 | Split `app/services/tem.py` (4,139) and `tem_hrem.py` | `app/services/tem*` | Q0 | Codex | claimed by Claude 2026-12-29 (owner reassigned) |
+| Q4.5 | Split `app/services/tem.py` (4,139) and `tem_hrem.py` | `app/services/tem*` | Q0 | Codex | done by Claude (owner reassigned; commit tagged `[Q4.5]`; facades over `app/services/_tem_*` and `_hrem_*`, 14 parts, largest 832) |
 | Q4.6 | Split `app/services/variants.py` (3,570) | `app/services/variants*` | Q0 | either (released by Claude 2026-12-29) | done by Claude (commit tagged `[Q4.6]`; facade over `app/services/_variants_*`, five parts, largest 985) |
 | Q4.7 | Split `diffraction/xrd_residual_stress.py` (3,062) and `xrd_lattice_parameter.py` | those modules | Q3.2 | Codex | claimed by Claude 2026-12-29 (owner reassigned) |
 | Q4.8 | The remaining modules above 2,000 lines (`texture/models.py`, `diffraction/models.py`, `contracts.py`, `plotting/crystal3d.py` (2,080 after Q3.3), `app/services/{calculator,ebsd,crystal}.py` (`ebsd.py` 2,310 after Q3.4)) | those modules | Q4.1–Q4.7 | either | claimed by Claude 2026-12-29 (owner reassigned) |
@@ -166,6 +166,7 @@ Update after each finished WP with the script's output.
 | 2026-12-29 | Q3.3, Q3.4 | 20 | 79 | 17 | 100.0% | 22 | 5 | (refactor; 15 functions below McCabe 15, outputs identical) |
 | 2026-12-29 | Q4.1–Q4.3 | 20 | 79 | 14 | 100.0% | 22 | 5 | 93.28% / 78.69% (full suite, per-file coverage run) |
 | 2026-12-29 | Q4.6 | 20 | 79 | 13 | 100.0% | 22 | 5 | (refactor; manifest and example results identical) |
+| 2026-12-29 | Q4.5 | 20 | 79 | 11 | 100.0% | 22 | 5 | (refactor; manifest and example results identical) |
 
 ## Owner decisions and actions
 

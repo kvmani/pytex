@@ -241,7 +241,7 @@ class TestOrientationHelper:
     """The placement helper, checked against the geometry it claims."""
 
     def test_the_axis_ends_up_along_the_beam(self) -> None:
-        from pytex.app.services.tem import _orientation_with_axis_on_beam
+        from pytex.app.services._tem_geometry import _orientation_with_axis_on_beam
         from pytex.core.lattice import ZoneAxis
         from pytex.tem.stage import StagePosition, beam_direction_holder
 
@@ -257,7 +257,7 @@ class TestOrientationHelper:
         assert np.allclose(placed, beam / np.linalg.norm(beam), atol=1e-9)
 
     def test_the_roll_keeps_the_axis_on_the_beam(self) -> None:
-        from pytex.app.services.tem import _orientation_with_axis_on_beam
+        from pytex.app.services._tem_geometry import _orientation_with_axis_on_beam
         from pytex.core.lattice import ZoneAxis
         from pytex.tem.stage import StagePosition, beam_direction_holder
 

@@ -16,7 +16,7 @@ from numpy.testing import assert_allclose
 
 from pytex.app import REGISTRY
 from pytex.app.errors import InvalidInputError
-from pytex.app.services.tem import _primitive_directions, _stage_angles_for_holder
+from pytex.app.services._tem_geometry import _primitive_directions, _stage_angles_for_holder
 from pytex.core.sphere import project_directions
 from pytex.tem.navigation import solve_tilts_for_direction
 from pytex.tem.stage import beam_direction_holder

@@ -385,7 +385,7 @@ def _nearest_zone_axis(
     """The low-index real-space direction closest to a crystal-frame direction.
 
     A small, local duplicate of the technique in
-    :func:`pytex.app.services.tem._nearest_zone_axis`: it is a dozen lines
+    :func:`pytex.app.services._tem_saed._nearest_zone_axis`: it is a dozen lines
     behind a private name in another service's module, not something worth an
     inter-service import for. Both senses of a direction give the same zone-axis
     pattern, so they are folded together.

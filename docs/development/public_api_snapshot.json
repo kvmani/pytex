@@ -1046,6 +1046,14 @@
   "solve_figures",
   "thickness_figure"
  ],
+ "pytex.app.services.tem_hrem": [
+  "MAX_SERIES_DEFOCI",
+  "MAX_SERIES_IMAGES",
+  "MAX_SPECIMEN_ATOMS",
+  "MAX_WORKBENCH_GRID_POINTS",
+  "MAX_WORKBENCH_WORK",
+  "STRUCTURE_FILE_SUFFIXES"
+ ],
  "pytex.app.services.texture": [],
  "pytex.app.services.texture_analysis": [],
  "pytex.app.services.texture_derivation": [

@@ -437,6 +437,12 @@ Module layout, no effect on results:
   registers the same operations and examples in the same order, so the
   workbench manifest is byte-identical. It still provides the private names
   other services import from it; its other helpers now live in the parts.
+- `pytex.app.services.tem` and `pytex.app.services.tem_hrem` (4,139 and 2,255
+  lines) are now facades over private parts (`app/services/_tem_*`, eight parts,
+  and `app/services/_hrem_*`, six parts; none above 840 lines). The workbench
+  manifest is byte-identical and every example gives the same result.
+  `tem_hrem` now declares `__all__` (its six size limits and the accepted
+  structure-file suffixes); before, it declared none.
 - The class-model atlas places a class defined in a private module under the
   public module that exports it. This also adds `ParentReconstructionResult`,
   which it had left out (359 public classes, was 358).

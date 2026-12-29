@@ -227,8 +227,9 @@ select = ["E", "F", "I", "B", "UP", "N", "RUF", "D100", "D101", "D102", "D103", 
 # Greek alpha and beta are the published names of the TEM holder tilt axes, and
 # sigma is the standard symbol for their uncertainty, so they are the correct
 # characters in the column headers a microscopist reads.
-"src/pytex/app/services/tem.py" = ["RUF001"]
-"src/pytex/app/services/tem_hrem.py" = ["RUF001"]
+# The TEM and HRTEM services live in private parts behind `tem.py` and `tem_hrem.py`.
+"src/pytex/app/services/_tem_*.py" = ["RUF001"]
+"src/pytex/app/services/_hrem_*.py" = ["RUF001"]
 "src/pytex/app/rasters.py" = ["RUF001"]
 "src/pytex/diffraction/hrem.py" = ["RUF001"]
 "src/pytex/diffraction/multislice.py" = ["RUF001"]

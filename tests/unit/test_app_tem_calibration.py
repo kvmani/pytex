@@ -20,7 +20,8 @@ import pytest
 
 from pytex.app import REGISTRY
 from pytex.app.errors import InvalidInputError
-from pytex.app.services.tem import _picking_scale, measured_pattern_from_picks
+from pytex.app.services._tem_geometry import _picking_scale
+from pytex.app.services.tem import measured_pattern_from_picks
 
 
 def practice_plate() -> dict:

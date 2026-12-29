@@ -26,7 +26,6 @@
   "module_line_limit": 2000,
   "module_growth_allowance": 50,
   "module_lines": {
-    "src/pytex/app/services/tem.py": 4189,
     "src/pytex/app/services/xrd.py": 3653,
     "src/pytex/diffraction/xrd_residual_stress.py": 3112,
     "src/pytex/texture/models.py": 2755,
@@ -34,7 +33,6 @@
     "src/pytex/diffraction/models.py": 2481,
     "src/pytex/app/services/crystal.py": 2384,
     "src/pytex/app/services/ebsd.py": 2360,
-    "src/pytex/app/services/tem_hrem.py": 2305,
     "src/pytex/app/services/xrd_stress.py": 2172,
     "src/pytex/contracts.py": 2140,
     "src/pytex/plotting/crystal3d.py": 2130,

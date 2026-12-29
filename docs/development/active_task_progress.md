@@ -45,6 +45,54 @@ Baseline (2026-12-29; `python scripts/quality_metrics.py`, coverage at `0415246`
 - Done when no module under `src/` exceeds 2,000 lines and the module-size ratchet's limit holds
   without a single per-module exception.
 
+### Q4.5 split `app/services/tem.py` and `tem_hrem.py` (2026-12-29, Claude; done)
+
+- Layout: `tem.py` goes from 4,139 lines to a 46-line facade over eight private parts, and
+  `tem_hrem.py` from 2,255 to a 28-line facade over six:
+
+  | Part | Lines | Holds |
+  | --- | ---: | --- |
+  | `_tem_inputs` | 254 | the panel's citations and limits; picked spots, `measured_pattern_from_picks` |
+  | `_tem_geometry` | 379 | stage and holder angles, beam direction, picking scale, rotations |
+  | `_tem_saed` | 832 | `tem.gallery_pattern`, `tem.simulate_saed`, the nearest zone axis |
+  | `_tem_indexing` | 771 | `tem.solve_pattern`, `tem.fit_lattice` |
+  | `_tem_navigation` | 726 | `tem.plan_tilt`, `tem.zone_axis_atlas` |
+  | `_tem_stereogram` | 409 | `tem.stereogram` |
+  | `_tem_kikuchi` | 684 | `tem.kikuchi_overlay` |
+  | `_tem_examples` | 248 | the TEM panel's examples |
+  | `_hrem_specimen` | 267 | the specimen, its structure-file suffixes and atom limit; aberrations |
+  | `_hrem_multislice` | 634 | the multislice run and its grid and work limits |
+  | `_hrem_image` | 343 | `tem.simulate_hrem` |
+  | `_hrem_ctf` | 473 | `tem.ctf_calculator` |
+  | `_hrem_series` | 438 | `tem.hrtem_series`, its limits and its ZIP download |
+  | `_hrem_examples` | 254 | the HRTEM examples |
+
+- Code moved verbatim by `scripts/refactoring/split_module.py`: `tem` 41 statements and
+  `tem_hrem` 28, each found verbatim in exactly one part; all 142 and 27 comment lines survive. No
+  part uses a later one. Both facades import every part (`import_parts`); no other source module
+  imports a private name from either, so neither re-exports one.
+- `tem.py` keeps its `__all__` (`measured_pattern_from_picks`). `tem_hrem.py` had none; it now
+  declares its six public names, the size limits and `STRUCTURE_FILE_SUFFIXES`. Nothing outside the
+  module uses them; they enter the API snapshot.
+- Moved with the code: the `RUF001` per-file ignores of `tem.py` and `tem_hrem.py` now cover
+  `_tem_*.py` and `_hrem_*.py`; four test files import their private helpers from the parts
+  (`test_app_tem`, `test_app_tem_calibration`, `test_app_tem_stereogram`,
+  `test_app_derivations`); a docstring cross-reference in `ecci.py` names `_tem_saed`. No test
+  patches either module with `setattr`.
+- Evidence:
+  - registry snapshot, old tree (archive of `389f904`) against new, each in its own process: the
+    manifest's SHA-256 is identical; operations, examples and handlers in the same order; all
+    108 examples run on both trees, results identical (the ZIP fix above made the HREM series
+    archives reproducible, so there is no exception this time);
+  - workbench lane, one pytest per file, four at a time: every `test_app_*.py` plus the CLI,
+    integration, documentation-policy, ratchet, integrity, release-metadata, refactoring-tool,
+    class-atlas, manifest, ECCI-workflow and variant-identification tests (58 files): 2,594
+    passed, 12 skipped, 0 failed, no warnings;
+  - `ruff`, `mypy src` (251 files), the integrity check and the class atlas (no change) pass;
+    `module_lines` loses the `tem.py` and `tem_hrem.py` entries.
+- Metrics: modules above 2,000 lines 13 to 11, above 3,000 lines 3 to 2; the largest is now
+  `app/services/xrd.py` (3,603).
+
 ### Reproducible ZIP downloads (2026-12-29, Claude; done; owner request, outside the WP register)
 
 - Defect, found in Q4.6 (entry below): `zipfile.writestr(name, ...)` stamps each entry with the
