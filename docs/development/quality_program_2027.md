@@ -105,7 +105,7 @@ may take any open WP.
 | Q2.6 | Properties: EBSD (segmentation invariance under relabelling and translation, grain statistics additivity) | none | Q0 | Claude | open |
 | Q2.7 | Sanity-check audit: construction-time validation of every public dataclass (finite values, unit norms, shapes, frames); fuzzing shows that invalid input raises `ValueError` early | the dataclasses' `__post_init__` | Q0 | Codex | open |
 | Q2.8 | Mutation testing of core rotation and symmetry (mutmut or cosmic-ray), run on request and not in CI; close the surviving mutants with tests | none | Q2.1, Q2.2 | either | open |
-| Q3.1 | Complexity: `CrystalMap.__post_init__` (46), `result_to_html` (37) | `ebsd/models.py`, `app/export.py` | Q0 | Claude | open |
+| Q3.1 | Complexity: `CrystalMap.__post_init__` (46), `result_to_html` (37) | `ebsd/models.py`, `app/export.py` | Q0 | Claude | done (commit tagged `[Q3.1]`) |
 | Q3.2 | Complexity: `diffraction` (12 functions above 15) | `src/pytex/diffraction/*` | Q0 | Codex | open |
 | Q3.3 | Complexity: `plotting` (9 functions) | `src/pytex/plotting/*` | Q0 | Claude | open |
 | Q3.4 | Complexity: `app/services` (7 functions) | `src/pytex/app/services/*` | Q0 | Claude | open |
@@ -113,7 +113,7 @@ may take any open WP.
 | Q3.6 | Complexity: the rest (`core`, `texture`), then the McCabe 10–15 band | as listed in the baseline | Q3.1–Q3.5 | either | open |
 | Q4.1 | Split `core/transformation.py` (4,938 lines) | `core/transformation*` | Q0 | Claude | open |
 | Q4.2 | Split `core/orientation.py` (4,194) | `core/orientation*` | Q0 | Claude | open |
-| Q4.3 | Split `ebsd/models.py` (4,033) | `ebsd/models*` | Q3.1 | Claude | open |
+| Q4.3 | Split `ebsd/models.py` (4,033; 3,754 after Q3.1 moved the topology helpers to `ebsd/_map_topology.py`) | `ebsd/models*`, `ebsd/_*` | Q3.1 | Claude | open |
 | Q4.4 | Split `app/services/xrd.py` (4,614) and `xrd_stress.py` | `app/services/xrd*` | Q3.4 | Codex | open |
 | Q4.5 | Split `app/services/tem.py` (4,139) and `tem_hrem.py` | `app/services/tem*` | Q0 | Codex | open |
 | Q4.6 | Split `app/services/variants.py` (3,570) | `app/services/variants*` | Q0 | Claude | open |
@@ -157,6 +157,7 @@ Update after each finished WP with the script's output.
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
 | 2026-12-29 | baseline | 37 | 93 | 17 | 95.51% | 22 | 1 | 92.8% / 77.9% |
 | 2026-12-29 | Q1.1, Q1.2 | 37 | 93 | 17 | 95.62% | 22 | 2 | `cli.py` 61% to 99%, `core/batches.py` 63% to 100% (own tests) |
+| 2026-12-29 | Q3.1 | 35 | 93 | 17 | 95.62% | 22 | 2 | (refactor; highest complexity 46 to 29) |
 
 ## Owner decisions and actions
 

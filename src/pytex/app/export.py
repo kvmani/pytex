@@ -439,6 +439,230 @@ def _math_font_face(result: Mapping[str, Any]) -> str:
     )
 
 
+def _html_figure(figure: Mapping[str, Any]) -> list[str]:
+    """A figure embedded as an SVG data URL, with its caption and interpretation."""
+
+    title = _html_text(figure.get("title") or figure.get("key") or "Figure")
+    parts = [
+        "<figure>",
+        f'<img src="{_embedded_figure(figure)}" alt="{title}">',
+        f"<figcaption><strong>{title}.</strong> {_html_text(figure.get('caption') or '')}",
+    ]
+    interpretation = str(figure.get("interpretation") or "").strip()
+    if interpretation:
+        parts.append(f"<br><em>What it shows.</em> {_html_text(interpretation)}")
+    parts.append("</figcaption></figure>")
+    return parts
+
+
+def _html_metric_table(metrics: Sequence[Mapping[str, Any]]) -> list[str]:
+    """Quantity, value and units, one metric per row."""
+
+    rows = [
+        "<tr>"
+        f"<td>{_html_text(metric.get('label'))}</td>"
+        f'<td class="number">{_html_text(_format_metric(metric.get("value")))}</td>'
+        f"<td>{_html_text(metric.get('units') or '')}</td>"
+        "</tr>"
+        for metric in metrics
+    ]
+    return [
+        "<table><thead><tr><th>Quantity</th><th>Value</th><th>Units</th></tr></thead>",
+        "<tbody>",
+        *rows,
+        "</tbody></table>",
+    ]
+
+
+def _html_table_cell(column: Mapping[str, Any], value: Any) -> str:
+    """One cell, right-aligned and rounded to the column's digits when numeric."""
+
+    numeric = bool(column.get("numeric")) and isinstance(value, int | float)
+    if numeric and isinstance(value, float) and column.get("digits") is not None:
+        shown = f"{value:.{int(column['digits'])}f}"
+    else:
+        shown = _markdown_cell(value).replace("\\|", "|")
+    return f'<td class="number">{_html_text(shown)}</td>' if numeric else f"<td>{_html_text(shown)}</td>"
+
+
+def _html_rows_table(
+    columns: Sequence[Mapping[str, Any]],
+    rows: Sequence[Mapping[str, Any]],
+    caption: str = "",
+) -> list[str]:
+    """A data table whose header carries each column's units."""
+
+    head = "".join(
+        f"<th>{_html_text(column['label'])}"
+        + (f" ({_html_text(column['units'])})" if column.get("units") else "")
+        + "</th>"
+        for column in columns
+    )
+    body = [
+        "<tr>" + "".join(_html_table_cell(column, row.get(column["key"])) for column in columns)
+        + "</tr>"
+        for row in rows
+    ]
+    return [
+        "<table>",
+        f"<caption>{_html_text(caption)}</caption>" if caption else "",
+        f"<thead><tr>{head}</tr></thead>",
+        "<tbody>",
+        *body,
+        "</tbody></table>",
+    ]
+
+
+def _html_data_table(table: Mapping[str, Any]) -> list[str]:
+    """A result's or stage's table, or nothing when it has no columns or rows."""
+
+    if not (table.get("columns") and table.get("rows")):
+        return []
+    return _html_rows_table(table["columns"], table["rows"], str(table.get("caption") or ""))
+
+
+def _html_equation(equation: Mapping[str, Any]) -> list[str]:
+    """A displayed equation with its optional lead-in, tag and note."""
+
+    parts = ['<div class="equation">']
+    lead = str(equation.get("lead") or "").strip()
+    if lead:
+        parts.append(f'<p class="equation__lead">{_html_text(lead)}</p>')
+    parts.append(to_markup(equation["math"]))
+    tag = equation.get("tag")
+    parts.append(
+        f'<span class="equation__tag">({_html_text(tag)})</span>' if tag else "<span></span>"
+    )
+    note = str(equation.get("note") or "").strip()
+    if note:
+        parts.append(f'<p class="equation__note">{_html_text(note)}</p>')
+    parts.append("</div>")
+    return parts
+
+
+def _html_stage(stage: Mapping[str, Any]) -> list[str]:
+    """One derivation stage: heading, summary, equations, metrics, figures, table, explanation."""
+
+    marker = (
+        ' <span class="check">(check this)</span>'
+        if str(stage.get("status") or "ok") == "warning"
+        else ""
+    )
+    parts = [f"<h3>{_html_text(stage.get('title', ''))}{marker}</h3>"]
+    summary = str(stage.get("summary") or "").strip()
+    if summary:
+        parts.append(f"<p>{_html_text(summary)}</p>")
+    for equation in stage.get("equations") or ():
+        parts += _html_equation(equation)
+    metrics = list(stage.get("metrics") or ())
+    if metrics:
+        parts += _html_metric_table(metrics)
+    for figure in stage.get("figures") or ():
+        parts += _html_figure(figure)
+    parts += _html_data_table(stage.get("table") or {})
+    explanation = str(stage.get("explanation") or "").strip()
+    if explanation:
+        parts.append(f'<div class="explanation">{_html_text(explanation)}</div>')
+    return parts
+
+
+def _html_opening(result: Mapping[str, Any]) -> list[str]:
+    """Summary, headline metrics, warnings and the result-level figures."""
+
+    parts: list[str] = []
+    summary = str(result.get("summary") or "").strip()
+    if summary:
+        parts.append(f'<p class="summary">{_html_text(summary)}</p>')
+    highlights = list(result.get("highlights") or ())
+    if highlights:
+        parts += ["<h2>Result and reliability</h2>", *_html_metric_table(highlights)]
+    warnings = [str(item) for item in (result.get("warnings") or ())]
+    if warnings:
+        parts.append("<h2>Warnings</h2>")
+        parts += [
+            f'<p class="warning"><strong>Warning.</strong> {_html_text(w)}</p>' for w in warnings
+        ]
+    for figure in result.get("figures") or ():
+        parts += _html_figure(figure)
+    return parts
+
+
+def _html_stages(result: Mapping[str, Any]) -> list[str]:
+    """The stages, grouped under the report sections when the stages name them.
+
+    The result's data table goes with the audit section, or after the stages
+    when no stage is in that section; ungrouped results put it first.
+    """
+
+    stages = list(result.get("stages") or ())
+    data_table = _html_data_table(result.get("table") or {})
+    if data_table:
+        data_table = ["<h3>Data</h3>", *data_table]
+    if not any(stage.get("section") for stage in stages):
+        parts = list(data_table)
+        if stages:
+            parts.append("<h2>How the result was reached</h2>")
+            for stage in stages:
+                parts += _html_stage(stage)
+        return parts
+    parts = []
+    has_highlights = bool(list(result.get("highlights") or ()))
+    for section, heading in REPORT_SECTIONS.items():
+        members = [stage for stage in stages if stage.get("section") == section]
+        extra = data_table if section == "audit" else []
+        if section == "audit":
+            data_table = []
+        if not members and not extra:
+            continue
+        if section == "result" and has_highlights:
+            heading = "Result in detail"
+        parts.append(f"<h2>{_html_text(heading)}</h2>")
+        for stage in members:
+            parts += _html_stage(stage)
+        parts += extra
+    loose = [stage for stage in stages if not stage.get("section")]
+    if loose:
+        parts.append("<h2>Further stages</h2>")
+        for stage in loose:
+            parts += _html_stage(stage)
+    return parts + data_table
+
+
+def _html_closing(result: Mapping[str, Any]) -> list[str]:
+    """Notes, the inputs that produced the result, and the cited sources."""
+
+    parts: list[str] = []
+    notes = [str(note) for note in (result.get("notes") or ())]
+    if notes:
+        parts += [
+            "<h2>Notes</h2>",
+            "<ul>",
+            *(f"<li>{_html_text(note)}</li>" for note in notes),
+            "</ul>",
+        ]
+    inputs = result.get("inputs") or {}
+    if inputs:
+        rows = []
+        for key, value in sorted(inputs.items()):
+            rendered = value if isinstance(value, str | int | float | bool) else json.dumps(value)
+            rows.append(f"<tr><td>{_html_text(key)}</td><td>{_html_text(rendered)}</td></tr>")
+        parts += [
+            "<h2>Inputs</h2>",
+            "<table><thead><tr><th>Field</th><th>Value</th></tr></thead><tbody>",
+            *rows,
+            "</tbody></table>",
+        ]
+    citations = [str(item) for item in (result.get("citations") or ())]
+    if citations:
+        parts += [
+            "<h2>Sources</h2>",
+            '<ol class="sources">',
+            *(f"<li>{_html_text(citation)}</li>" for citation in citations),
+            "</ol>",
+        ]
+    return parts
+
+
 def result_to_html(result: Mapping[str, Any]) -> bytes:
     """Write the result as one self-contained, printable web page.
 
@@ -456,194 +680,15 @@ def result_to_html(result: Mapping[str, Any]) -> bytes:
     payload, exactly as the other formats write it.
     """
 
-    def text(value: Any) -> str:
-        return _html_text(value)
-
-    def figure_block(figure: Mapping[str, Any]) -> list[str]:
-        title = text(figure.get("title") or figure.get("key") or "Figure")
-        parts = [
-            "<figure>",
-            f'<img src="{_embedded_figure(figure)}" alt="{title}">',
-            f"<figcaption><strong>{title}.</strong> {text(figure.get('caption') or '')}",
-        ]
-        interpretation = str(figure.get("interpretation") or "").strip()
-        if interpretation:
-            parts.append(f"<br><em>What it shows.</em> {text(interpretation)}")
-        parts.append("</figcaption></figure>")
-        return parts
-
-    def metric_table(metrics: Sequence[Mapping[str, Any]]) -> list[str]:
-        rows = [
-            "<tr>"
-            f"<td>{text(metric.get('label'))}</td>"
-            f'<td class="number">{text(_format_metric(metric.get("value")))}</td>'
-            f"<td>{text(metric.get('units') or '')}</td>"
-            "</tr>"
-            for metric in metrics
-        ]
-        return [
-            "<table><thead><tr><th>Quantity</th><th>Value</th><th>Units</th></tr></thead>",
-            "<tbody>",
-            *rows,
-            "</tbody></table>",
-        ]
-
-    def rows_table(
-        columns: Sequence[Mapping[str, Any]],
-        rows: Sequence[Mapping[str, Any]],
-        caption: str = "",
-    ) -> list[str]:
-        head = "".join(
-            f"<th>{text(column['label'])}"
-            + (f" ({text(column['units'])})" if column.get("units") else "")
-            + "</th>"
-            for column in columns
-        )
-        body = []
-        for row in rows:
-            cells = []
-            for column in columns:
-                value = row.get(column["key"])
-                numeric = bool(column.get("numeric")) and isinstance(value, int | float)
-                if numeric and isinstance(value, float) and column.get("digits") is not None:
-                    shown = f"{value:.{int(column['digits'])}f}"
-                else:
-                    shown = _markdown_cell(value).replace("\\|", "|")
-                cells.append(
-                    f'<td class="number">{text(shown)}</td>'
-                    if numeric
-                    else f"<td>{text(shown)}</td>"
-                )
-            body.append("<tr>" + "".join(cells) + "</tr>")
-        return [
-            "<table>",
-            f"<caption>{text(caption)}</caption>" if caption else "",
-            f"<thead><tr>{head}</tr></thead>",
-            "<tbody>",
-            *body,
-            "</tbody></table>",
-        ]
-
-    def equation_block(equation: Mapping[str, Any]) -> list[str]:
-        parts = ['<div class="equation">']
-        lead = str(equation.get("lead") or "").strip()
-        if lead:
-            parts.append(f'<p class="equation__lead">{text(lead)}</p>')
-        parts.append(to_markup(equation["math"]))
-        tag = equation.get("tag")
-        parts.append(
-            f'<span class="equation__tag">({text(tag)})</span>' if tag else "<span></span>"
-        )
-        note = str(equation.get("note") or "").strip()
-        if note:
-            parts.append(f'<p class="equation__note">{text(note)}</p>')
-        parts.append("</div>")
-        return parts
-
-    def stage_block(stage: Mapping[str, Any]) -> list[str]:
-        marker = (
-            ' <span class="check">(check this)</span>'
-            if str(stage.get("status") or "ok") == "warning"
-            else ""
-        )
-        parts = [f"<h3>{text(stage.get('title', ''))}{marker}</h3>"]
-        summary = str(stage.get("summary") or "").strip()
-        if summary:
-            parts.append(f"<p>{text(summary)}</p>")
-        for equation in stage.get("equations") or ():
-            parts += equation_block(equation)
-        metrics = list(stage.get("metrics") or ())
-        if metrics:
-            parts += metric_table(metrics)
-        for figure in stage.get("figures") or ():
-            parts += figure_block(figure)
-        table = stage.get("table") or {}
-        if table.get("columns") and table.get("rows"):
-            parts += rows_table(table["columns"], table["rows"], str(table.get("caption") or ""))
-        explanation = str(stage.get("explanation") or "").strip()
-        if explanation:
-            parts.append(f'<div class="explanation">{text(explanation)}</div>')
-        return parts
-
-    title = text(result.get("title", "PyTex result"))
+    title = _html_text(result.get("title", "PyTex result"))
     exported = datetime.now(UTC).isoformat(timespec="seconds")
     body: list[str] = [
         f"<h1>{title}</h1>",
         f'<div class="meta">Produced by PyTex · exported {exported}</div>',
+        *_html_opening(result),
+        *_html_stages(result),
+        *_html_closing(result),
     ]
-    summary = str(result.get("summary") or "").strip()
-    if summary:
-        body.append(f'<p class="summary">{text(summary)}</p>')
-    highlights = list(result.get("highlights") or ())
-    if highlights:
-        body += ["<h2>Result and reliability</h2>", *metric_table(highlights)]
-    warnings = [str(item) for item in (result.get("warnings") or ())]
-    if warnings:
-        body.append("<h2>Warnings</h2>")
-        body += [f'<p class="warning"><strong>Warning.</strong> {text(w)}</p>' for w in warnings]
-    for figure in result.get("figures") or ():
-        body += figure_block(figure)
-
-    stages = list(result.get("stages") or ())
-    table = result.get("table") or {}
-    data_table = (
-        [
-            "<h3>Data</h3>",
-            *rows_table(table["columns"], table["rows"], str(table.get("caption") or "")),
-        ]
-        if table.get("columns") and table.get("rows")
-        else []
-    )
-    if any(stage.get("section") for stage in stages):
-        for section, heading in REPORT_SECTIONS.items():
-            members = [stage for stage in stages if stage.get("section") == section]
-            extra = data_table if section == "audit" else []
-            if section == "audit":
-                data_table = []
-            if not members and not extra:
-                continue
-            if section == "result" and highlights:
-                heading = "Result in detail"
-            body.append(f"<h2>{text(heading)}</h2>")
-            for stage in members:
-                body += stage_block(stage)
-            body += extra
-        loose = [stage for stage in stages if not stage.get("section")]
-        if loose:
-            body.append("<h2>Further stages</h2>")
-            for stage in loose:
-                body += stage_block(stage)
-        body += data_table
-    else:
-        body += data_table
-        if stages:
-            body.append("<h2>How the result was reached</h2>")
-            for stage in stages:
-                body += stage_block(stage)
-
-    notes = [str(note) for note in (result.get("notes") or ())]
-    if notes:
-        body += ["<h2>Notes</h2>", "<ul>", *(f"<li>{text(note)}</li>" for note in notes), "</ul>"]
-    inputs = result.get("inputs") or {}
-    if inputs:
-        rows = []
-        for key, value in sorted(inputs.items()):
-            rendered = value if isinstance(value, str | int | float | bool) else json.dumps(value)
-            rows.append(f"<tr><td>{text(key)}</td><td>{text(rendered)}</td></tr>")
-        body += [
-            "<h2>Inputs</h2>",
-            "<table><thead><tr><th>Field</th><th>Value</th></tr></thead><tbody>",
-            *rows,
-            "</tbody></table>",
-        ]
-    citations = [str(item) for item in (result.get("citations") or ())]
-    if citations:
-        body += [
-            "<h2>Sources</h2>",
-            '<ol class="sources">',
-            *(f"<li>{text(citation)}</li>" for citation in citations),
-            "</ol>",
-        ]
     document = [
         "<!DOCTYPE html>",
         '<html lang="en">',

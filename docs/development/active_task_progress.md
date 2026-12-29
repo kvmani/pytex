@@ -24,6 +24,34 @@ Baseline (2026-12-29; `python scripts/quality_metrics.py`, coverage at `0415246`
 - 1 property-test file;
 - full suite about 54 minutes.
 
+### Q3.1 the two most complex functions (2026-12-29, Claude; done)
+
+- `CrystalMap.__post_init__` (McCabe 46) is now a sequence of named steps:
+  - coordinates, phase entries, phase IDs, single-phase agreement;
+  - acquisition consistency (a method);
+  - grid shape, topology, step sizes.
+  The checks run in the original order, so a doubly broken input reports the same first problem.
+- `tests/unit/test_ebsd_crystal_map_validation.py` (38 cases) was written first and passed on the
+  previous code. It breaks each of the 32 invariants in turn and checks its message, which no test
+  pinned before; it also checks normalization (read-only arrays, implied square grid, filled
+  single-phase IDs).
+- The validation steps and the neighbour-pair builders (square, hexagonal, holed lattice, graph
+  order) moved to the new private module `ebsd/_map_topology.py`. `ebsd/models.py` went from 4,033
+  to 3,754 lines, which starts Q4.3. The module-size ratchet refused the in-place split, which grew
+  the module past its ceiling, as designed.
+- `result_to_html` (37) was split into module-level steps: figure, metric table, cell, rows table,
+  data table, equation, stage, opening, stages, closing. The HTML is byte-identical (SHA-256) for
+  all 113 reports tried, the 108 workbench example results plus 5 synthetic reports covering every
+  branch (sections with an audit table and loose stages, no sections, bare, inputs, notes,
+  citations). The export time was frozen for the comparison; the harness is scratch-only.
+- Metrics: above McCabe 15 went from 37 to 35, highest complexity from 46 to 29. Baseline lowered.
+- Evidence:
+  - EBSD, export, contracts, scan files, parent and variants, app server, class atlas, integration
+    and parity: 632 passed, 6 skipped;
+  - the 19 other test files that build crystal maps: 328 passed, 5 skipped;
+  - ruff, mypy (214 files) and integrity clean.
+- Next (Claude): Q2.2 (symmetry property tests), then Q4.3 or Q3.3.
+
 ### Q1.1 and Q1.2 coverage of `cli.py`, the top-level modules and `core/batches.py` (2026-12-29, Claude; done)
 
 - `core/batches.py`: combined coverage from 63% to 100% by its own tests (`test_batches.py`, 21 new

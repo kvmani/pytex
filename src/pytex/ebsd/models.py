@@ -3,13 +3,12 @@ from __future__ import annotations
 import heapq
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
-from itertools import pairwise
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Literal, cast
 
 import numpy as np
 from numpy.typing import ArrayLike
-from scipy.sparse import csr_matrix, triu
+from scipy.sparse import csr_matrix
 from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
 
@@ -31,6 +30,20 @@ from pytex.core.orientation import (
 )
 from pytex.core.provenance import ProvenanceRecord
 from pytex.core.symmetry import SymmetrySpec
+from pytex.ebsd._map_topology import (
+    _check_map_phase_entries,
+    _check_single_phase_agreement,
+    _coordinate_lattice_pairs,
+    _inferred_base_spacing,
+    _pairs_within_graph_order,
+    _resolved_map_phase_ids,
+    _validated_grid_shape,
+    _validated_map_coordinates,
+    _validated_map_topology,
+    _validated_step_sizes,
+    _vectorized_hexagonal_grid_pairs,
+    _vectorized_regular_grid_pairs,
+)
 
 if TYPE_CHECKING:
     from pytex.adapters import ExperimentManifest
@@ -300,206 +313,6 @@ def _symmetry_operators_or_identity(symmetry: SymmetrySpec | None) -> np.ndarray
     if symmetry is None:
         return np.eye(3, dtype=np.float64)[None, :, :]
     return np.asarray(symmetry.operators, dtype=np.float64)
-
-
-def _inferred_base_spacing(tree: cKDTree) -> float:
-    """Smallest separation above the historical near-coincidence cutoff."""
-    # Duplicate coordinates change the number of returned edges, but never
-    # the smallest positive spacing. Avoid scanning all coincident rows.
-    unique = np.unique(tree.data, axis=0)
-    if len(unique) != tree.n:
-        tree = cKDTree(unique)
-    if tree.n > 1:
-        # Only the second neighbour is needed for ordinary scans. Expand one
-        # row at a time for near-coincident points to keep temporary storage linear.
-        nearest = tree.query(tree.data, k=2)[1][:, 1]
-        distances = np.linalg.norm(tree.data - tree.data[nearest], axis=1)
-        for index in np.flatnonzero(distances <= 1e-12):
-            count = 2
-            while count < tree.n:
-                count = min(count * 2, tree.n)
-                neighbors = tree.query(tree.data[index], k=count)[1]
-                offsets = tree.data[neighbors] - tree.data[index]
-                candidates = np.linalg.norm(offsets, axis=1)
-                valid = candidates[candidates > 1e-12]
-                if valid.size:
-                    distances[index] = valid.min()
-                    break
-        positive = distances[distances > 1e-12]
-        if positive.size:
-            return float(positive.min())
-    raise ValueError("CrystalMap requires at least two distinct coordinates for graph workflows.")
-
-
-def _vectorized_regular_grid_pairs(
-    rows: int,
-    cols: int,
-    *,
-    connectivity: int,
-    order: int,
-) -> np.ndarray:
-    if connectivity not in {4, 8}:
-        raise ValueError("connectivity must be either 4 or 8.")
-    if order <= 0:
-        raise ValueError("order must be strictly positive.")
-    grid = np.arange(rows * cols, dtype=np.int64).reshape(rows, cols)
-    offsets: list[tuple[int, int]] = []
-    for drow in range(-order, order + 1):
-        for dcol in range(-order, order + 1):
-            if drow == 0 and dcol == 0:
-                continue
-            if connectivity == 4 and abs(drow) + abs(dcol) > order:
-                continue
-            if connectivity == 8 and max(abs(drow), abs(dcol)) > order:
-                continue
-            if drow < 0 or (drow == 0 and dcol <= 0):
-                continue
-            offsets.append((drow, dcol))
-    pair_blocks: list[np.ndarray] = []
-    for drow, dcol in offsets:
-        row_from = slice(0, rows - drow)
-        row_to = slice(drow, rows)
-        if dcol >= 0:
-            col_from = slice(0, cols - dcol)
-            col_to = slice(dcol, cols)
-        else:
-            col_from = slice(-dcol, cols)
-            col_to = slice(0, cols + dcol)
-        sources = grid[row_from, col_from].reshape(-1)
-        targets = grid[row_to, col_to].reshape(-1)
-        if sources.size == 0:
-            continue
-        pair_blocks.append(np.column_stack([sources, targets]))
-    if not pair_blocks:
-        return np.empty((0, 2), dtype=np.int64)
-    pairs = np.concatenate(pair_blocks, axis=0)
-    pairs = np.ascontiguousarray(pairs, dtype=np.int64)
-    pairs.setflags(write=False)
-    return pairs
-
-
-def _vectorized_hexagonal_grid_pairs(
-    coordinates: np.ndarray,
-    row_lengths: tuple[int, ...],
-    *,
-    order: int,
-) -> np.ndarray:
-    """Unique pairs within ``order`` graph steps on a staggered hexagonal grid."""
-
-    if order <= 0:
-        raise ValueError("order must be strictly positive.")
-    row_starts = np.concatenate(
-        [np.array([0], dtype=np.int64), np.cumsum(row_lengths, dtype=np.int64)]
-    )
-    pair_blocks: list[np.ndarray] = []
-    for row, length in enumerate(row_lengths):
-        if length > 1:
-            start = int(row_starts[row])
-            left = np.arange(start, start + length - 1, dtype=np.int64)
-            pair_blocks.append(np.column_stack([left, left + 1]))
-    # Coordinates rounded at acquisition can break an exact half-step tie
-    # by up to two units in the last place when subtracting row positions.
-    coordinate_atol = 2.0 * float(np.spacing(np.max(np.abs(coordinates[:, 0]))))
-    for row in range(len(row_lengths) - 1):
-        upper = np.arange(row_starts[row], row_starts[row + 1], dtype=np.int64)
-        lower = np.arange(row_starts[row + 1], row_starts[row + 2], dtype=np.int64)
-        x_delta = np.abs(coordinates[upper, 0, None] - coordinates[lower, 0][None, :])
-        # Ties between staggered neighbors depend on their separation. A
-        # tolerance proportional to the stage origin can include a second shell.
-        nearest_from_upper = np.isclose(
-            x_delta, np.min(x_delta, axis=1, keepdims=True), rtol=1e-12, atol=coordinate_atol
-        )
-        nearest_from_lower = np.isclose(
-            x_delta, np.min(x_delta, axis=0, keepdims=True), rtol=1e-12, atol=coordinate_atol
-        )
-        upper_positions, lower_positions = np.nonzero(nearest_from_upper | nearest_from_lower)
-        cross_row_pairs = np.column_stack([upper[upper_positions], lower[lower_positions]])
-        expected_cross_pairs = (
-            2 * min(upper.size, lower.size)
-            if upper.size != lower.size
-            else max(2 * upper.size - 1, 1)
-        )
-        if cross_row_pairs.shape[0] != expected_cross_pairs:
-            raise ValueError(
-                "CrystalMap hexagonal coordinates do not form staggered adjacent rows "
-                f"{row} and {row + 1}."
-            )
-        pair_blocks.append(cross_row_pairs)
-    if not pair_blocks:
-        return np.empty((0, 2), dtype=np.int64)
-    first_shell = np.unique(np.concatenate(pair_blocks, axis=0), axis=0)
-    return _pairs_within_graph_order(first_shell, int(coordinates.shape[0]), order=order)
-
-
-def _coordinate_lattice_pairs(
-    coordinates: np.ndarray,
-    step_sizes: tuple[float, ...],
-    *,
-    connectivity: int,
-) -> np.ndarray | None:
-    """First-shell contacts on an axis-aligned lattice with holes."""
-
-    hexagonal = connectivity == 6
-    with np.errstate(over="ignore", invalid="ignore"):
-        positions = (coordinates - coordinates[0]) / step_sizes
-        if hexagonal:
-            positions[:, 0] *= 2.0  # Adjacent rows are offset by half a column.
-    if not np.all(np.isfinite(positions)):
-        return None
-    cells = np.rint(positions)
-    # Staggered ANG coordinates can be rounded independently of the pitch.
-    # Tolerances are fractions of a cell, independent of the stage origin.
-    cell_atol = 1e-3 if hexagonal else 1e-6
-    if not np.allclose(positions, cells, rtol=0.0, atol=cell_atol):
-        return None
-    cell_indices = {(int(x), int(y)): index for index, (x, y) in enumerate(cells)}
-    if len(cell_indices) != len(coordinates):
-        return None
-
-    offsets: tuple[tuple[int, int], ...] = ((1, 0), (0, 1))
-    if hexagonal:
-        if any((x + y) % 2 for x, y in cell_indices):
-            return None
-        offsets = ((2, 0), (-1, 1), (1, 1))
-    elif connectivity == 8:
-        offsets += ((1, 1), (-1, 1))
-    pairs: list[tuple[int, int]] = []
-    for (x, y), left in cell_indices.items():
-        for dx, dy in offsets:
-            right = cell_indices.get((x + dx, y + dy))
-            if right is not None:
-                pairs.append((min(left, right), max(left, right)))
-    return np.asarray(sorted(pairs), dtype=np.int64).reshape(-1, 2)
-
-
-def _pairs_within_graph_order(
-    first_shell: np.ndarray, point_count: int, *, order: int
-) -> np.ndarray:
-    if order == 1 or not first_shell.size:
-        pairs = np.ascontiguousarray(first_shell, dtype=np.int64)
-        pairs.setflags(write=False)
-        return pairs
-
-    sources = np.concatenate([first_shell[:, 0], first_shell[:, 1]])
-    targets = np.concatenate([first_shell[:, 1], first_shell[:, 0]])
-    adjacency = csr_matrix(
-        (np.ones(sources.size, dtype=np.int8), (sources, targets)),
-        shape=(point_count, point_count),
-    )
-    frontier = adjacency.copy()
-    reachable = adjacency.copy()
-    for _ in range(1, order):
-        frontier = frontier @ adjacency
-        frontier.data[:] = 1
-        frontier.setdiag(0)
-        frontier.eliminate_zeros()
-        reachable = reachable.maximum(frontier)
-    upper_triangle = triu(reachable, k=1, format="coo")
-    pairs = np.column_stack([upper_triangle.row, upper_triangle.col])
-    pairs = pairs[np.lexsort((pairs[:, 1], pairs[:, 0]))]
-    pairs = np.ascontiguousarray(pairs, dtype=np.int64)
-    pairs.setflags(write=False)
-    return pairs
 
 
 def _connected_grain_labels(
@@ -2308,106 +2121,16 @@ class CrystalMap:
     provenance: ProvenanceRecord | None = None
 
     def __post_init__(self) -> None:
-        coordinates = np.asarray(self.coordinates, dtype=np.float64)
-        if coordinates.ndim != 2 or coordinates.shape[1] not in (2, 3):
-            raise ValueError("CrystalMap.coordinates must have shape (n, 2) or (n, 3).")
-        if coordinates.shape[0] != len(self.orientations):
-            raise ValueError("CrystalMap coordinates and orientations must have matching lengths.")
-        if self.map_frame.domain not in {FrameDomain.MAP, FrameDomain.SPECIMEN}:
-            raise ValueError("CrystalMap.map_frame must belong to the map or specimen domain.")
+        # The checks run in this order; tests/unit/test_ebsd_crystal_map_validation.py
+        # pins each message, so an input broken in several ways reports the same
+        # first problem it always did.
+        point_count = len(self.orientations)
+        coordinates = _validated_map_coordinates(self.coordinates, point_count, self.map_frame)
         phase_entries = tuple(self.phase_entries)
-        if phase_entries:
-            phase_ids_seen: set[int] = set()
-            phase_names_seen: set[str] = set()
-            for entry in phase_entries:
-                if entry.phase_id in phase_ids_seen:
-                    raise ValueError("CrystalMap.phase_entries phase_id values must be unique.")
-                if entry.name in phase_names_seen:
-                    raise ValueError("CrystalMap.phase_entries names must be unique.")
-                if entry.crystal_frame != self.orientations.crystal_frame:
-                    raise ValueError(
-                        "CrystalMap.phase_entries must share OrientationSet.crystal_frame."
-                    )
-                phase_ids_seen.add(entry.phase_id)
-                phase_names_seen.add(entry.name)
-            if len(phase_entries) > 1 and (
-                self.orientations.phase is not None or self.orientations.symmetry is not None
-            ):
-                raise ValueError(
-                    "Multiphase CrystalMap instances require OrientationSet.phase and "
-                    "OrientationSet.symmetry to be None so phase semantics remain attached "
-                    "explicitly through CrystalMap.phase_entries."
-                )
-        phase_ids = None
-        if self.phase_ids is not None:
-            phase_ids = np.asarray(self.phase_ids, dtype=np.int64)
-            if phase_ids.shape != (len(self.orientations),):
-                raise ValueError("CrystalMap.phase_ids must have one entry per orientation.")
-            if np.any(phase_ids < 0):
-                raise ValueError("CrystalMap.phase_ids must be non-negative.")
-            if not phase_entries:
-                raise ValueError(
-                    "CrystalMap.phase_ids requires CrystalMap.phase_entries to be provided."
-                )
-            available_ids = {entry.phase_id for entry in phase_entries}
-            if any(int(value) not in available_ids for value in np.unique(phase_ids)):
-                raise ValueError("CrystalMap.phase_ids must refer only to declared phase_ids.")
-            phase_ids = np.ascontiguousarray(phase_ids)
-            phase_ids.setflags(write=False)
-        elif phase_entries:
-            if len(phase_entries) == 1:
-                phase_ids = np.full(
-                    len(self.orientations), phase_entries[0].phase_id, dtype=np.int64
-                )
-                phase_ids.setflags(write=False)
-            else:
-                raise ValueError(
-                    "Multiphase CrystalMap instances require CrystalMap.phase_ids to be provided."
-                )
-        if (
-            self.orientations.phase is not None
-            and phase_entries
-            and phase_entries[0].phase is not None
-            and self.orientations.phase != phase_entries[0].phase
-        ):
-            raise ValueError(
-                "Single-phase CrystalMap.phase_entries[0].phase must match OrientationSet.phase."
-            )
-        if self.acquisition_geometry is not None:
-            if self.acquisition_geometry.specimen_frame != self.orientations.specimen_frame:
-                raise ValueError(
-                    "CrystalMap.acquisition_geometry.specimen_frame must match "
-                    "CrystalMap.orientations.specimen_frame."
-                )
-            if self.acquisition_geometry.map_frame is not None:
-                if self.map_frame != self.acquisition_geometry.map_frame:
-                    raise ValueError(
-                        "CrystalMap.map_frame must match "
-                        "CrystalMap.acquisition_geometry.map_frame when provided."
-                    )
-            elif self.map_frame != self.orientations.specimen_frame:
-                raise ValueError(
-                    "CrystalMap.map_frame must equal the specimen frame when no acquisition "
-                    "map_frame is provided."
-                )
-            if (
-                self.calibration_record is not None
-                and self.acquisition_geometry.calibration_record is not None
-                and self.calibration_record != self.acquisition_geometry.calibration_record
-            ):
-                raise ValueError(
-                    "CrystalMap.calibration_record must match the acquisition geometry "
-                    "calibration record when both are provided."
-                )
-            if (
-                self.measurement_quality is not None
-                and self.acquisition_geometry.measurement_quality is not None
-                and self.measurement_quality != self.acquisition_geometry.measurement_quality
-            ):
-                raise ValueError(
-                    "CrystalMap.measurement_quality must match the acquisition geometry "
-                    "measurement quality when both are provided."
-                )
+        _check_map_phase_entries(phase_entries, self.orientations)
+        phase_ids = _resolved_map_phase_ids(self.phase_ids, phase_entries, point_count)
+        _check_single_phase_agreement(phase_entries, self.orientations)
+        self._check_acquisition_consistency()
         coordinates = np.ascontiguousarray(coordinates)
         coordinates.setflags(write=False)
         object.__setattr__(self, "coordinates", coordinates)
@@ -2416,64 +2139,62 @@ class CrystalMap:
         object.__setattr__(
             self,
             "properties",
-            _freeze_property_channels(self.properties, point_count=len(self.orientations)),
+            _freeze_property_channels(self.properties, point_count=point_count),
         )
         coordinate_dims = int(coordinates.shape[1])
-        grid_shape = None
-        if self.grid_shape is not None:
-            grid_shape = tuple(int(size) for size in self.grid_shape)
-            if len(grid_shape) != coordinate_dims:
-                raise ValueError("CrystalMap.grid_shape must match the coordinate dimensionality.")
-            if any(size <= 0 for size in grid_shape):
-                raise ValueError("CrystalMap.grid_shape entries must be strictly positive.")
-            if int(np.prod(grid_shape)) != len(self.orientations):
-                raise ValueError(
-                    "CrystalMap.grid_shape must contain exactly one cell per orientation."
-                )
+        grid_shape = _validated_grid_shape(self.grid_shape, coordinate_dims, point_count)
+        if grid_shape is not None:
             object.__setattr__(self, "grid_shape", grid_shape)
-        grid_kind = self.grid_kind
-        if grid_kind is None and grid_shape is not None:
-            grid_kind = "square"
-        if grid_kind not in {None, "square", "hexagonal"}:
-            raise ValueError("CrystalMap.grid_kind must be 'square', 'hexagonal', or None.")
-        row_lengths = None
-        if self.row_lengths is not None:
-            row_lengths = tuple(int(length) for length in self.row_lengths)
-            if not row_lengths or any(length <= 0 for length in row_lengths):
-                raise ValueError("CrystalMap.row_lengths entries must be strictly positive.")
-            if sum(row_lengths) != len(self.orientations):
-                raise ValueError(
-                    "CrystalMap.row_lengths must contain exactly one entry per orientation."
-                )
-            if any(abs(left - right) > 1 for left, right in pairwise(row_lengths)):
-                raise ValueError(
-                    "Adjacent CrystalMap hexagonal row lengths may differ by at most one point."
-                )
-        if grid_kind == "square":
-            if grid_shape is None:
-                raise ValueError("CrystalMap square topology requires grid_shape.")
-            if row_lengths is not None:
-                raise ValueError("CrystalMap square topology does not use row_lengths.")
-        elif grid_kind == "hexagonal":
-            if coordinate_dims != 2:
-                raise ValueError("CrystalMap hexagonal topology requires 2-D coordinates.")
-            if grid_shape is not None:
-                raise ValueError(
-                    "CrystalMap hexagonal topology uses row_lengths, not rectangular grid_shape."
-                )
-            if row_lengths is not None:
-                _vectorized_hexagonal_grid_pairs(coordinates, row_lengths, order=1)
-        elif row_lengths is not None:
-            raise ValueError("CrystalMap.row_lengths requires grid_kind='hexagonal'.")
+        grid_kind, row_lengths = _validated_map_topology(
+            self.grid_kind, grid_shape, self.row_lengths, coordinates, point_count
+        )
         object.__setattr__(self, "grid_kind", grid_kind)
         object.__setattr__(self, "row_lengths", row_lengths)
         if self.step_sizes is not None:
-            if len(self.step_sizes) != coordinate_dims:
-                raise ValueError("CrystalMap.step_sizes must match the coordinate dimensionality.")
-            step_sizes = tuple(float(step) for step in self.step_sizes)
-            if any(step <= 0.0 for step in step_sizes):
-                raise ValueError("CrystalMap.step_sizes entries must be strictly positive.")
-            object.__setattr__(self, "step_sizes", step_sizes)
+            object.__setattr__(
+                self, "step_sizes", _validated_step_sizes(self.step_sizes, coordinate_dims)
+            )
+
+    def _check_acquisition_consistency(self) -> None:
+        """The map's frames, calibration and quality agree with its acquisition geometry."""
+
+        geometry = self.acquisition_geometry
+        if geometry is None:
+            return
+        if geometry.specimen_frame != self.orientations.specimen_frame:
+            raise ValueError(
+                "CrystalMap.acquisition_geometry.specimen_frame must match "
+                "CrystalMap.orientations.specimen_frame."
+            )
+        if geometry.map_frame is not None:
+            if self.map_frame != geometry.map_frame:
+                raise ValueError(
+                    "CrystalMap.map_frame must match "
+                    "CrystalMap.acquisition_geometry.map_frame when provided."
+                )
+        elif self.map_frame != self.orientations.specimen_frame:
+            raise ValueError(
+                "CrystalMap.map_frame must equal the specimen frame when no acquisition "
+                "map_frame is provided."
+            )
+        if (
+            self.calibration_record is not None
+            and geometry.calibration_record is not None
+            and self.calibration_record != geometry.calibration_record
+        ):
+            raise ValueError(
+                "CrystalMap.calibration_record must match the acquisition geometry "
+                "calibration record when both are provided."
+            )
+        if (
+            self.measurement_quality is not None
+            and geometry.measurement_quality is not None
+            and self.measurement_quality != geometry.measurement_quality
+        ):
+            raise ValueError(
+                "CrystalMap.measurement_quality must match the acquisition geometry "
+                "measurement quality when both are provided."
+            )
 
     @property
     def is_multiphase(self) -> bool:

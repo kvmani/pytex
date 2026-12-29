@@ -2,8 +2,6 @@
   "_comment": "Ratchet ceilings of the quality program (docs/development/quality_program_2027.md). Regenerate with `python scripts/quality_metrics.py --write-baseline` only after lowering debt; tests/unit/test_quality_ratchets.py refuses any increase.",
   "complexity_limit": 15,
   "complexity": {
-    "src/pytex/ebsd/models.py::CrystalMap.__post_init__": 46,
-    "src/pytex/app/export.py::result_to_html": 37,
     "src/pytex/adapters/scan_files.py::read_oh5": 29,
     "src/pytex/diffraction/models.py::DiffractionGeometry.__post_init__": 29,
     "src/pytex/plotting/_render.py::_draw_figure_spec_2d": 26,
@@ -47,7 +45,7 @@
     "src/pytex/app/services/xrd.py": 4664,
     "src/pytex/core/orientation.py": 4244,
     "src/pytex/app/services/tem.py": 4189,
-    "src/pytex/ebsd/models.py": 4083,
+    "src/pytex/ebsd/models.py": 3804,
     "src/pytex/app/services/variants.py": 3620,
     "src/pytex/diffraction/xrd_residual_stress.py": 3112,
     "src/pytex/texture/models.py": 2755,
