@@ -119,7 +119,7 @@ may take any open WP.
 | Q4.6 | Split `app/services/variants.py` (3,570) | `app/services/variants*` | Q0 | Claude | open |
 | Q4.7 | Split `diffraction/xrd_residual_stress.py` (3,062) and `xrd_lattice_parameter.py` | those modules | Q3.2 | Codex | open |
 | Q4.8 | The remaining modules above 2,000 lines (`texture/models.py`, `diffraction/models.py`, `contracts.py`, `plotting/crystal3d.py`, `app/services/{calculator,ebsd,crystal}.py`) | those modules | Q4.1–Q4.7 | either | open |
-| Q5.1 | Docstrings: the 122 undocumented public definitions (baseline list), then ruff `D1` enforced | docstrings only | Q0 | Claude | open |
+| Q5.1 | Docstrings: the 122 undocumented public definitions (baseline list), then ruff `D1` enforced | docstrings only | Q0 | Claude | claimed by Claude 2026-12-29 |
 | Q5.2 | Docstring contract: purpose, when to use, inputs, outputs and an example on every stable surface; numpydoc validation | docstrings only | Q5.1 | either | open |
 | Q6.1 | Typing: audit the 22 `type: ignore` (code and reason each), shrink `Any` in public signatures | as needed | Q0 | Codex | open |
 | Q6.2 | Typing: enable mypy `type-arg` per subpackage, starting with `core` (`NDArray[np.float64]`) | as needed | Q6.1 | Codex | open |
