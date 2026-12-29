@@ -24,6 +24,32 @@ Baseline (2026-12-29; `python scripts/quality_metrics.py`, coverage at `0415246`
 - 1 property-test file;
 - full suite about 54 minutes.
 
+### Q3.2, Q3.5, Q3.6 every function above McCabe 15 (2026-12-29, Claude; in progress)
+
+- Owner's instruction (2026-12-29): reduce the 20 functions still above McCabe 15. Q3.2
+  (`diffraction`, 12) and Q3.5 (`adapters`, 5) move from Codex to Claude, and Claude takes the
+  three of Q3.6 above 15 (`core`, `ebsd`, `texture`); Q3.6's 10-15 band stays open. That is
+  three WPs claimed at once, beyond protocol section 3's two, on the owner's word; they are
+  worked one after another, Q3.5, then Q3.2, then Q3.6.
+- The 20 (`quality_baseline.json`, ruff C901): `read_oh5` 29,
+  `DiffractionGeometry.__post_init__` 29, `locate_stress_peak` 24, `read_ctf` 23,
+  `determine_lattice_parameters_le_bail` 22, `_coerce_plane_direction_vectors` 20,
+  `KinematicSimulation.simulate_spots` 20, `detect_peaks` 19,
+  `EBSDImportManifest.__post_init__` 18, `read_ang` 18, `read_powder_xrdml` 18,
+  `compute_kikuchi_map` 18, `refine_rietveld` 18, `plan_kikuchi_route` 17, `profile_view` 17,
+  `GrainSegmentation.merge_small_grains` 17, `HarmonicODFReconstructionReport.__post_init__` 17,
+  `LatticeParameterResult.__post_init__` 16, `ConvergentBeamConfig.__post_init__` 16,
+  `fit_planar_lattice` 16.
+- Method (protocol section 9): split each into named steps that each do one thing and can be
+  checked against the science, never a lookup table that hides the branching. No output may
+  change. Evidence per WP: `scripts/refactoring/record_calls` on the old and the new tree over
+  the tests of each function. The tool first learns to wrap methods (five of the 20 are
+  `__post_init__` validators), to record what a call raises (for a validator the error, message
+  included, is the behaviour), and to record the instance a method leaves behind. Plus the
+  targeted tests, the worked examples, `ruff`, `mypy src` and the ratchets.
+- Done when no function under `src/` is above McCabe 15 and `complexity` in
+  `quality_baseline.json` is empty.
+
 ### Q4.4, Q4.5, Q4.7, Q4.8 every module above 2,000 lines (2026-12-29, Claude; done)
 
 - Owner's instruction (2026-12-29): Claude splits all 13 modules still above 2,000 lines, so
