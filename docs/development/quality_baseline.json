@@ -66,11 +66,9 @@
     "src/pytex/app/derivation.py": 2,
     "src/pytex/app/feedback.py": 1,
     "src/pytex/app/registry.py": 8,
-    "src/pytex/cli.py": 2,
     "src/pytex/core/_arrays.py": 9,
     "src/pytex/core/_chemistry.py": 1,
     "src/pytex/core/_parent_scoring.py": 7,
-    "src/pytex/core/batches.py": 1,
     "src/pytex/core/conventions.py": 1,
     "src/pytex/core/orientation.py": 12,
     "src/pytex/core/point_groups.py": 5,
@@ -87,6 +85,6 @@
     "src/pytex/texture/kernels.py": 4
   },
   "type_ignores": 22,
-  "broad_excepts": 13,
-  "property_test_files_minimum": 1
+  "broad_excepts": 12,
+  "property_test_files_minimum": 2
 }

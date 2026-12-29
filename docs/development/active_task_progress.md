@@ -24,7 +24,39 @@ Baseline (2026-12-29; `python scripts/quality_metrics.py`, coverage at `0415246`
 - 1 property-test file;
 - full suite about 54 minutes.
 
-### Q0 program infrastructure (2026-12-29, Claude; done in this commit)
+### Q1.1 and Q1.2 coverage of `cli.py`, the top-level modules and `core/batches.py` (2026-12-29, Claude; done)
+
+- `core/batches.py`: combined coverage from 63% to 100% by its own tests (`test_batches.py`, 21 new
+  cases). The new cases include:
+  - Bunge's (1982) eq. 2.16 closed-form matrix: the rotation matrix is its transpose, to 1e-14;
+  - Hypothesis properties: the vectorized Euler conversion equals the scalar `Rotation`, Euler
+    round trips, proper orthogonality, and `apply` inverted by `apply_inverse`;
+  - indexing, shape and row-count errors in both directions;
+  - the Rodrigues-Frank half turn.
+- Sanity check: `RotationSet.from_rotations([])` now raises a clear `ValueError` (it was numpy's
+  "need at least one array to stack").
+- Refactor: `apply` and `apply_inverse` share one `_rotate`, removing about 30 duplicated lines.
+  Behaviour is unchanged and pinned by the tests.
+- `cli.py`: combined coverage from 61% to 99%. `main(argv)` runs any subcommand in-process (the
+  console script is unchanged), and the four-mode table is no longer duplicated. A broad
+  `except Exception` is narrowed to `(OSError, ValueError)`. Every subcommand is tested, with
+  `subprocess.run` replaced where it would start Sphinx or the integrity script, and HREM covers
+  the amorphous, xyz, vacancy and dislocation sample types plus PNG metadata.
+- `contracts.py` error paths: `test_json_contract_edges.py`, 10 cases, all passing:
+  - wrong schema id or version, an unknown or non-string schema id, an unregistered type, a
+    non-object file;
+  - Miller-Bravais, reciprocal-vector and basis round trips;
+  - payloads tampered so that an orientation's symmetry or a plane's phase disagrees are refused
+    with the constructor's message.
+- Metrics: broad `except` 13 to 12, docstrings 95.51% to 95.62%, property-test files 1 to 2.
+  Baseline lowered.
+- Evidence:
+  - ratchets, CLI, batches, contract edges, JSON contracts, orientation, property-based, scan
+    files, plotting adapters and CLI integration: 274 passed;
+  - ruff, mypy (213 files) and integrity clean. Full suite not run.
+- Next (Claude): Q3.1 (`CrystalMap.__post_init__` 46, `result_to_html` 37), then Q2.2.
+
+### Q0 program infrastructure (2026-12-29, Claude; done `4765994`)
 
 - Roadmap with baseline, targets, milestones M1-M4 and 45 WPs (Q0-Q11), each with its file scope,
   dependencies and a suggested lead (Claude or Codex).

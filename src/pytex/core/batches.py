@@ -15,6 +15,19 @@ if TYPE_CHECKING:
 
 
 def normalize_euler_convention_name(convention: str) -> str:
+    """The canonical name of an Euler-angle convention.
+
+    Accepts the canonical names and their axis-sequence aliases, ignoring case
+    and surrounding spaces: ``"bunge"``, ``"bunge_zxz"`` and ``"zxz"`` give
+    ``"bunge"``; ``"matthies"`` and ``"matthies_zyz"`` give ``"matthies"``;
+    ``"abg"``, ``"abg_zyz"`` and ``"zyz"`` give ``"abg"``.
+
+    Raises
+    ------
+    ValueError
+        For any other name; the message lists the accepted names.
+    """
+
     normalized = convention.strip().lower()
     aliases = {
         "bunge": "bunge",
@@ -291,9 +304,10 @@ class RotationSet:
         calculation that scales with the number of rotations.
         """
 
+        if not rotations:
+            raise ValueError("RotationSet.from_rotations needs at least one rotation.")
         quaternions = np.stack([rotation.quaternion for rotation in rotations], axis=0)
-        provenance = rotations[0].provenance if rotations else None
-        return cls(quaternions=quaternions, provenance=provenance)
+        return cls(quaternions=quaternions, provenance=rotations[0].provenance)
 
     @classmethod
     def from_euler_set(cls, euler_set: EulerSet) -> RotationSet:
@@ -461,14 +475,26 @@ class RotationSet:
         does not change which frame the vectors live in.
         """
 
-        matrices = self.as_matrices()
+        return self._rotate(self.as_matrices(), vectors)
+
+    def apply_inverse(self, vectors: ArrayLike | VectorSet) -> np.ndarray | VectorSet:
+        """Rotate vectors by the inverse rotations, ``v -> R^T v``.
+
+        Same shape rules as :meth:`apply`.
+        """
+
+        return self._rotate(np.swapaxes(self.as_matrices(), -1, -2), vectors)
+
+    def _rotate(
+        self, matrices: np.ndarray, vectors: ArrayLike | VectorSet
+    ) -> np.ndarray | VectorSet:
+        """Apply ``(n, 3, 3)`` matrices to one shared vector or row by row."""
+
         if isinstance(vectors, VectorSet):
-            values = vectors.values
-            if values.shape[0] != len(self):
+            if vectors.values.shape[0] != len(self):
                 raise ValueError("VectorSet must have the same number of rows as the RotationSet.")
-            mapped = np.einsum("nij,nj->ni", matrices, values, optimize=True)
             return VectorSet(
-                values=mapped,
+                values=np.einsum("nij,nj->ni", matrices, vectors.values, optimize=True),
                 reference_frame=vectors.reference_frame,
                 provenance=vectors.provenance,
             )
@@ -481,38 +507,6 @@ class RotationSet:
                     "Input vectors must have the same number of rows as the RotationSet."
                 )
             mapped = np.einsum("nij,nj->ni", matrices, array, optimize=True)
-        else:
-            raise ValueError("Input vectors must have shape (3,) or (n, 3).")
-        mapped = np.ascontiguousarray(mapped)
-        mapped.setflags(write=False)
-        return mapped
-
-    def apply_inverse(self, vectors: ArrayLike | VectorSet) -> np.ndarray | VectorSet:
-        """Rotate vectors by the inverse rotations, ``v -> R^T v``.
-
-        Same shape rules as :meth:`apply`.
-        """
-
-        inverse_matrices = np.swapaxes(self.as_matrices(), -1, -2)
-        if isinstance(vectors, VectorSet):
-            values = vectors.values
-            if values.shape[0] != len(self):
-                raise ValueError("VectorSet must have the same number of rows as the RotationSet.")
-            mapped = np.einsum("nij,nj->ni", inverse_matrices, values, optimize=True)
-            return VectorSet(
-                values=mapped,
-                reference_frame=vectors.reference_frame,
-                provenance=vectors.provenance,
-            )
-        array = np.asarray(vectors, dtype=np.float64)
-        if array.shape == (3,):
-            mapped = np.einsum("nij,j->ni", inverse_matrices, array, optimize=True)
-        elif array.ndim == 2 and array.shape[1] == 3:
-            if array.shape[0] != len(self):
-                raise ValueError(
-                    "Input vectors must have the same number of rows as the RotationSet."
-                )
-            mapped = np.einsum("nij,nj->ni", inverse_matrices, array, optimize=True)
         else:
             raise ValueError("Input vectors must have shape (3,) or (n, 3).")
         mapped = np.ascontiguousarray(mapped)

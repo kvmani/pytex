@@ -6,7 +6,9 @@ import json
 import math
 import subprocess
 import sys
+from collections.abc import Sequence
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from pytex import __version__
 from pytex.adapters import (
@@ -30,6 +32,9 @@ from pytex.core import (
     sample_frame,
     specimen_frame,
 )
+
+if TYPE_CHECKING:
+    from pytex.diffraction.hrem import DoubleCorrectionMode
 
 
 def _repo_root() -> Path:
@@ -207,16 +212,23 @@ def _cmd_examples_inventory(_: argparse.Namespace) -> int:
     return 0
 
 
-def _cmd_hrem_ctf(args: argparse.Namespace) -> int:
-    from pytex.diffraction.hrem import DoubleCorrectionMode, MicroscopeAberrations
+def _correction_mode(name: str) -> DoubleCorrectionMode:
+    """The aberration-correction mode a ``--mode`` choice names."""
 
-    mode_map = {
+    from pytex.diffraction.hrem import DoubleCorrectionMode
+
+    return {
         "conventional": DoubleCorrectionMode.UNCORRECTED,
         "cs_corrected": DoubleCorrectionMode.CS_CORRECTED,
         "double_corrected": DoubleCorrectionMode.DOUBLE_CORRECTED,
         "ncsi": DoubleCorrectionMode.NCSI,
-    }
-    mode = mode_map.get(args.mode, DoubleCorrectionMode.DOUBLE_CORRECTED)
+    }.get(name, DoubleCorrectionMode.DOUBLE_CORRECTED)
+
+
+def _cmd_hrem_ctf(args: argparse.Namespace) -> int:
+    from pytex.diffraction.hrem import DoubleCorrectionMode, MicroscopeAberrations
+
+    mode = _correction_mode(args.mode)
     cs_mm = (
         (args.cs * 1e-3)
         if args.cs is not None
@@ -311,13 +323,7 @@ def _cmd_hrem_simulate(args: argparse.Namespace) -> int:
             )
             source.update(zone_axis_uvw=zone, requested_thickness_angstrom=args.thickness)
 
-    mode_map = {
-        "conventional": DoubleCorrectionMode.UNCORRECTED,
-        "cs_corrected": DoubleCorrectionMode.CS_CORRECTED,
-        "double_corrected": DoubleCorrectionMode.DOUBLE_CORRECTED,
-        "ncsi": DoubleCorrectionMode.NCSI,
-    }
-    mode = mode_map.get(args.mode, DoubleCorrectionMode.DOUBLE_CORRECTED)
+    mode = _correction_mode(args.mode)
     defocus = (
         args.defocus
         if args.defocus is not None
@@ -410,6 +416,12 @@ def _cmd_hrem_simulate(args: argparse.Namespace) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
+    """The ``pytex`` argument parser, with one subcommand per inventory or tool.
+
+    Each leaf parser sets ``func`` to the ``_cmd_*`` handler that
+    :func:`main` calls with the parsed namespace.
+    """
+
     parser = argparse.ArgumentParser(prog="pytex")
     subparsers = parser.add_subparsers(dest="command", required=True)
 
@@ -689,14 +701,22 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def main() -> int:
+def main(argv: Sequence[str] | None = None) -> int:
+    """Run the ``pytex`` command line and return its exit status.
+
+    ``argv`` defaults to the process arguments; passing a list runs a command
+    in-process, which is how the tests exercise every subcommand.
+    """
+
     if hasattr(sys.stdout, "reconfigure"):
+        # A redirected or replaced stream may refuse to change encoding
+        # (io.UnsupportedOperation is both an OSError and a ValueError).
         try:
             sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-        except Exception:
+        except (OSError, ValueError):
             pass
     parser = build_parser()
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     return int(args.func(args))
 
 

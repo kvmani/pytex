@@ -87,9 +87,9 @@ may take any open WP.
 
 | WP | Title | Files it may change (beyond tests, docs, ledger) | Depends on | Suggested lead | Status |
 | --- | --- | --- | --- | --- | --- |
-| Q0 | Program infrastructure: roadmap, protocol, metrics, ratchets, coverage config, governance files | `scripts/quality_metrics.py`, `pyproject.toml` (coverage), `ci.yml` (floor), root governance files | — | Claude | done 2026-12-29 (the commit tagged `[Q0]`) |
-| Q1.1 | Coverage: `cli.py` and the top-level modules | `src/pytex/cli.py` (testability seams only) | Q0 | Claude | claimed Claude 2026-12-29 |
-| Q1.2 | Coverage: `core/batches.py` | none (tests only) | Q0 | Claude | claimed Claude 2026-12-29 |
+| Q0 | Program infrastructure: roadmap, protocol, metrics, ratchets, coverage config, governance files | `scripts/quality_metrics.py`, `pyproject.toml` (coverage), `ci.yml` (floor), root governance files | — | Claude | done `4765994` |
+| Q1.1 | Coverage: `cli.py` and the top-level modules | `src/pytex/cli.py` (testability seams only) | Q0 | Claude | done (commit tagged `[Q1.1][Q1.2]`) |
+| Q1.2 | Coverage: `core/batches.py` | none (tests only) | Q0 | Claude | done (commit tagged `[Q1.1][Q1.2]`) |
 | Q1.3 | Coverage: `tem/stage.py`, `tem/*` branches | none | Q0 | Codex | open |
 | Q1.4 | Coverage: `app/server.py` (HTTP routes, errors, limits) | none | Q0 | Codex | open |
 | Q1.5 | Coverage: `adapters/kikuchipy_workflows.py`, adapter branches | none | Q0 | Claude | open |
@@ -156,6 +156,7 @@ Update after each finished WP with the script's output.
 | Date | Commit | Above C15 | Above C10 | Modules > 2k | Docstrings | `type: ignore` | Property files | Line / branch coverage |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
 | 2026-12-29 | baseline | 37 | 93 | 17 | 95.51% | 22 | 1 | 92.8% / 77.9% |
+| 2026-12-29 | Q1.1, Q1.2 | 37 | 93 | 17 | 95.62% | 22 | 2 | `cli.py` 61% to 99%, `core/batches.py` 63% to 100% (own tests) |
 
 ## Owner decisions and actions
 

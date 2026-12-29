@@ -57,6 +57,11 @@ downstream analyses depend on them.
 
 ### Fixed
 
+- `RotationSet.from_rotations([])` raises a `ValueError` that names the
+  problem instead of numpy's "need at least one array to stack".
+- `pytex.cli.main` accepts an argument list (`main(["info"])`), so the
+  command line can be driven in-process; the `pytex` console script is
+  unchanged.
 - Point-group settings. Every phase was built in one fixed setting per point
   group, so for a structure in any other setting the symmetry operators were not
   symmetries of the structure: every monoclinic CIF (`P2_1/c`, `C2/c`: two-fold
