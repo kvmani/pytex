@@ -425,6 +425,11 @@ Module layout, no effect on results:
   longer attributes of it; import them from where they are defined. Nothing in
   the repository used them. The quaternion primitives stay importable from
   `pytex.core.orientation`, as before.
+- `pytex.app.services.variants` (3,570 lines) is now a facade over five private
+  parts (`app/services/_variants_*`, none above 1,000 lines). Importing it
+  registers the same operations and examples in the same order, so the
+  workbench manifest is byte-identical. It still provides the private names
+  other services import from it; its other helpers now live in the parts.
 - The class-model atlas places a class defined in a private module under the
   public module that exports it. This also adds `ParentReconstructionResult`,
   which it had left out (359 public classes, was 358).

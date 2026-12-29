@@ -28,7 +28,6 @@
   "module_lines": {
     "src/pytex/app/services/tem.py": 4189,
     "src/pytex/app/services/xrd.py": 3653,
-    "src/pytex/app/services/variants.py": 3620,
     "src/pytex/diffraction/xrd_residual_stress.py": 3112,
     "src/pytex/texture/models.py": 2755,
     "src/pytex/app/services/calculator.py": 2524,

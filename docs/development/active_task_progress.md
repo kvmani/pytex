@@ -24,23 +24,57 @@ Baseline (2026-12-29; `python scripts/quality_metrics.py`, coverage at `0415246`
 - 1 property-test file;
 - full suite about 54 minutes.
 
-### Q4.6 split `app/services/variants.py` (2026-12-29, Claude; in progress)
+### Q4.6 split `app/services/variants.py` (2026-12-29, Claude; done)
 
-- Goal: the 3,570-line variants workspace becomes a facade over five private parts of about
-  1,000 lines or fewer,
-  with every registered operation, example and output unchanged.
-- Plan:
-  - Five parts by line range, in dependency order: pole figure and intervariant spectrum;
-    custom relationship and render; composite scene and contact sheet; measured pair; examples.
-    Every use of a later part is local to a function, so the split needs no cycle.
-  - The facade imports every part, because the operations register when their module runs.
-  - It keeps re-exporting, as `name as name`, the private names `ebsd_or`,
-    `variant_identification` and `test_app_variants` import. Importing `ebsd_or` must keep
-    registering the variants examples first: the manifest and the command palette's search list
-    examples in registration order.
-  - `scripts/refactoring/split_module.py` learns both, with tests.
-  - Evidence: recorded calls (old tree vs new), the registry and manifest dumped before and
-    after, every variants example run before and after, and the targeted app lanes.
+- Released in the handoff below, then taken back by Claude the same day at the owner's request.
+  Claude again holds no claim.
+- Layout: `variants.py` goes from 3,570 lines to a 66-line facade over five private parts:
+
+  | Part | Lines | Holds |
+  | --- | ---: | --- |
+  | `_variants_poles` | 864 | the panel's defaults and citations; `variants.pole_figure`, `variants.intervariant_misorientations` |
+  | `_variants_render` | 550 | `variants.custom_relationship`, `variants.render` |
+  | `_variants_composite` | 906 | `variants.composite_scene`, `variants.contact_sheet` |
+  | `_variants_measured` | 985 | `variants.or_from_grains`, `variants.measured_composite` |
+  | `_variants_examples` | 391 | the panel's 18 examples |
+
+- Code moved verbatim by `scripts/refactoring/split_module.py`: each of the 56 statements was
+  found verbatim in exactly one part, and all 143 comment lines survive. No part uses a later one.
+- Decision: the registration order is an output, so it must not move. The workbench manifest and
+  the command palette's search list examples in the order they were registered, and today the
+  variants examples register while `ebsd_or` is imported, because `ebsd_or` imports from
+  `variants`. The Q4.1-Q4.3 rule (repoint private imports to the parts) would have imported only
+  the parts there, and the 18 variants examples would have registered later, when
+  `pytex.app.services` imports `variants` itself. So the facade imports every part and keeps re-exporting, as `name as name`, the 11
+  private names imported from it elsewhere (4 by `ebsd_or`, 6 by `variant_identification`, 1 by
+  `test_app_variants`); none of those files changed. Protocol section 9 now states the rule for
+  modules that act when imported.
+- Tool: `split_module` gains `import_parts`; it drops the source's own `__all__` and writes
+  `__all__: tuple[str, ...] = ()` when the module has no public name; it writes `facade_private`
+  re-exports as `name as name`, one statement each. Before, ruff's fix deleted them as unused
+  imports, and mypy's `no_implicit_reexport` would have refused them. A new test splits a toy
+  service that registers on import (6 tests in `test_refactoring_tools.py`).
+- Evidence:
+  - registry snapshot, old tree (archive of `4dce0db`) against new, each in its own process: the
+    manifest's SHA-256 is identical; 66 operations and 108 examples, in the same order, with the
+    same handlers. Every example was run on both trees: 106 results byte-identical. The two HREM
+    focal-series examples differ only in the timestamp inside their ZIP download, and they differ
+    the same way between two runs of the old tree;
+  - workbench lane, one pytest per file, four at a time: every `test_app_*.py` plus the CLI,
+    integration, documentation-policy, ratchet, integrity, release-metadata, refactoring-tool,
+    class-atlas, variant-identification and manifest tests (57 files): 2,553 passed, 12 skipped,
+    0 failed, no warnings. Six skips need a built documentation bundle and six are operations
+    that need input from the user;
+  - worked examples regenerated with no change; Sphinx with `--max-warnings 0` passes;
+  - `ruff`, `mypy src` (237 files), the integrity check, `--write-api-snapshot` (no change) and
+    the class atlas (no change) pass.
+- Found, not fixed (outside Q4.6): `pytex.app.rasters.zip_bytes` (`app/rasters.py:127`, used by the
+  HREM focal-series download) and the two archives in `app/export.py` (lines 759 and 1041) call
+  `zipfile.writestr(name, ...)`, which stamps the current time in every entry. The same result
+  therefore downloads as different bytes. A `ZipInfo` with a fixed `date_time` would make the
+  downloads reproducible. Not claimed; it fits Q4.5 (`tem_hrem`) or Q7.2.
+- Metrics: modules above 2,000 lines 14 to 13, above 3,000 lines 4 to 3; the largest is unchanged
+  (4,139, `app/services/tem.py`).
 
 ### Handoff to Codex (2026-12-29, Claude)
 

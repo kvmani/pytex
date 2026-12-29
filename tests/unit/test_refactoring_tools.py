@@ -126,6 +126,71 @@ def test_a_split_keeps_the_import_path_and_breaks_the_run_time_cycle(toy_package
     assert big.Batch(values=np.array([4.0])).first() == big.Item(4.0)
 
 
+TOY_SERVICE = '''"""A toy service: it has no public name and registers two handlers when it runs."""
+
+from __future__ import annotations
+
+from toypkg.registry import REGISTERED
+
+__all__: tuple[str, ...] = ()
+
+#: Shared with another module, which imports it from here.
+_LABEL = "toy"
+
+
+def _register(name: str) -> None:
+    REGISTERED.append(f"{_LABEL}.{name}")
+
+
+_register("first")
+
+
+def _second_handler() -> str:
+    return _LABEL
+
+
+_register("second")
+'''
+
+
+def test_a_split_service_still_registers_in_order_and_keeps_shared_names(
+    toy_package: Path,
+) -> None:
+    package = toy_package / "toypkg"
+    (package / "registry.py").write_text('"""Registry."""\n\nREGISTERED: list[str] = []\n')
+    (package / "service.py").write_text(TOY_SERVICE)
+    second = _line_of(TOY_SERVICE, "def _second_handler")
+    spec = {
+        "source": "toypkg/service.py",
+        "package": "toypkg",
+        "parts": {
+            "_service_first": {"doc": "First.", "ranges": [[1, second - 1]]},
+            "_service_second": {"doc": "Second.", "ranges": [[second, 999]]},
+        },
+        "facade_doc_note": "Registered by private parts.",
+        "facade_private": ["_LABEL", "_register"],
+        "import_parts": True,
+    }
+    (toy_package / "spec.json").write_text(json.dumps(spec))
+    _run("scripts.refactoring.split_module", "spec.json", cwd=toy_package)
+
+    facade = (package / "service.py").read_text()
+    assert "__all__: tuple[str, ...] = ()" in facade
+    assert "from toypkg._service_first import _LABEL as _LABEL\n" in facade
+    assert "from toypkg._service_first import _register as _register\n" in facade
+    assert "_service_second as _service_second" in facade
+    for part in ("_service_first", "_service_second"):
+        assert "__all__" not in (package / f"{part}.py").read_text()
+    assert "from toypkg._service_first import _LABEL, _register" in (
+        package / "_service_second.py"
+    ).read_text()
+
+    service = importlib.import_module("toypkg.service")
+    assert importlib.import_module("toypkg.registry").REGISTERED == ["toy.first", "toy.second"]
+    assert service._LABEL == "toy"
+    assert service._register is importlib.import_module("toypkg._service_first")._register
+
+
 def test_extracting_a_family_imports_it_back_one_way(toy_package: Path) -> None:
     source = toy_package / "toypkg" / "big.py"
     _run(

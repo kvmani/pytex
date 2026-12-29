@@ -143,8 +143,15 @@ cadence").
   (`contracts.py`) must still resolve, so run `test_json_contracts.py`. Parts import earlier parts
   at module level; a later part is imported under `TYPE_CHECKING` for annotations, or locally
   inside the one function that needs it at run time. Never import a facade from its own parts.
+- **Modules that act when imported.** A workbench service registers its operations and examples
+  when it runs, and examples keep the order they were registered in (the manifest and the command
+  palette list them that way). Its facade therefore imports every part, and keeps re-exporting,
+  as `name as name`, every private name other modules import from it, so importing one of those
+  modules still runs the whole service first (Q4.6 `app/services/variants.py`). Compare the
+  manifest and every example's result before and after the split.
 - **What a split moves with it.** Code that imported a private name from the old module now
-  imports it from its part (`mypy src` finds every one). A `monkeypatch.setattr(module, "_NAME",
+  imports it from its part (`mypy src` finds every one), except from a module that acts when
+  imported (above). A `monkeypatch.setattr(module, "_NAME",
   ...)` must patch the part that reads the name, or it silently stops having an effect: the
   import rewrite cannot see these, so grep for `setattr(` in the tests. A baseline complexity
   entry is keyed by file, so rename the key of a function that moved, at the same ceiling;
@@ -156,7 +163,8 @@ cadence").
   - `split_module` splits a module into private parts behind a facade from a JSON spec of line
     ranges, moving code verbatim (comments travel with the definition below them), and adds the
     `TYPE_CHECKING` and local imports a back reference needs. It refuses a module-level use of a
-    later part.
+    later part. For a module that acts when imported, `import_parts` makes the facade import
+    every part and `facade_private` re-exports the private names other modules use.
   - `extract_family` moves a family of definitions to a new private sibling and imports them back;
     it refuses a family that needs, at run time, a name that stays behind.
   - `record_calls` is a pytest plugin that records a digest of what the named functions return and

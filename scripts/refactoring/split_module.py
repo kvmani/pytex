@@ -13,6 +13,7 @@ spec = {
   },
   "facade_doc_note": "...",                       # appended to the facade docstring
   "facade_private": ["_name", ...],               # private names the facade re-exports
+  "import_parts": true,                          # the facade imports every part
 }
 
 Every top-level statement after the import header must fall in exactly one part
@@ -26,7 +27,19 @@ import cycle: in an annotation (imported under ``TYPE_CHECKING``) or at run time
 inside a function body (imported locally, first thing after the docstring). A
 module- or class-level use of a later part aborts the split. Unused imports are
 removed with ruff. The facade keeps the module docstring, imports every public
-name (and the listed private ones) and declares ``__all__``.
+name and declares ``__all__`` (``__all__: tuple[str, ...] = ()`` when there is no
+public name). The source's own ``__all__`` statement is dropped, not moved.
+
+Two options exist for modules whose import has an effect, such as the workbench
+services, which register their operations when they run:
+
+- ``facade_private`` re-exports private names as ``name as name``, the explicit
+  re-export form ruff and mypy's ``no_implicit_reexport`` accept. Other modules
+  can then keep importing them from the facade, which keeps the moment the whole
+  module is imported, and so the order of anything it registers, unchanged.
+- ``import_parts`` makes the facade import every part, so a part none of whose
+  names the facade re-exports still runs. Ruff sorts these imports by name: a part
+  whose import-time effect needs another part to have run must import it itself.
 """
 
 from __future__ import annotations
@@ -117,10 +130,17 @@ def classified_loads(node: ast.AST) -> list[tuple[str, bool, ast.AST | None]]:
     return found
 
 
-def import_block(package: str, groups: dict[str, list[str]], indent: str = "") -> str:
+def import_block(
+    package: str, groups: dict[str, list[str]], indent: str = "", *, reexport: bool = False
+) -> str:
+    """``from package.home import ...`` lines; with ``reexport``, each name as ``name as name``."""
+
     text = ""
-    for home, names in groups.items():
-        unique = sorted(set(names))
+    statements = list(groups.items())
+    if reexport:  # one statement per name, the form ruff's import sorting keeps
+        statements = [(home, [n]) for home, names in statements for n in sorted(set(names))]
+    for home, names in statements:
+        unique = [f"{n} as {n}" if reexport else n for n in sorted(set(names))]
         line = f"{indent}from {package}.{home} import {', '.join(unique)}\n"
         if len(line) > 100:
             line = (
@@ -154,7 +174,10 @@ def main() -> None:
             raise SystemExit(f"line {line} belongs to {owners}")
         return owners[0]
 
-    statements = [n for n in tree.body if n.lineno > h_end]
+    every_statement = [n for n in tree.body if n.lineno > h_end]
+    # The facade writes ``__all__``; the source's own statement goes nowhere.
+    dropped = [n for n in every_statement if "__all__" in defined_names(n)]
+    statements = [n for n in every_statement if n not in dropped]
     owner: dict[str, str] = {}
     public_in_order: list[str] = []
     for node in statements:
@@ -210,7 +233,10 @@ def main() -> None:
 
     spans: dict[str, list[str]] = {p: [] for p in order}
     previous_end = h_end
-    for node in statements:
+    for node in every_statement:
+        if node in dropped:
+            previous_end = end_line(node)
+            continue
         text = "".join(patched[previous_end : end_line(node)]).strip("\n")
         spans[part_of(node.lineno)].append(text)
         previous_end = end_line(node)
@@ -233,18 +259,27 @@ def main() -> None:
         path.write_text(text)
         written.append(str(path))
 
-    exported: dict[str, list[str]] = {}
-    for name in public_in_order + spec.get("facade_private", []):
-        exported.setdefault(owner[name], []).append(name)
-    facade_imports = import_block(
-        package, dict(sorted(exported.items(), key=lambda kv: order.index(kv[0])))
-    )
+    def by_part(names: list[str]) -> dict[str, list[str]]:
+        grouped: dict[str, list[str]] = {}
+        for name in names:
+            grouped.setdefault(owner[name], []).append(name)
+        return dict(sorted(grouped.items(), key=lambda kv: order.index(kv[0])))
+
+    facade_imports = ""
+    if spec.get("import_parts"):
+        facade_imports += "".join(f"from {package} import {part} as {part}\n" for part in order)
+    facade_imports += import_block(package, by_part(public_in_order))
+    facade_imports += import_block(package, by_part(spec.get("facade_private", [])), reexport=True)
+    if public_in_order:
+        declared = (
+            "__all__ = [\n" + "".join(f'    "{n}",\n' for n in sorted(public_in_order)) + "]\n"
+        )
+    else:
+        declared = "__all__: tuple[str, ...] = ()\n"
     note = spec.get("facade_doc_note", "").strip()
     facade = (
         f'"""{docstring.strip()}\n\n{note}\n"""\n\nfrom __future__ import annotations\n\n'
-        f"{facade_imports}\n__all__ = [\n"
-        + "".join(f'    "{n}",\n' for n in sorted(public_in_order))
-        + "]\n"
+        f"{facade_imports}\n{declared}"
     )
     source_path.write_text(facade)
     written.append(str(source_path))
