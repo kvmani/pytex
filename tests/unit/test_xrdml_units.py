@@ -150,3 +150,13 @@ def test_invalid_point_exposure_does_not_default_to_one_second(times: str, tmp_p
     path.write_text(_powder("counts", (times,)), encoding="utf-8")
     with pytest.raises(ValueError, match="countingTimes"):
         read_powder_xrdml(path)
+
+
+def test_powder_import_refuses_to_treat_sample_rotation_as_detector_angle(tmp_path: Path) -> None:
+    # An Omega rocking scan rotates the specimen. An Omega-only file supplies
+    # no detector angle from which to compute scattering or lattice spacings.
+    path = tmp_path / "rocking.xrdml"
+    xml = _powder("counts", (1.0,)).replace('="2Theta"', '="Omega"')
+    path.write_text(xml, encoding="utf-8")
+    with pytest.raises(ValueError, match=r"2Theta.*Omega"):
+        read_powder_xrdml(path)

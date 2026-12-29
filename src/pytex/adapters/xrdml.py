@@ -564,6 +564,7 @@ def read_powder_xrdml(
     Equal exposures preserve raw counts. If exposure varies between scans or
     points, detector counts are converted to counts per second before combining
     the scans. Values explicitly stored as counts per second are kept as rates.
+    A powder profile requires an explicit detector-angle axis in each scan.
 
     Parameters
     ----------
@@ -644,21 +645,19 @@ def read_powder_xrdml(
 
         point_count = int(intensities.size)
         two_theta_node = None
+        available_axes: list[str] = []
         for pos in points.findall(namespace + "positions"):
-            axis_name = pos.attrib.get("axis", "").lower()
-            if axis_name in {"2theta", "2θ", "twotheta", "gonio"}:
+            axis_name = pos.attrib.get("axis", "")
+            available_axes.append(axis_name)
+            if axis_name.lower() in {"2theta", "2θ", "twotheta", "gonio"}:
                 two_theta_node = pos
                 break
         if two_theta_node is None:
-            for pos in points.findall(namespace + "positions"):
-                if (
-                    pos.find(namespace + "startPosition") is not None
-                    or pos.find(namespace + "listPositions") is not None
-                ):
-                    two_theta_node = pos
-                    break
-        if two_theta_node is None:
-            continue
+            axis_list = ", ".join(filter(None, available_axes)) or "none"
+            raise ValueError(
+                f"XRDML powder import requires a 2Theta detector-angle axis. "
+                f"Available axes: {axis_list}."
+            )
 
         two_theta = _scan_position_array(
             two_theta_node, point_count=point_count, namespace=namespace

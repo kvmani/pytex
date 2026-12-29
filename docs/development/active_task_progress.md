@@ -24,9 +24,7 @@ Starting point. `5960106f7582b89396128822ae22a8af015ef308`, independently matche
    setting. Preserve the Cartesian setting rotation explicitly and recover compatible named
    settings in older payloads. Older exports of unnamed settings need the source structure.
    Three new analytic mirror cases failed on the previous code. The JSON, point-group settings
-   and foundation exchange lane passed all 150 tests with the fix. The full Python lane was
-   started at the review baseline and is still running. Next, verify workbench handling of the
-   three monoclinic unique axes and the XRDML per-point exposure defect.
+   and foundation exchange lane passed all 150 tests with the fix.
 2. XRDML exposure. With counts of 120, 360, 240 and 60 over 2, 6, 4 and 1 seconds, both
    readers now recover the planted flat 60 counts/s for either intensity element. The powder
    reader keeps raw counts when exposures are uniform. Both preserve exposure metadata and
@@ -41,6 +39,20 @@ Starting point. `5960106f7582b89396128822ae22a8af015ef308`, independently matche
    CIF, server and point-group settings checks passed 295 tests. Six bundled-docs tests
    skipped pending the running Sphinx build. Next, finish the dVP kernel and diffraction-angle
    checks and cover EBSD/parent reconstruction and diffraction with reference cases.
+4. XRDML detector geometry. The powder reader recovered an apparent profile from an
+   Omega-only rocking scan by interpreting specimen rotation as detector angle. Require an
+   explicit detector axis and report the available axes on failure. The planted Omega-only
+   regression failed before the fix. After reconciling with `20db004`, the XRDML, measured
+   powder and OIM HDF5 import checks passed all 44 tests. Renamed the OIM channel loop
+   variables that shadowed the dataclass helper, restoring the repository-wide Ruff check.
+   The independent [xrdtools reader](https://xrdtools.readthedocs.io/en/latest/_modules/xrdtools/io/)
+   also distinguishes these axes and recognizes pointwise exposures for preset-count scans.
+
+Resume. The first independent full Python run was interrupted by a concurrent push after
+1,108 passes and 14 skips. On 2026-12-29 the owner confirmed the other writer had finished.
+Saved a private copy of the pending diff and reconciled with `20db004`, preserving its class
+model regeneration. Continue with kernel normalization, parent-vote memory, basis-dependent
+centring, and fresh acceptance checks.
 
 ## Code review and EBSD performance program (2026-12-27, Claude; T1-T6 complete on 2026-12-28)
 

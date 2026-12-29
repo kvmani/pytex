@@ -887,10 +887,10 @@ def read_oh5(
 
         blocks = _oh5_phase_blocks(header, file_path=file_path)
 
-        for field in ("Phi1", "Phi", "Phi2", "X Position", "Y Position"):
-            if field not in data:
+        for channel in ("Phi1", "Phi", "Phi2", "X Position", "Y Position"):
+            if channel not in data:
                 raise ValueError(
-                    f"'{file_path}' scan '{scan_name}' has no '{field}' channel; it is not an "
+                    f"'{file_path}' scan '{scan_name}' has no '{channel}' channel; it is not an "
                     "indexed OIM EBSD scan."
                 )
         euler_rad = np.column_stack(
@@ -925,14 +925,14 @@ def read_oh5(
         else:
             phase_index = np.zeros(point_count, dtype=np.int64)
 
-        for field, dataset in data.items():
-            if field in _OH5_STRUCTURAL_FIELDS or not isinstance(dataset, h5py.Dataset):
+        for channel, dataset in data.items():
+            if channel in _OH5_STRUCTURAL_FIELDS or not isinstance(dataset, h5py.Dataset):
                 continue
             if dataset.dtype.kind not in {"b", "i", "u", "f"}:
                 continue
             if dataset.ndim != 1 or dataset.shape[0] != point_count:
                 continue
-            channels[_oh5_property_name(field)] = np.asarray(dataset[()], dtype=np.float64)
+            channels[_oh5_property_name(channel)] = np.asarray(dataset[()], dtype=np.float64)
 
         for key in ("Sample Tilt", "Working Distance", "Voltage[kV]", "Camera Elevation Angle"):
             number = _oh5_number(header, key)
