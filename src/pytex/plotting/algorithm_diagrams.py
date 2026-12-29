@@ -165,6 +165,84 @@ def _stage_height(stage: AlgorithmStage, width: float) -> float:
     return height + 14.0
 
 
+def _resolved_lanes(
+    lanes: Sequence[tuple[str, Sequence[AlgorithmStage]]], notes: Sequence[SideNote]
+) -> tuple[_Lane, ...]:
+    """The lanes, each with at least one stage, and every note attached to an existing stage."""
+
+    resolved = tuple(_Lane(caption=caption, stages=tuple(stages)) for caption, stages in lanes)
+    if not resolved:
+        raise ValueError("algorithm_flow_svg requires at least one lane.")
+    if any(not lane.stages for lane in resolved):
+        raise ValueError("Every lane must contain at least one stage.")
+
+    total_stages = sum(len(lane.stages) for lane in resolved)
+    for note in notes:
+        if note.stage_index >= total_stages:
+            raise ValueError(
+                f"SideNote.stage_index {note.stage_index} exceeds the {total_stages} stages."
+            )
+    return resolved
+
+
+def _notes_by_lane(
+    resolved: tuple[_Lane, ...], notes: Sequence[SideNote]
+) -> dict[int, list[SideNote]]:
+    """The notes grouped by the lane that owns their stage.
+
+    A lane's notes then stack beside it rather than floating at the figure's edge.
+    """
+
+    lane_of_stage: list[int] = []
+    for lane_index, lane in enumerate(resolved):
+        lane_of_stage.extend([lane_index] * len(lane.stages))
+    notes_by_lane: dict[int, list[SideNote]] = {}
+    for note in notes:
+        notes_by_lane.setdefault(lane_of_stage[note.stage_index], []).append(note)
+    return notes_by_lane
+
+
+def _lane_stage_parts(
+    lane: _Lane,
+    *,
+    x0: float,
+    y: float,
+    stage_width: float,
+    stage_gap: float,
+    height: float,
+    marker: str,
+) -> list[str]:
+    """One lane's stage cards, left to right, each joined to the previous by an arrow."""
+
+    parts: list[str] = []
+    for position, stage in enumerate(lane.stages):
+        x = x0 + position * (stage_width + stage_gap)
+        parts.append(_stage_card(stage, x=x, y=y, width=stage_width, height=height))
+        if position > 0:
+            previous_x = x0 + (position - 1) * (stage_width + stage_gap)
+            parts.append(
+                f'  <line x1="{previous_x + stage_width:.1f}" '
+                f'y1="{y + height / 2.0:.1f}" '
+                f'x2="{x - 4.0:.1f}" y2="{y + height / 2.0:.1f}" '
+                f'stroke="{MUTED}" stroke-width="2" marker-end="url(#{marker})"/>'
+            )
+    return parts
+
+
+def _lane_note_parts(
+    notes: list[SideNote], *, x: float, y: float, width: float
+) -> list[str]:
+    """One lane's side notes, stacked downwards from the top of the lane."""
+
+    parts: list[str] = []
+    note_y = y
+    for note in notes:
+        fragment, _, note_height = callout(x, note_y, note.title, note.lines, width=width)
+        parts.append(fragment)
+        note_y += note_height + 14.0
+    return parts
+
+
 def algorithm_flow_svg(
     lanes: Sequence[tuple[str, Sequence[AlgorithmStage]]],
     *,
@@ -214,18 +292,7 @@ def algorithm_flow_svg(
         A complete SVG document with ``<title>`` and ``<desc>``.
     """
 
-    resolved = tuple(_Lane(caption=caption, stages=tuple(stages)) for caption, stages in lanes)
-    if not resolved:
-        raise ValueError("algorithm_flow_svg requires at least one lane.")
-    if any(not lane.stages for lane in resolved):
-        raise ValueError("Every lane must contain at least one stage.")
-
-    total_stages = sum(len(lane.stages) for lane in resolved)
-    for note in notes:
-        if note.stage_index >= total_stages:
-            raise ValueError(
-                f"SideNote.stage_index {note.stage_index} exceeds the {total_stages} stages."
-            )
+    resolved = _resolved_lanes(lanes, notes)
 
     widest_lane = max(len(lane.stages) for lane in resolved)
     margin = 40.0
@@ -234,14 +301,7 @@ def algorithm_flow_svg(
     body_width = flow_width + (note_width + 40.0 if has_notes else 0.0)
     width = max(margin * 2.0 + body_width, header_width(title, subtitle))
 
-    # Group notes by the lane that owns their stage, so a lane's notes stack
-    # beside it rather than floating at the figure's edge.
-    lane_of_stage: list[int] = []
-    for lane_index, lane in enumerate(resolved):
-        lane_of_stage.extend([lane_index] * len(lane.stages))
-    notes_by_lane: dict[int, list[SideNote]] = {}
-    for note in notes:
-        notes_by_lane.setdefault(lane_of_stage[note.stage_index], []).append(note)
+    notes_by_lane = _notes_by_lane(resolved, notes)
 
     parts: list[str] = []
     marker = "pytex-algo-arrow"
@@ -259,31 +319,25 @@ def algorithm_flow_svg(
         # never mistaken for a stage label.
         parts.append(text(margin, cursor_y - 12.0, lane.caption, size=13.0, fill=VIOLET))
 
-        for position, stage in enumerate(lane.stages):
-            x = margin + position * (stage_width + stage_gap)
-            parts.append(
-                _stage_card(stage, x=x, y=cursor_y, width=stage_width, height=lane_stage_height)
+        parts.extend(
+            _lane_stage_parts(
+                lane,
+                x0=margin,
+                y=cursor_y,
+                stage_width=stage_width,
+                stage_gap=stage_gap,
+                height=lane_stage_height,
+                marker=marker,
             )
-            if position > 0:
-                previous_x = margin + (position - 1) * (stage_width + stage_gap)
-                parts.append(
-                    f'  <line x1="{previous_x + stage_width:.1f}" '
-                    f'y1="{cursor_y + lane_stage_height / 2.0:.1f}" '
-                    f'x2="{x - 4.0:.1f}" y2="{cursor_y + lane_stage_height / 2.0:.1f}" '
-                    f'stroke="{MUTED}" stroke-width="2" marker-end="url(#{marker})"/>'
-                )
-
-        note_y = cursor_y
-        for note in notes_by_lane.get(lane_index, []):
-            fragment, _, note_height = callout(
-                margin + flow_width + 40.0,
-                note_y,
-                note.title,
-                note.lines,
+        )
+        parts.extend(
+            _lane_note_parts(
+                notes_by_lane.get(lane_index, []),
+                x=margin + flow_width + 40.0,
+                y=cursor_y,
                 width=note_width,
             )
-            parts.append(fragment)
-            note_y += note_height + 14.0
+        )
 
         if lane_index + 1 < len(resolved):
             arrow_x = margin + stage_width / 2.0

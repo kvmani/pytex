@@ -389,6 +389,151 @@ def _parallelism_label(parent_indices: Any, child_indices: Any, *, family: str) 
     )
 
 
+_Side = tuple[Any, Transform3D | None]
+"""One side of an orientation relationship: its phase and where it is placed (none: not drawn)."""
+
+
+def _plane_side(
+    plane: Any,
+    phase: Any,
+    transform: Transform3D,
+    *,
+    label: str,
+    is_parent: bool,
+    repeats: tuple[int, int, int],
+    show_plane_normals: bool,
+    hexagonal_prism: bool,
+) -> tuple[PlanePatch3D, Arrow3D | None]:
+    """One side's plane patch, and its normal arrow when normals are shown for a known phase."""
+
+    # Built in the crystal's own frame and placed afterwards, so the
+    # cell the overlay is clipped against is the cell it belongs to
+    # rather than an axis-aligned box in the world.
+    local = crystal_plane_patch(
+        plane,
+        cell_repeats=repeats,
+        cell_region_override=_cell_region_for(phase, repeats, hexagonal_prism),
+        color="#7c3aed",
+        alpha=0.16,
+        # The pair is named once, on the parent, so the two copies of
+        # one statement do not print it twice over one figure.
+        label=label if is_parent else "",
+    )
+    patch = local.transformed(transform)
+    if not (show_plane_normals and phase is not None):
+        return patch, None
+    spacing = float(plane.d_spacing_angstrom)
+    tail, head = plane_normal_endpoints(
+        phase,
+        local.vertices,
+        local.normal,
+        length=spacing,
+        repeats=repeats,
+        region=_cell_region_for(phase, repeats, hexagonal_prism),
+    )
+    normal = Arrow3D(
+        tail=transform.apply_points(tail),
+        head=transform.apply_points(head),
+        color="#0f766e",
+        role="normal",
+        # The arrow is one interplanar spacing long, so it
+        # carries a measurement rather than a scene-scale
+        # guess: the gap it spans is the gap between this
+        # plane and the next of its family.
+        label=_normal_label(plane, spacing) if is_parent else "",
+    )
+    return patch, normal
+
+
+def _plane_primitives(
+    parallel_planes: Any,
+    *,
+    sides: tuple[_Side, _Side],
+    repeats: tuple[int, int, int],
+    show_plane_normals: bool,
+    hexagonal_prism: bool,
+) -> tuple[list[PlanePatch3D], list[tuple[np.ndarray, Transform3D]], list[Arrow3D]]:
+    """Every placed side of every plane pair, as patches, normal arrows and placed polygons.
+
+    Returns the patches, each patch's polygon with the placement it belongs to, and the normals.
+    """
+
+    patches: list[PlanePatch3D] = []
+    polygons: list[tuple[np.ndarray, Transform3D]] = []
+    arrows: list[Arrow3D] = []
+    for parent_plane, child_plane in parallel_planes:
+        label = _parallelism_label(
+            parent_plane.miller.indices, child_plane.miller.indices, family="plane"
+        )
+        for is_parent, plane, (phase, placement) in (
+            (True, parent_plane, sides[0]),
+            (False, child_plane, sides[1]),
+        ):
+            if placement is None:
+                continue
+            patch, normal = _plane_side(
+                plane,
+                phase,
+                placement,
+                label=label,
+                is_parent=is_parent,
+                repeats=repeats,
+                show_plane_normals=show_plane_normals,
+                hexagonal_prism=hexagonal_prism,
+            )
+            patches.append(patch)
+            polygons.append((patch.vertices, placement))
+            if normal is not None:
+                arrows.append(normal)
+    return patches, polygons, arrows
+
+
+def _direction_arrows(
+    parallel_directions: Any,
+    *,
+    sides: tuple[_Side, _Side],
+    polygons: list[tuple[np.ndarray, Transform3D]],
+    repeats: tuple[int, int, int],
+    length: float,
+    hexagonal_prism: bool,
+) -> list[Arrow3D]:
+    """An arrow along each placed side of every direction pair, as a chord of its own planes."""
+
+    arrows: list[Arrow3D] = []
+    for parent_direction, child_direction in parallel_directions:
+        label = _parallelism_label(
+            parent_direction.coordinates, child_direction.coordinates, family="direction"
+        )
+        for is_parent, direction, (phase, placement) in (
+            (True, parent_direction, sides[0]),
+            (False, child_direction, sides[1]),
+        ):
+            if placement is None:
+                continue
+            transform: Transform3D = placement
+            world_direction = transform.apply_vector(direction.unit_vector)
+            world_direction = world_direction / np.linalg.norm(world_direction)
+            tail, head = _direction_endpoints(
+                world_direction,
+                polygons=[points for points, owner in polygons if owner is transform],
+                phase=phase,
+                transform=transform,
+                repeats=repeats,
+                length=length,
+                region=_cell_region_for(phase, repeats, hexagonal_prism),
+            )
+            arrows.append(
+                Arrow3D(
+                    tail=tail,
+                    head=head,
+                    color="#be123c",
+                    role="direction",
+                    label=label if is_parent else "",
+                )
+            )
+    return arrows
+
+
 def _orientation_relationship_primitives(
     *,
     parallel_directions: Any,
@@ -430,107 +575,24 @@ def _orientation_relationship_primitives(
     scene-scale length, so it lay in nothing and left the crystal.
     """
 
-    arrows: list[Arrow3D] = []
-    patches: list[PlanePatch3D] = []
-
-    def side(
-        plane_index: int, is_parent: bool
-    ) -> tuple[Any, Transform3D, Any] | None:
-        """The plane, placement and phase of one side of the pair."""
-
-        pairs = list(parallel_planes)
-        if plane_index >= len(pairs):
-            return None
-        parent_plane, child_plane = pairs[plane_index]
-        if is_parent:
-            return parent_plane, parent_transform, parent_phase
-        if child_transform is None:
-            return None
-        return child_plane, child_transform, child_phase
-
     # The polygons first: the arrows are chords of them, so they have to exist
     # before a direction can be placed in one.
-    polygons: list[tuple[np.ndarray, Transform3D]] = []
-    for index, (parent_plane, child_plane) in enumerate(parallel_planes):
-        label = _parallelism_label(
-            parent_plane.miller.indices, child_plane.miller.indices, family="plane"
-        )
-        for is_parent, plane in ((True, parent_plane), (False, child_plane)):
-            resolved = side(index, is_parent)
-            if resolved is None:
-                continue
-            _, side_transform, phase = resolved
-            # Built in the crystal's own frame and placed afterwards, so the
-            # cell the overlay is clipped against is the cell it belongs to
-            # rather than an axis-aligned box in the world.
-            local = crystal_plane_patch(
-                plane,
-                cell_repeats=repeats,
-                cell_region_override=_cell_region_for(phase, repeats, hexagonal_prism),
-                color="#7c3aed",
-                alpha=0.16,
-                # The pair is named once, on the parent, so the two copies of
-                # one statement do not print it twice over one figure.
-                label=label if is_parent else "",
-            )
-            patch = local.transformed(side_transform)
-            patches.append(patch)
-            polygons.append((patch.vertices, side_transform))
-            if show_plane_normals and phase is not None:
-                spacing = float(plane.d_spacing_angstrom)
-                tail, head = plane_normal_endpoints(
-                    phase,
-                    local.vertices,
-                    local.normal,
-                    length=spacing,
-                    repeats=repeats,
-                    region=_cell_region_for(phase, repeats, hexagonal_prism),
-                )
-                arrows.append(
-                    Arrow3D(
-                        tail=side_transform.apply_points(tail),
-                        head=side_transform.apply_points(head),
-                        color="#0f766e",
-                        role="normal",
-                        # The arrow is one interplanar spacing long, so it
-                        # carries a measurement rather than a scene-scale
-                        # guess: the gap it spans is the gap between this
-                        # plane and the next of its family.
-                        label=_normal_label(plane, spacing) if is_parent else "",
-                    )
-                )
-
-    for parent_direction, child_direction in parallel_directions:
-        label = _parallelism_label(
-            parent_direction.coordinates, child_direction.coordinates, family="direction"
-        )
-        for is_parent, direction, phase, placement in (
-            (True, parent_direction, parent_phase, parent_transform),
-            (False, child_direction, child_phase, child_transform),
-        ):
-            if placement is None:
-                continue
-            transform: Transform3D = placement
-            world_direction = transform.apply_vector(direction.unit_vector)
-            world_direction = world_direction / np.linalg.norm(world_direction)
-            tail, head = _direction_endpoints(
-                world_direction,
-                polygons=[points for points, owner in polygons if owner is transform],
-                phase=phase,
-                transform=transform,
-                repeats=repeats,
-                length=length,
-                region=_cell_region_for(phase, repeats, hexagonal_prism),
-            )
-            arrows.append(
-                Arrow3D(
-                    tail=tail,
-                    head=head,
-                    color="#be123c",
-                    role="direction",
-                    label=label if is_parent else "",
-                )
-            )
+    patches, polygons, normal_arrows = _plane_primitives(
+        parallel_planes,
+        sides=((parent_phase, parent_transform), (child_phase, child_transform)),
+        repeats=repeats,
+        show_plane_normals=show_plane_normals,
+        hexagonal_prism=hexagonal_prism,
+    )
+    direction_arrows = _direction_arrows(
+        parallel_directions,
+        sides=((parent_phase, parent_transform), (child_phase, child_transform)),
+        polygons=polygons,
+        repeats=repeats,
+        length=length,
+        hexagonal_prism=hexagonal_prism,
+    )
+    arrows = normal_arrows + direction_arrows
     return PrimitiveScene3D(arrows=tuple(arrows), patches=tuple(patches))
 
 

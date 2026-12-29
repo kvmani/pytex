@@ -55,18 +55,17 @@ def _inferred_base_spacing(tree: cKDTree) -> float:
     raise ValueError("CrystalMap requires at least two distinct coordinates for graph workflows.")
 
 
-def _vectorized_regular_grid_pairs(
-    rows: int,
-    cols: int,
-    *,
-    connectivity: int,
-    order: int,
-) -> np.ndarray:
+def _forward_grid_offsets(*, connectivity: int, order: int) -> list[tuple[int, int]]:
+    """Row and column steps to every neighbour within ``order``, each unordered pair once.
+
+    A 4-connected neighbourhood is a diamond (city-block distance), an 8-connected one a square
+    (chessboard distance). Only the forward half is kept: later rows, or the same row to the right.
+    """
+
     if connectivity not in {4, 8}:
         raise ValueError("connectivity must be either 4 or 8.")
     if order <= 0:
         raise ValueError("order must be strictly positive.")
-    grid = np.arange(rows * cols, dtype=np.int64).reshape(rows, cols)
     offsets: list[tuple[int, int]] = []
     for drow in range(-order, order + 1):
         for dcol in range(-order, order + 1):
@@ -79,18 +78,36 @@ def _vectorized_regular_grid_pairs(
             if drow < 0 or (drow == 0 and dcol <= 0):
                 continue
             offsets.append((drow, dcol))
+    return offsets
+
+
+def _offset_pairs(grid: np.ndarray, drow: int, dcol: int) -> tuple[np.ndarray, np.ndarray]:
+    """The flat indices of every grid point and of its neighbour ``(drow, dcol)`` away."""
+
+    rows, cols = grid.shape
+    row_from = slice(0, rows - drow)
+    row_to = slice(drow, rows)
+    if dcol >= 0:
+        col_from = slice(0, cols - dcol)
+        col_to = slice(dcol, cols)
+    else:
+        col_from = slice(-dcol, cols)
+        col_to = slice(0, cols + dcol)
+    return grid[row_from, col_from].reshape(-1), grid[row_to, col_to].reshape(-1)
+
+
+def _vectorized_regular_grid_pairs(
+    rows: int,
+    cols: int,
+    *,
+    connectivity: int,
+    order: int,
+) -> np.ndarray:
+    offsets = _forward_grid_offsets(connectivity=connectivity, order=order)
+    grid = np.arange(rows * cols, dtype=np.int64).reshape(rows, cols)
     pair_blocks: list[np.ndarray] = []
     for drow, dcol in offsets:
-        row_from = slice(0, rows - drow)
-        row_to = slice(drow, rows)
-        if dcol >= 0:
-            col_from = slice(0, cols - dcol)
-            col_to = slice(dcol, cols)
-        else:
-            col_from = slice(-dcol, cols)
-            col_to = slice(0, cols + dcol)
-        sources = grid[row_from, col_from].reshape(-1)
-        targets = grid[row_to, col_to].reshape(-1)
+        sources, targets = _offset_pairs(grid, drow, dcol)
         if sources.size == 0:
             continue
         pair_blocks.append(np.column_stack([sources, targets]))
@@ -155,15 +172,15 @@ def _vectorized_hexagonal_grid_pairs(
     return _pairs_within_graph_order(first_shell, int(coordinates.shape[0]), order=order)
 
 
-def _coordinate_lattice_pairs(
-    coordinates: np.ndarray,
-    step_sizes: tuple[float, ...],
-    *,
-    connectivity: int,
-) -> np.ndarray | None:
-    """First-shell contacts on an axis-aligned lattice with holes."""
+def _lattice_cell_indices(
+    coordinates: np.ndarray, step_sizes: tuple[float, ...], *, hexagonal: bool
+) -> dict[tuple[int, int], int] | None:
+    """Each point's integer lattice cell, or ``None`` if the points are not on one lattice.
 
-    hexagonal = connectivity == 6
+    On a hexagonal grid the column is doubled, since adjacent rows are offset by half a column.
+    Two points in one cell also mean there is no lattice.
+    """
+
     with np.errstate(over="ignore", invalid="ignore"):
         positions = (coordinates - coordinates[0]) / step_sizes
         if hexagonal:
@@ -179,14 +196,39 @@ def _coordinate_lattice_pairs(
     cell_indices = {(int(x), int(y)): index for index, (x, y) in enumerate(cells)}
     if len(cell_indices) != len(coordinates):
         return None
+    return cell_indices
+
+
+def _lattice_contact_offsets(
+    cell_indices: dict[tuple[int, int], int], *, connectivity: int
+) -> tuple[tuple[int, int], ...] | None:
+    """The forward cell steps to a first-shell contact; ``None`` for a broken hexagonal parity."""
 
     offsets: tuple[tuple[int, int], ...] = ((1, 0), (0, 1))
-    if hexagonal:
+    if connectivity == 6:
         if any((x + y) % 2 for x, y in cell_indices):
             return None
         offsets = ((2, 0), (-1, 1), (1, 1))
     elif connectivity == 8:
         offsets += ((1, 1), (-1, 1))
+    return offsets
+
+
+def _coordinate_lattice_pairs(
+    coordinates: np.ndarray,
+    step_sizes: tuple[float, ...],
+    *,
+    connectivity: int,
+) -> np.ndarray | None:
+    """First-shell contacts on an axis-aligned lattice with holes."""
+
+    hexagonal = connectivity == 6
+    cell_indices = _lattice_cell_indices(coordinates, step_sizes, hexagonal=hexagonal)
+    if cell_indices is None:
+        return None
+    offsets = _lattice_contact_offsets(cell_indices, connectivity=connectivity)
+    if offsets is None:
+        return None
     pairs: list[tuple[int, int]] = []
     for (x, y), left in cell_indices.items():
         for dx, dy in offsets:
@@ -364,6 +406,34 @@ def _validated_row_lengths(
     return lengths
 
 
+def _require_square_topology(
+    grid_shape: tuple[int, ...] | None, lengths: tuple[int, ...] | None
+) -> None:
+    """A square grid is described by its rectangular shape, never by row lengths."""
+
+    if grid_shape is None:
+        raise ValueError("CrystalMap square topology requires grid_shape.")
+    if lengths is not None:
+        raise ValueError("CrystalMap square topology does not use row_lengths.")
+
+
+def _require_hexagonal_topology(
+    grid_shape: tuple[int, ...] | None,
+    lengths: tuple[int, ...] | None,
+    coordinates: np.ndarray,
+) -> None:
+    """A hexagonal grid is 2-D, described by row lengths whose rows the coordinates stagger."""
+
+    if coordinates.shape[1] != 2:
+        raise ValueError("CrystalMap hexagonal topology requires 2-D coordinates.")
+    if grid_shape is not None:
+        raise ValueError(
+            "CrystalMap hexagonal topology uses row_lengths, not rectangular grid_shape."
+        )
+    if lengths is not None:
+        _vectorized_hexagonal_grid_pairs(coordinates, lengths, order=1)
+
+
 def _validated_map_topology(
     grid_kind: str | None,
     grid_shape: tuple[int, ...] | None,
@@ -385,19 +455,9 @@ def _validated_map_topology(
         raise ValueError("CrystalMap.grid_kind must be 'square', 'hexagonal', or None.")
     lengths = _validated_row_lengths(row_lengths, point_count)
     if kind == "square":
-        if grid_shape is None:
-            raise ValueError("CrystalMap square topology requires grid_shape.")
-        if lengths is not None:
-            raise ValueError("CrystalMap square topology does not use row_lengths.")
+        _require_square_topology(grid_shape, lengths)
     elif kind == "hexagonal":
-        if coordinates.shape[1] != 2:
-            raise ValueError("CrystalMap hexagonal topology requires 2-D coordinates.")
-        if grid_shape is not None:
-            raise ValueError(
-                "CrystalMap hexagonal topology uses row_lengths, not rectangular grid_shape."
-            )
-        if lengths is not None:
-            _vectorized_hexagonal_grid_pairs(coordinates, lengths, order=1)
+        _require_hexagonal_topology(grid_shape, lengths, coordinates)
     elif lengths is not None:
         raise ValueError("CrystalMap.row_lengths requires grid_kind='hexagonal'.")
     return cast(Literal["square", "hexagonal"] | None, kind), lengths

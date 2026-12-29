@@ -245,6 +245,183 @@ def _draw_crystal_planes_and_directions(
             )
 
 
+def _crystal_figure_axes(
+    plt: Any,
+    ax: Any | None,
+    common: Mapping[str, Any],
+    crystal_style: dict[str, Any],
+    *,
+    projection: str,
+) -> tuple[Any, Any]:
+    """The figure and 3-D axes to draw on: the given axes, or a new styled figure."""
+
+    if ax is None:
+        fig = plt.figure(
+            figsize=tuple(common["figure"]["figsize"]),
+            dpi=int(common["figure"]["dpi"]),
+            facecolor=crystal_style["background"],
+        )
+        axes = fig.add_subplot(111, projection="3d", proj_type=projection)
+    else:
+        axes = ax
+        fig = axes.figure
+    return fig, axes
+
+
+def _resolved_view_angles(
+    scene: CrystalScene,
+    view_direction: CrystalDirection | np.ndarray | None,
+    view_preset: str | None,
+    *,
+    elev_deg: float,
+    azim_deg: float,
+) -> tuple[float, float]:
+    """The camera elevation and azimuth: along a direction, down a cell axis, or as given."""
+
+    if view_direction is not None:
+        if isinstance(view_direction, CrystalDirection):
+            return _view_angles_from_direction(view_direction.unit_vector)
+        return _view_angles_from_direction(np.asarray(view_direction, dtype=np.float64))
+    if view_preset is not None:
+        axis_index = {"a": 0, "b": 1, "c": 2}.get(view_preset.lower())
+        if axis_index is None:
+            raise ValueError("view_preset must be one of 'a', 'b', or 'c'.")
+        lattice_vector = scene.phase.lattice.direct_basis().matrix[:, axis_index]
+        return _view_angles_from_direction(lattice_vector / np.linalg.norm(lattice_vector))
+    return elev_deg, azim_deg
+
+
+def _add_crystal_mesh(
+    axes: Any,
+    scene: CrystalScene,
+    crystal_style: dict[str, Any],
+    poly3d_collection: Any,
+    *,
+    light_direction: np.ndarray,
+    elev_deg: float,
+    azim_deg: float,
+) -> None:
+    """Draw every atom and bond as one depth-cued mesh.
+
+    Atoms and bonds accumulate into ONE Poly3DCollection so matplotlib depth-sorts every face
+    globally: bonds correctly disappear behind atoms (and vice versa) from any viewing angle,
+    which per-artist painter's ordering cannot guarantee.
+    """
+
+    camera_direction = _view_vector_from_angles(elev_deg, azim_deg)
+    mesh_faces, mesh_colors = _accumulate_crystal_mesh(
+        axes,
+        scene,
+        crystal_style,
+        light_direction=light_direction,
+        view_direction=camera_direction,
+    )
+    if not mesh_faces:
+        return
+    all_faces = np.concatenate(mesh_faces, axis=0)
+    all_colors = _apply_depth_cue(
+        all_faces,
+        np.concatenate(mesh_colors, axis=0),
+        elev_deg=elev_deg,
+        azim_deg=azim_deg,
+        strength=float(crystal_style.get("depth_cue_strength", 0.0)),
+        background=str(crystal_style["background"]),
+    )
+    # Each quad is stroked in its own face colour. With `edgecolors="none"`
+    # matplotlib antialiases every quad against the background, and the
+    # hairline gaps between neighbouring quads read as a wireframe grid
+    # drawn over each sphere. Stroking the seam closed is what makes the
+    # surfaces render as solid bodies.
+    mesh = poly3d_collection(
+        all_faces,
+        facecolors=all_colors,
+        edgecolors=all_colors,
+        linewidths=float(crystal_style.get("mesh_seam_linewidth", 0.3)),
+    )
+    mesh.set_zsort("average")
+    axes.add_collection3d(mesh)
+
+
+def _fit_crystal_view(
+    axes: Any,
+    scene: CrystalScene,
+    crystal_style: dict[str, Any],
+    *,
+    elev_deg: float,
+    azim_deg: float,
+) -> None:
+    """Size the axes to the scene, keep equal units on all three axes, and set the camera.
+
+    Per-axis limits are sized to the data, with a matching box aspect. A single cubic bounding
+    box wastes most of the canvas on an elongated cell (a layered structure with c >> a shrinks
+    to a sliver); scaling the box the same way as the limits keeps the units-per-inch identical
+    on all three axes, so spheres still render round.
+    """
+
+    bounds = scene.bounds()
+    center = 0.5 * (bounds[0] + bounds[1])
+    extent = np.asarray(bounds[1] - bounds[0], dtype=np.float64)
+    pad = 1.0 + 2.0 * float(crystal_style.get("view_padding_fraction", 0.05))
+    spans = np.maximum(extent * pad, float(np.max(extent)) * 0.15 + 1e-6)
+    for setter, axis in (
+        (axes.set_xlim, 0),
+        (axes.set_ylim, 1),
+        (axes.set_zlim, 2),
+    ):
+        half = 0.5 * float(spans[axis])
+        setter(center[axis] - half, center[axis] + half)
+    axes.set_box_aspect(tuple(spans / float(np.max(spans))))
+    axes.view_init(elev=elev_deg, azim=azim_deg)
+    _zoom_to_fit(axes, spans=spans, center=center, crystal_style=crystal_style)
+
+
+def _add_species_legend(axes: Any, scene: CrystalScene) -> None:
+    """A legend with one marker per species, in the colour of its first atom."""
+
+    from matplotlib.lines import Line2D
+
+    species_colors: dict[str, str] = {}
+    for atom in scene.atoms:
+        species_colors.setdefault(atom.species, atom.color)
+    handles = [
+        Line2D(
+            [0.0],
+            [0.0],
+            marker="o",
+            linestyle="none",
+            markersize=9,
+            markerfacecolor=color,
+            markeredgecolor="#334155",
+            markeredgewidth=0.4,
+            label=species,
+        )
+        for species, color in sorted(species_colors.items())
+    ]
+    axes.legend(handles=handles, loc="upper right", framealpha=0.85)
+
+
+def _finish_crystal_axes(
+    axes: Any, scene: CrystalScene, crystal_style: dict[str, Any]
+) -> None:
+    """Grid, panes, axis labels (or none) and title, as the style asks."""
+
+    if bool(crystal_style.get("hide_grid", True)):
+        axes.grid(False)
+    pane_rgba = (*_to_rgb(crystal_style["background"]), float(crystal_style["pane_alpha"]))
+    axes.xaxis.set_pane_color(pane_rgba)
+    axes.yaxis.set_pane_color(pane_rgba)
+    axes.zaxis.set_pane_color(pane_rgba)
+    if bool(crystal_style.get("show_axes", False)):
+        axes.set_xlabel(scene.phase.crystal_frame.axes[0], color=crystal_style["axis_label_color"])
+        axes.set_ylabel(scene.phase.crystal_frame.axes[1], color=crystal_style["axis_label_color"])
+        axes.set_zlabel(scene.phase.crystal_frame.axes[2], color=crystal_style["axis_label_color"])
+        axes.tick_params(colors=crystal_style["axis_label_color"])
+    else:
+        axes.set_axis_off()
+    if bool(crystal_style.get("show_title", True)):
+        axes.set_title(f"{scene.phase.name} Crystal Structure")
+
+
 def plot_crystal_structure_3d(
     scene_or_phase: CrystalScene | Phase,
     *,
@@ -326,128 +503,29 @@ def plot_crystal_structure_3d(
             style_path=style_path,
             style_overrides=style_overrides,
         )
-    if ax is None:
-        fig = plt.figure(
-            figsize=tuple(common["figure"]["figsize"]),
-            dpi=int(common["figure"]["dpi"]),
-            facecolor=crystal_style["background"],
-        )
-        axes = fig.add_subplot(111, projection="3d", proj_type=projection)
-    else:
-        axes = ax
-        fig = axes.figure
+    fig, axes = _crystal_figure_axes(plt, ax, common, crystal_style, projection=projection)
     axes.set_facecolor(crystal_style["background"])
     light_direction = _normalize_light_direction(crystal_style["light_direction"])
     # resolve the viewing direction FIRST so depth cueing can fade along it
-    if view_direction is not None:
-        if isinstance(view_direction, CrystalDirection):
-            elev_deg, azim_deg = _view_angles_from_direction(view_direction.unit_vector)
-        else:
-            elev_deg, azim_deg = _view_angles_from_direction(
-                np.asarray(view_direction, dtype=np.float64)
-            )
-    elif view_preset is not None:
-        axis_index = {"a": 0, "b": 1, "c": 2}.get(view_preset.lower())
-        if axis_index is None:
-            raise ValueError("view_preset must be one of 'a', 'b', or 'c'.")
-        lattice_vector = scene.phase.lattice.direct_basis().matrix[:, axis_index]
-        elev_deg, azim_deg = _view_angles_from_direction(
-            lattice_vector / np.linalg.norm(lattice_vector)
-        )
+    elev_deg, azim_deg = _resolved_view_angles(
+        scene, view_direction, view_preset, elev_deg=elev_deg, azim_deg=azim_deg
+    )
     _draw_crystal_frame(axes, scene, crystal_style)
-    # Atoms and bonds accumulate into ONE Poly3DCollection so matplotlib
-    # depth-sorts every face globally: bonds correctly disappear behind
-    # atoms (and vice versa) from any viewing angle, which per-artist
-    # painter's ordering cannot guarantee.
-    camera_direction = _view_vector_from_angles(elev_deg, azim_deg)
-    mesh_faces, mesh_colors = _accumulate_crystal_mesh(
+    _add_crystal_mesh(
         axes,
         scene,
         crystal_style,
+        poly3d_collection,
         light_direction=light_direction,
-        view_direction=camera_direction,
+        elev_deg=elev_deg,
+        azim_deg=azim_deg,
     )
-    if mesh_faces:
-        all_faces = np.concatenate(mesh_faces, axis=0)
-        all_colors = _apply_depth_cue(
-            all_faces,
-            np.concatenate(mesh_colors, axis=0),
-            elev_deg=elev_deg,
-            azim_deg=azim_deg,
-            strength=float(crystal_style.get("depth_cue_strength", 0.0)),
-            background=str(crystal_style["background"]),
-        )
-        # Each quad is stroked in its own face colour. With `edgecolors="none"`
-        # matplotlib antialiases every quad against the background, and the
-        # hairline gaps between neighbouring quads read as a wireframe grid
-        # drawn over each sphere. Stroking the seam closed is what makes the
-        # surfaces render as solid bodies.
-        mesh = poly3d_collection(
-            all_faces,
-            facecolors=all_colors,
-            edgecolors=all_colors,
-            linewidths=float(crystal_style.get("mesh_seam_linewidth", 0.3)),
-        )
-        mesh.set_zsort("average")
-        axes.add_collection3d(mesh)
     scene_span = float(np.max(scene.bounds()[1] - scene.bounds()[0]) + 1e-6)
     _draw_crystal_planes_and_directions(axes, scene, crystal_style, scene_span=scene_span)
-    bounds = scene.bounds()
-    center = 0.5 * (bounds[0] + bounds[1])
-    extent = np.asarray(bounds[1] - bounds[0], dtype=np.float64)
-    pad = 1.0 + 2.0 * float(crystal_style.get("view_padding_fraction", 0.05))
-    # Per-axis limits sized to the data, with a matching box aspect. A single
-    # cubic bounding box wastes most of the canvas on an elongated cell (a
-    # layered structure with c >> a shrinks to a sliver); scaling the box the
-    # same way as the limits keeps the units-per-inch identical on all three
-    # axes, so spheres still render round.
-    spans = np.maximum(extent * pad, float(np.max(extent)) * 0.15 + 1e-6)
-    for setter, axis in (
-        (axes.set_xlim, 0),
-        (axes.set_ylim, 1),
-        (axes.set_zlim, 2),
-    ):
-        half = 0.5 * float(spans[axis])
-        setter(center[axis] - half, center[axis] + half)
-    axes.set_box_aspect(tuple(spans / float(np.max(spans))))
-    axes.view_init(elev=elev_deg, azim=azim_deg)
-    _zoom_to_fit(axes, spans=spans, center=center, crystal_style=crystal_style)
+    _fit_crystal_view(axes, scene, crystal_style, elev_deg=elev_deg, azim_deg=azim_deg)
     if show_legend and scene.atoms:
-        from matplotlib.lines import Line2D
-
-        species_colors: dict[str, str] = {}
-        for atom in scene.atoms:
-            species_colors.setdefault(atom.species, atom.color)
-        handles = [
-            Line2D(
-                [0.0],
-                [0.0],
-                marker="o",
-                linestyle="none",
-                markersize=9,
-                markerfacecolor=color,
-                markeredgecolor="#334155",
-                markeredgewidth=0.4,
-                label=species,
-            )
-            for species, color in sorted(species_colors.items())
-        ]
-        axes.legend(handles=handles, loc="upper right", framealpha=0.85)
-    if bool(crystal_style.get("hide_grid", True)):
-        axes.grid(False)
-    pane_rgba = (*_to_rgb(crystal_style["background"]), float(crystal_style["pane_alpha"]))
-    axes.xaxis.set_pane_color(pane_rgba)
-    axes.yaxis.set_pane_color(pane_rgba)
-    axes.zaxis.set_pane_color(pane_rgba)
-    if bool(crystal_style.get("show_axes", False)):
-        axes.set_xlabel(scene.phase.crystal_frame.axes[0], color=crystal_style["axis_label_color"])
-        axes.set_ylabel(scene.phase.crystal_frame.axes[1], color=crystal_style["axis_label_color"])
-        axes.set_zlabel(scene.phase.crystal_frame.axes[2], color=crystal_style["axis_label_color"])
-        axes.tick_params(colors=crystal_style["axis_label_color"])
-    else:
-        axes.set_axis_off()
-    if bool(crystal_style.get("show_title", True)):
-        axes.set_title(f"{scene.phase.name} Crystal Structure")
+        _add_species_legend(axes, scene)
+    _finish_crystal_axes(axes, scene, crystal_style)
     if show_frame_indicator:
         # The lattice basis columns are the a/b/c edge vectors in crystal
         # Cartesian coordinates, which is the space the scene is drawn in, so an

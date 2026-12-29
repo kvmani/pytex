@@ -413,6 +413,75 @@ def build_crystal_plane_figure_spec(
     )
 
 
+def _stereogram_vectors(
+    vectors: Any, *, labels: Sequence[str | None] | None, render: str
+) -> tuple[np.ndarray, tuple[str | None, ...]]:
+    """The vectors as non-zero unit rows, and one label (or ``None``) for each."""
+
+    if render not in {"pole", "trace", "both"}:
+        raise ValueError("render must be one of 'pole', 'trace', or 'both'.")
+    array = np.asarray(vectors, dtype=np.float64)
+    if array.ndim == 1:
+        array = array[None, :]
+    if array.ndim != 2 or array.shape[1] != 3:
+        raise ValueError("vectors must have shape (n, 3) or (3,).")
+    norms = np.linalg.norm(array, axis=1)
+    if np.any(np.isclose(norms, 0.0)):
+        raise ValueError("vectors must not contain a zero vector.")
+    unit_vectors = array / norms[:, None]
+    label_items = tuple(labels) if labels is not None else (None,) * unit_vectors.shape[0]
+    if len(label_items) != unit_vectors.shape[0]:
+        raise ValueError("labels must match the number of vectors.")
+    return unit_vectors, label_items
+
+
+def _vector_trace_layers(
+    unit_vectors: np.ndarray,
+    *,
+    palette: Sequence[str],
+    method: str,
+    spherical_style: dict[str, Any],
+) -> list[LineLayer2D]:
+    """The projected great circle normal to each vector, in that vector's colour."""
+
+    return [
+        LineLayer2D(
+            points=project_great_circle_trace(unit_vectors[index], method=method),
+            color=palette[index % len(palette)],
+            linewidth=float(spherical_style.get("plane_trace_linewidth", 1.45)),
+            alpha=float(spherical_style.get("plane_trace_alpha", 0.95)),
+        )
+        for index in range(unit_vectors.shape[0])
+    ]
+
+
+def _vector_label_layers(
+    points: np.ndarray,
+    label_items: tuple[str | None, ...],
+    *,
+    spherical_style: dict[str, Any],
+    common: dict[str, Any],
+) -> list[TextLayer2D]:
+    """A boxed label just outside each labelled pole, read radially from the centre."""
+
+    text_layers = []
+    label_offset = float(spherical_style.get("label_offset", 0.04))
+    for point, label in zip(points, label_items, strict=True):
+        if label is None:
+            continue
+        text_layers.append(
+            TextLayer2D(
+                position=_radial_label_position(point, offset=label_offset),
+                text=str(label),
+                color=str(spherical_style.get("label_color", "#111111")),
+                fontsize=float(spherical_style.get("label_fontsize", common["font"]["size"])),
+                bbox_facecolor=str(spherical_style.get("label_bbox_color", "#ffffff")),
+                bbox_alpha=float(spherical_style.get("label_bbox_alpha", 0.82)),
+            )
+        )
+    return text_layers
+
+
 def build_vector_stereogram_figure_spec(
     vectors: Any,
     *,
@@ -437,20 +506,7 @@ def build_vector_stereogram_figure_spec(
     one stereogram — the projection analog of a composite 3D scene.
     """
 
-    if render not in {"pole", "trace", "both"}:
-        raise ValueError("render must be one of 'pole', 'trace', or 'both'.")
-    array = np.asarray(vectors, dtype=np.float64)
-    if array.ndim == 1:
-        array = array[None, :]
-    if array.ndim != 2 or array.shape[1] != 3:
-        raise ValueError("vectors must have shape (n, 3) or (3,).")
-    norms = np.linalg.norm(array, axis=1)
-    if np.any(np.isclose(norms, 0.0)):
-        raise ValueError("vectors must not contain a zero vector.")
-    unit_vectors = array / norms[:, None]
-    label_items = tuple(labels) if labels is not None else (None,) * unit_vectors.shape[0]
-    if len(label_items) != unit_vectors.shape[0]:
-        raise ValueError("labels must match the number of vectors.")
+    unit_vectors, label_items = _stereogram_vectors(vectors, labels=labels, render=render)
     common, spherical_style = _style_bundle(
         theme=theme,
         style_path=style_path,
@@ -468,15 +524,11 @@ def build_vector_stereogram_figure_spec(
         else ()
     )
     if render in {"trace", "both"}:
-        for index in range(unit_vectors.shape[0]):
-            line_layers.append(
-                LineLayer2D(
-                    points=project_great_circle_trace(unit_vectors[index], method=method),
-                    color=palette[index % len(palette)],
-                    linewidth=float(spherical_style.get("plane_trace_linewidth", 1.45)),
-                    alpha=float(spherical_style.get("plane_trace_alpha", 0.95)),
-                )
+        line_layers.extend(
+            _vector_trace_layers(
+                unit_vectors, palette=palette, method=method, spherical_style=spherical_style
             )
+        )
     marker_layers: tuple[MarkerLayer2D, ...] = ()
     if render in {"pole", "both"}:
         marker_layers = (
@@ -492,21 +544,9 @@ def build_vector_stereogram_figure_spec(
                 label="directions",
             ),
         )
-    text_layers = []
-    label_offset = float(spherical_style.get("label_offset", 0.04))
-    for point, label in zip(points, label_items, strict=True):
-        if label is None:
-            continue
-        text_layers.append(
-            TextLayer2D(
-                position=_radial_label_position(point, offset=label_offset),
-                text=str(label),
-                color=str(spherical_style.get("label_color", "#111111")),
-                fontsize=float(spherical_style.get("label_fontsize", common["font"]["size"])),
-                bbox_facecolor=str(spherical_style.get("label_bbox_color", "#ffffff")),
-                bbox_alpha=float(spherical_style.get("label_bbox_alpha", 0.82)),
-            )
-        )
+    text_layers = _vector_label_layers(
+        points, label_items, spherical_style=spherical_style, common=common
+    )
     radius = projection_boundary_radius(method)
     return FigureSpec2D(
         title=title or "Direction Stereogram",

@@ -573,6 +573,133 @@ def _refine_cluster_parent(
     return Rotation(quaternion=mean_quaternion).as_matrix()
 
 
+def _reconstruction_edges(
+    child_orientations: OrientationSet,
+    adjacency: ArrayLike,
+    relationship: OrientationRelationship,
+    tolerance_deg: float,
+) -> np.ndarray:
+    """The adjacency as validated edges, once the children and the tolerance are known valid."""
+
+    if not _child_semantics_match(child_orientations, relationship):
+        raise ValueError(
+            "child_orientations must match the relationship child phase "
+            "(or, for phase-less map data, carry the child point-group symmetry)."
+        )
+    if len(child_orientations) == 0:
+        raise ValueError("reconstruct_parent_grains requires at least one child grain.")
+    edges = grain_adjacency(adjacency, len(child_orientations))
+    if not np.isfinite(tolerance_deg) or tolerance_deg <= 0.0:
+        raise ValueError("tolerance_deg must be positive and finite.")
+    return edges
+
+
+def _linked_edges(
+    edges: np.ndarray,
+    child_matrices: np.ndarray,
+    fingerprint: np.ndarray,
+    tolerance_deg: float,
+) -> np.ndarray:
+    """Which boundaries look like two variants of one parent.
+
+    The boundary misorientation must match the same-parent fingerprint as a *rotation*: axis and
+    angle. Matching the angle alone is far too permissive: for a cubic-cubic relationship the
+    intervariant angle spectrum covers so much of [0, 62] deg that a 3 deg angle-only window
+    admits over half of all entirely unrelated boundaries, which merges distinct parents at map
+    scale.
+    """
+
+    if not edges.shape[0]:
+        return np.zeros(edges.shape[0], dtype=bool)
+    # Crystal-frame boundary relative under the canonical crystal->specimen
+    # orientation convention: M = C_i^T C_j.
+    relative = np.einsum(
+        "eji,ejk->eik",
+        child_matrices[edges[:, 0]],
+        child_matrices[edges[:, 1]],
+        optimize=True,
+    )
+    # The fingerprint is closed under child symmetry on both sides, so the
+    # raw relative is scored directly (no prior disorientation reduction).
+    distance = boundary_fingerprint_distances_deg(relative, fingerprint)
+    linked: np.ndarray = distance <= tolerance_deg
+    return linked
+
+
+def _connected_clusters(
+    edges: np.ndarray, linked: np.ndarray, grain_count: int
+) -> tuple[np.ndarray, np.ndarray]:
+    """The clusters the linked edges join (union-find): their roots, and each grain's cluster."""
+
+    parent = np.arange(grain_count, dtype=np.int64)
+
+    def find(index: int) -> int:
+        root = index
+        while parent[root] != root:
+            root = int(parent[root])
+        while parent[index] != root:
+            parent[index], index = root, int(parent[index])
+        return root
+
+    for edge_index in np.flatnonzero(linked):
+        left_root = find(int(edges[edge_index, 0]))
+        right_root = find(int(edges[edge_index, 1]))
+        if left_root != right_root:
+            parent[right_root] = left_root
+
+    roots = np.array([find(int(index)) for index in range(grain_count)], dtype=np.int64)
+    unique_roots, labels = np.unique(roots, return_inverse=True)
+    return unique_roots, labels
+
+
+@dataclass(frozen=True)
+class _VariantModel:
+    """The relationship's variants and the operators that a cluster's parent is voted with."""
+
+    variant_matrices: np.ndarray
+    operators: np.ndarray
+    parent_operators: np.ndarray
+    branch_operators: np.ndarray
+    descriptions: np.ndarray
+    tolerance_deg: float
+
+
+def _cluster_parent_groups(
+    members: np.ndarray,
+    child_matrices: np.ndarray,
+    edges: np.ndarray,
+    grain_count: int,
+    model: _VariantModel,
+) -> list[tuple[np.ndarray, np.ndarray]]:
+    """The cluster's grains grouped by the parent they vote for, each with that seed parent.
+
+    Connectivity proposes the cluster; single-parent consistency disposes. A cluster joined
+    through a coincidental boundary is separated here, and grains that two groups both claim
+    are settled by the boundaries inside the cluster.
+    """
+
+    groups = _vote_partition_cluster(
+        child_matrices[members],
+        variant_matrices=model.variant_matrices,
+        branch_operators=model.branch_operators,
+        parent_operators=model.parent_operators,
+        tolerance_deg=model.tolerance_deg,
+    )
+    if len(groups) <= 1:
+        return groups
+    in_cluster = np.full(grain_count, -1, dtype=np.int64)
+    in_cluster[members] = np.arange(members.size)
+    local = in_cluster[edges] if edges.shape[0] else np.empty((0, 2), dtype=np.int64)
+    local = local[np.all(local >= 0, axis=1)] if local.size else local
+    return _resolve_shared_members(
+        groups,
+        child_matrices[members],
+        local,
+        descriptions=model.descriptions,
+        tolerance_deg=model.tolerance_deg,
+    )
+
+
 def reconstruct_parent_grains(
     child_orientations: OrientationSet,
     adjacency: ArrayLike,
@@ -622,17 +749,8 @@ def reconstruct_parent_grains(
     nominal relationship, in that order.
     """
 
-    if not _child_semantics_match(child_orientations, relationship):
-        raise ValueError(
-            "child_orientations must match the relationship child phase "
-            "(or, for phase-less map data, carry the child point-group symmetry)."
-        )
+    edges = _reconstruction_edges(child_orientations, adjacency, relationship, tolerance_deg)
     grain_count = len(child_orientations)
-    if grain_count == 0:
-        raise ValueError("reconstruct_parent_grains requires at least one child grain.")
-    edges = grain_adjacency(adjacency, len(child_orientations))
-    if not np.isfinite(tolerance_deg) or tolerance_deg <= 0.0:
-        raise ValueError("tolerance_deg must be positive and finite.")
 
     child_matrices = child_orientations.as_matrices()
     operators = _child_operators(relationship)
@@ -643,82 +761,29 @@ def reconstruct_parent_grains(
         else np.eye(3, dtype=np.float64)[None, :, :]
     )
     fingerprint = intervariant_boundary_fingerprint(relationship)
-
-    # Edge test: the boundary misorientation must match the same-parent
-    # fingerprint as a *rotation* — axis and angle. Matching the angle alone
-    # is far too permissive: for a cubic-cubic relationship the intervariant
-    # angle spectrum covers so much of [0, 62] deg that a 3 deg angle-only
-    # window admits over half of all entirely unrelated boundaries, which
-    # merges distinct parents at map scale.
-    linked = np.zeros(edges.shape[0], dtype=bool)
-    if edges.shape[0]:
-        # Crystal-frame boundary relative under the canonical crystal->specimen
-        # orientation convention: M = C_i^T C_j.
-        relative = np.einsum(
-            "eji,ejk->eik",
-            child_matrices[edges[:, 0]],
-            child_matrices[edges[:, 1]],
-            optimize=True,
-        )
-        # The fingerprint is closed under child symmetry on both sides, so the
-        # raw relative is scored directly (no prior disorientation reduction).
-        distance = boundary_fingerprint_distances_deg(relative, fingerprint)
-        linked = distance <= tolerance_deg
-
-    parent = np.arange(grain_count, dtype=np.int64)
-
-    def find(index: int) -> int:
-        root = index
-        while parent[root] != root:
-            root = int(parent[root])
-        while parent[index] != root:
-            parent[index], index = root, int(parent[index])
-        return root
-
-    for edge_index in np.flatnonzero(linked):
-        left_root = find(int(edges[edge_index, 0]))
-        right_root = find(int(edges[edge_index, 1]))
-        if left_root != right_root:
-            parent[right_root] = left_root
-
-    roots = np.array([find(int(index)) for index in range(grain_count)], dtype=np.int64)
-    unique_roots, labels = np.unique(roots, return_inverse=True)
+    linked = _linked_edges(edges, child_matrices, fingerprint, tolerance_deg)
+    unique_roots, labels = _connected_clusters(edges, linked, grain_count)
 
     variants = relationship.generate_variants()
     variant_matrices = np.stack(
         [variant.parent_to_child_rotation.as_matrix() for variant in variants], axis=0
     )
-    descriptions = _variant_descriptions(variant_matrices, operators)
-    branch_operators = _parent_branch_operators(variant_matrices, operators, parent_operators)
+    model = _VariantModel(
+        variant_matrices=variant_matrices,
+        operators=operators,
+        parent_operators=parent_operators,
+        # Computed in the original order: the descriptions, then the branch operators.
+        descriptions=_variant_descriptions(variant_matrices, operators),
+        branch_operators=_parent_branch_operators(variant_matrices, operators, parent_operators),
+        tolerance_deg=tolerance_deg,
+    )
     final_labels = np.empty(grain_count, dtype=np.int64)
     deviations = np.empty(grain_count, dtype=np.float64)
     parent_list: list[np.ndarray] = []
     size_list: list[int] = []
-    split_clusters = 0
     for cluster in range(unique_roots.size):
         members = np.flatnonzero(labels == cluster)
-        # Connectivity proposes the cluster; single-parent consistency disposes.
-        # A cluster joined through a coincidental boundary is separated here.
-        groups = _vote_partition_cluster(
-            child_matrices[members],
-            variant_matrices=variant_matrices,
-            branch_operators=branch_operators,
-            parent_operators=parent_operators,
-            tolerance_deg=tolerance_deg,
-        )
-        if len(groups) > 1:
-            split_clusters += 1
-            in_cluster = np.full(grain_count, -1, dtype=np.int64)
-            in_cluster[members] = np.arange(members.size)
-            local = in_cluster[edges] if edges.shape[0] else np.empty((0, 2), dtype=np.int64)
-            local = local[np.all(local >= 0, axis=1)] if local.size else local
-            groups = _resolve_shared_members(
-                groups,
-                child_matrices[members],
-                local,
-                descriptions=descriptions,
-                tolerance_deg=tolerance_deg,
-            )
+        groups = _cluster_parent_groups(members, child_matrices, edges, grain_count, model)
         for local_indices, seed_parent in groups:
             group_members = members[local_indices]
             group_children = child_matrices[group_members]
@@ -726,7 +791,7 @@ def reconstruct_parent_grains(
                 group_children,
                 seed_parent,
                 variant_matrices=variant_matrices,
-                branch_operators=branch_operators,
+                branch_operators=model.branch_operators,
                 parent_operators=parent_operators,
             )
             final_labels[group_members] = len(parent_list)

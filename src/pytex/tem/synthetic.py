@@ -48,7 +48,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
@@ -56,6 +56,9 @@ from pytex.core._arrays import as_float_array, as_int_array
 from pytex.core.lattice import Phase, ZoneAxis
 from pytex.core.notation import format_direction_indices, format_plane_indices
 from pytex.core.provenance import ProvenanceRecord
+
+if TYPE_CHECKING:
+    from pytex.diffraction.saed import SAEDSpot
 
 __all__ = [
     "DetectorRaster",
@@ -500,6 +503,86 @@ def _apparent_radius_px(relative_intensity: float, *, base_radius_px: float, blo
     return float(base_radius_px * (1.0 + bloom * float(relative_intensity) ** 0.25))
 
 
+def _require_synthesis_request(
+    phase: Phase,
+    zone_axis: ZoneAxis,
+    *,
+    intensity_floor: float,
+    max_spots: int,
+    base_radius_px: float,
+    bloom: float,
+    position_jitter_px: float,
+) -> None:
+    """The zone axis is of this phase; floor, spot budget, radius, bloom and jitter in range."""
+
+    if zone_axis.phase != phase:
+        raise ValueError("zone_axis.phase must match phase.")
+    if not 0.0 <= intensity_floor < 1.0:
+        raise ValueError("intensity_floor must lie in [0, 1).")
+    if max_spots <= 0:
+        raise ValueError("max_spots must be strictly positive.")
+    if base_radius_px <= 0.0:
+        raise ValueError("base_radius_px must be strictly positive.")
+    if bloom < 0.0:
+        raise ValueError("bloom must be non-negative.")
+    if position_jitter_px < 0.0:
+        raise ValueError("position_jitter_px must be non-negative.")
+
+
+def _spot_positions_px(
+    coordinates_mm: np.ndarray,
+    grid: DetectorRaster,
+    *,
+    in_plane_rotation_deg: float,
+    position_jitter_px: float,
+    rng_seed: int,
+) -> np.ndarray:
+    """Detector millimetres to raster pixels: rotated in plane, centred, optionally jittered."""
+
+    angle = math.radians(float(in_plane_rotation_deg))
+    rotation = np.array(
+        [[math.cos(angle), -math.sin(angle)], [math.sin(angle), math.cos(angle)]], dtype=float
+    )
+    rotated_mm = coordinates_mm @ rotation.T
+    centre = np.asarray(grid.centre, dtype=float)
+    positions: np.ndarray = centre + rotated_mm / grid.pixel_size_mm
+    if position_jitter_px > 0.0:
+        generator = np.random.default_rng(int(rng_seed))
+        positions = positions + generator.normal(
+            0.0, float(position_jitter_px), size=positions.shape
+        )
+    return positions
+
+
+def _synthetic_spot(
+    source: SAEDSpot,
+    position: np.ndarray,
+    relative: float,
+    *,
+    base_radius_px: float,
+    bloom: float,
+) -> SyntheticSpot:
+    """One drawn spot: where it lands, how bright and how large it looks, and what it is."""
+
+    reciprocal_vector = np.asarray(source.reciprocal_vector_crystal, dtype=float)
+    g_magnitude = float(np.linalg.norm(reciprocal_vector))
+    indices = tuple(int(value) for value in np.asarray(source.miller_indices, dtype=int))
+    return SyntheticSpot(
+        miller_indices=np.asarray(indices, dtype=np.int64),
+        position_px=position,
+        g_inv_angstrom=g_magnitude,
+        d_spacing_angstrom=1.0 / g_magnitude,
+        relative_intensity=relative,
+        apparent_radius_px=_apparent_radius_px(
+            relative, base_radius_px=base_radius_px, bloom=bloom
+        ),
+        label=format_plane_indices(indices, style="plain"),
+        is_double_diffraction=source.is_double_diffraction,
+        double_diffraction_origin=source.double_diffraction_origin_label(),
+        double_diffraction_parents=source.double_diffraction_parents,
+    )
+
+
 def synthesize_saed_image(
     phase: Phase,
     zone_axis: ZoneAxis,
@@ -623,18 +706,15 @@ def synthesize_saed_image(
 
     from pytex.diffraction.saed import generate_saed_pattern
 
-    if zone_axis.phase != phase:
-        raise ValueError("zone_axis.phase must match phase.")
-    if not 0.0 <= intensity_floor < 1.0:
-        raise ValueError("intensity_floor must lie in [0, 1).")
-    if max_spots <= 0:
-        raise ValueError("max_spots must be strictly positive.")
-    if base_radius_px <= 0.0:
-        raise ValueError("base_radius_px must be strictly positive.")
-    if bloom < 0.0:
-        raise ValueError("bloom must be non-negative.")
-    if position_jitter_px < 0.0:
-        raise ValueError("position_jitter_px must be non-negative.")
+    _require_synthesis_request(
+        phase,
+        zone_axis,
+        intensity_floor=intensity_floor,
+        max_spots=max_spots,
+        base_radius_px=base_radius_px,
+        bloom=bloom,
+        position_jitter_px=position_jitter_px,
+    )
 
     grid = raster if raster is not None else DetectorRaster()
     half_extent_mm = grid.half_extent_mm()
@@ -669,18 +749,13 @@ def synthesize_saed_image(
     peak = float(intensities.max())
     relative = intensities / peak if peak > 0.0 else np.ones_like(intensities)
 
-    angle = math.radians(float(in_plane_rotation_deg))
-    rotation = np.array(
-        [[math.cos(angle), -math.sin(angle)], [math.sin(angle), math.cos(angle)]], dtype=float
+    positions = _spot_positions_px(
+        coordinates_mm,
+        grid,
+        in_plane_rotation_deg=in_plane_rotation_deg,
+        position_jitter_px=position_jitter_px,
+        rng_seed=rng_seed,
     )
-    rotated_mm = coordinates_mm @ rotation.T
-    centre = np.asarray(grid.centre, dtype=float)
-    positions = centre + rotated_mm / grid.pixel_size_mm
-    if position_jitter_px > 0.0:
-        generator = np.random.default_rng(int(rng_seed))
-        positions = positions + generator.normal(
-            0.0, float(position_jitter_px), size=positions.shape
-        )
 
     inside = (
         (positions[:, 0] >= 0.0)
@@ -708,24 +783,13 @@ def synthesize_saed_image(
             continue
         if len(spots) >= max_spots:
             break
-        source = pattern.spots[int(index)]
-        reciprocal_vector = np.asarray(source.reciprocal_vector_crystal, dtype=float)
-        g_magnitude = float(np.linalg.norm(reciprocal_vector))
-        indices = tuple(int(value) for value in np.asarray(source.miller_indices, dtype=int))
         spots.append(
-            SyntheticSpot(
-                miller_indices=np.asarray(indices, dtype=np.int64),
-                position_px=positions[index],
-                g_inv_angstrom=g_magnitude,
-                d_spacing_angstrom=1.0 / g_magnitude,
-                relative_intensity=float(relative[index]),
-                apparent_radius_px=_apparent_radius_px(
-                    float(relative[index]), base_radius_px=base_radius_px, bloom=bloom
-                ),
-                label=format_plane_indices(indices, style="plain"),
-                is_double_diffraction=source.is_double_diffraction,
-                double_diffraction_origin=source.double_diffraction_origin_label(),
-                double_diffraction_parents=source.double_diffraction_parents,
+            _synthetic_spot(
+                pattern.spots[int(index)],
+                positions[index],
+                float(relative[index]),
+                base_radius_px=base_radius_px,
+                bloom=bloom,
             )
         )
 

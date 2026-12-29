@@ -355,6 +355,48 @@ def _label_along_band(
     )
 
 
+def _require_kikuchi_plot(*, coordinates: str, samples: int, max_bands: int | None) -> None:
+    """A known coordinate system, at least two samples per trace, a positive band limit."""
+
+    if coordinates not in {"gnomonic", "detector"}:
+        raise ValueError("coordinates must be either 'gnomonic' or 'detector'.")
+    if samples < 2:
+        raise ValueError("samples must be at least two.")
+    if max_bands is not None and max_bands <= 0:
+        raise ValueError("max_bands must be strictly positive when provided.")
+
+
+def _kikuchi_placer(
+    projection: GnomonicProjection, *, in_detector: bool
+) -> Callable[[np.ndarray], np.ndarray]:
+    """Map gnomonic points to the plotted coordinates: unchanged, or detector pixels."""
+
+    def _place(points: np.ndarray) -> np.ndarray:
+        if points.shape[0] == 0:
+            return points
+        return np.asarray(projection.to_detector_px(points)) if in_detector else points
+
+    return _place
+
+
+def _label_kikuchi_bands(
+    axes: Any, named: list[tuple[np.ndarray, str]], *, color: Any, fontsize: float
+) -> None:
+    """Name each band along the stretch of it that lies inside the final axis limits."""
+
+    left, right = sorted(axes.get_xlim())
+    bottom, top = sorted(axes.get_ylim())
+    for trace, label in named:
+        _label_along_band(
+            axes,
+            trace,
+            label,
+            bounds=(left, right, bottom, top),
+            color=color,
+            fontsize=fontsize,
+        )
+
+
 def plot_kikuchi_pattern(
     pattern: KikuchiPattern,
     *,
@@ -417,12 +459,7 @@ def plot_kikuchi_pattern(
         The figure holding the pattern. The caller owns it.
     """
 
-    if coordinates not in {"gnomonic", "detector"}:
-        raise ValueError("coordinates must be either 'gnomonic' or 'detector'.")
-    if samples < 2:
-        raise ValueError("samples must be at least two.")
-    if max_bands is not None and max_bands <= 0:
-        raise ValueError("max_bands must be strictly positive when provided.")
+    _require_kikuchi_plot(coordinates=coordinates, samples=samples, max_bands=max_bands)
 
     plt, _ = _matplotlib()
     style = resolve_style(theme=theme, style_path=style_path, overrides=style_overrides)
@@ -442,10 +479,7 @@ def plot_kikuchi_pattern(
     projection = GnomonicProjection(geometry=pattern.geometry)
     in_detector = coordinates == "detector"
 
-    def _place(points: np.ndarray) -> np.ndarray:
-        if points.shape[0] == 0:
-            return points
-        return np.asarray(projection.to_detector_px(points)) if in_detector else points
+    _place = _kikuchi_placer(projection, in_detector=in_detector)
 
     bands = pattern.bands if max_bands is None else pattern.bands[:max_bands]
     # Names are written after the limits are set, because where a name belongs
@@ -472,17 +506,12 @@ def plot_kikuchi_pattern(
     _set_kikuchi_frame(axes, pattern, projection, in_detector=in_detector)
     axes.set_aspect("equal", adjustable="box")
     if named:
-        left, right = sorted(axes.get_xlim())
-        bottom, top = sorted(axes.get_ylim())
-        for trace, label in named:
-            _label_along_band(
-                axes,
-                trace,
-                label,
-                bounds=(left, right, bottom, top),
-                color=saed_style["label_color"],
-                fontsize=float(common["font"]["size"]) - 1.5,
-            )
+        _label_kikuchi_bands(
+            axes,
+            named,
+            color=saed_style["label_color"],
+            fontsize=float(common["font"]["size"]) - 1.5,
+        )
     if bool(saed_style.get("show_title", True)):
         axes.set_title(f"Kikuchi pattern ({pattern.phase.name}, {coordinates} coordinates)")
     axes.grid(alpha=float(common["figure"]["grid_alpha"]))

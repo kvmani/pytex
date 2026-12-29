@@ -349,6 +349,172 @@ def _zone_reflection_statistics(
     return int(magnitudes.size), float(1.0 / magnitudes.min()), order
 
 
+def _require_atlas_request(
+    phase: Phase,
+    *,
+    current_zone_axis: ZoneAxis | None,
+    max_index: int,
+    reflection_max_index: int,
+    limit: int,
+    cutoff_inv_angstrom: float,
+    max_angle_deg: float | None,
+) -> None:
+    """Index bounds, limit and cutoff in range; a current axis of this phase if an angle is set."""
+
+    if max_index <= 0 or reflection_max_index <= 0:
+        raise ValueError("max_index and reflection_max_index must be strictly positive.")
+    if limit <= 0:
+        raise ValueError("limit must be strictly positive.")
+    if cutoff_inv_angstrom <= 0.0:
+        raise ValueError("cutoff_inv_angstrom must be strictly positive.")
+    if current_zone_axis is not None and current_zone_axis.phase != phase:
+        raise ValueError("current_zone_axis.phase must match phase.")
+    if max_angle_deg is not None and current_zone_axis is None:
+        raise ValueError("max_angle_deg requires a current_zone_axis to measure from.")
+
+
+def _nonzero_index_triples(max_index: int) -> np.ndarray:
+    """Every index triple with components in ``[-max_index, max_index]`` except ``(000)``."""
+
+    values = np.arange(-max_index, max_index + 1, dtype=np.int64)
+    grid = np.stack(np.meshgrid(values, values, values, indexing="ij"), axis=-1).reshape(-1, 3)
+    triples: np.ndarray = grid[np.any(grid != 0, axis=1)]
+    return triples
+
+
+@dataclass(frozen=True)
+class _AtlasReflections:
+    """Reflections inside the cutoff: indices, Cartesian g, |g| and structure-factor amplitude."""
+
+    hkl: np.ndarray
+    g_cartesian: np.ndarray
+    g_magnitude: np.ndarray
+    amplitude: np.ndarray
+
+
+def _atlas_reflections(
+    phase: Phase, *, reflection_max_index: int, cutoff_inv_angstrom: float
+) -> _AtlasReflections:
+    """Every reflection of the phase within the reciprocal-space cutoff, with its amplitude."""
+
+    from pytex.diffraction.kinematic import electron_structure_factors
+
+    reciprocal = np.asarray(phase.lattice.reciprocal_basis().matrix, dtype=float)
+    hkl = _nonzero_index_triples(reflection_max_index)
+    g_cartesian = hkl.astype(float) @ reciprocal.T
+    g_magnitude = np.linalg.norm(g_cartesian, axis=1)
+    keep = g_magnitude <= cutoff_inv_angstrom
+    hkl = hkl[keep]
+    g_cartesian = g_cartesian[keep]
+    g_magnitude = g_magnitude[keep]
+    return _AtlasReflections(
+        hkl=hkl,
+        g_cartesian=g_cartesian,
+        g_magnitude=g_magnitude,
+        amplitude=np.abs(electron_structure_factors(phase, hkl, g_magnitude)),
+    )
+
+
+def _family_representative(
+    orbit: tuple[tuple[int, ...], ...], current_zone_axis: ZoneAxis | None
+) -> np.ndarray:
+    """The family's preferred member, or the current axis itself when it is in the family.
+
+    "You are here" should be labelled with the indices the user has in hand. [001] and [100] are
+    one cubic family, and telling someone looking down [001] that they are at [100] is a
+    needless puzzle.
+    """
+
+    representative = min((np.asarray(member) for member in orbit), key=_preference_key)
+    if current_zone_axis is not None:
+        current_reduced = _reduce(np.asarray(current_zone_axis.indices, dtype=np.int64))
+        if tuple(int(value) for value in current_reduced) in orbit:
+            representative = current_reduced
+    return representative
+
+
+def _angle_to_current(
+    orbit: tuple[tuple[int, ...], ...],
+    direct: np.ndarray,
+    current_unit: np.ndarray | None,
+    representative: np.ndarray,
+) -> tuple[float, np.ndarray]:
+    """The angle from the current axis to the family's nearest member, and that member.
+
+    Without a current axis the angle is NaN and the representative stands in.
+    """
+
+    members = np.asarray(orbit, dtype=float) @ direct.T
+    norms = np.linalg.norm(members, axis=1)
+    members = members[norms > 0.0] / norms[norms > 0.0, None]
+    if current_unit is None:
+        return float("nan"), representative
+    cosines = np.abs(members @ current_unit)
+    best = int(np.argmax(np.clip(cosines, -1.0, 1.0)))
+    angle = float(math.degrees(math.acos(float(np.clip(cosines[best], -1.0, 1.0)))))
+    return angle, np.asarray(orbit[best], dtype=np.int64)
+
+
+def _atlas_entry(
+    phase: Phase,
+    orbit: tuple[tuple[int, ...], ...],
+    *,
+    direct: np.ndarray,
+    reflections: _AtlasReflections,
+    current_zone_axis: ZoneAxis | None,
+    current_unit: np.ndarray | None,
+    max_angle_deg: float | None,
+    cutoff_inv_angstrom: float,
+    intensity_floor: float,
+) -> ZoneAxisEntry | None:
+    """The atlas row for one zone-axis family, or ``None`` if too far away or with no reflection."""
+
+    representative = _family_representative(orbit, current_zone_axis)
+    angle, nearest = _angle_to_current(orbit, direct, current_unit, representative)
+    # The tolerance is not cosmetic. ⟨110⟩ is at exactly 45° from
+    # ⟨001⟩, and computing that through a basis product lands a few
+    # ulps either side of it, so a bare comparison drops the single
+    # most-wanted target from a 45° search about half the time.
+    if (
+        current_unit is not None
+        and max_angle_deg is not None
+        and angle > float(max_angle_deg) + 1e-9
+    ):
+        return None
+
+    axis_cartesian = direct @ representative.astype(float)
+    axis_cartesian = axis_cartesian / float(np.linalg.norm(axis_cartesian))
+    count, largest_d, order = _zone_reflection_statistics(
+        phase,
+        axis_cartesian,
+        reflections.hkl,
+        reflections.g_cartesian,
+        reflections.g_magnitude,
+        reflections.amplitude,
+        cutoff_inv_angstrom=cutoff_inv_angstrom,
+        intensity_floor=intensity_floor,
+    )
+    if count == 0:
+        return None
+    return ZoneAxisEntry(
+        indices=representative,
+        label=format_direction_indices(
+            tuple(int(value) for value in representative), style="plain"
+        ),
+        family_label=format_direction_family_indices(
+            tuple(int(value) for value in representative), style="plain"
+        ),
+        # Both senses give the same pattern, so the orbit — which holds
+        # them both — is counted in pairs.
+        family_size=max(len(orbit) // 2, 1),
+        angle_from_current_deg=angle,
+        nearest_member=nearest,
+        reflection_count=count,
+        largest_d_angstrom=largest_d,
+        rotational_order=order,
+    )
+
+
 def zone_axis_atlas(
     phase: Phase,
     *,
@@ -416,38 +582,23 @@ def zone_axis_atlas(
     shows. That understates richness; it never invents it.
     """
 
-    from pytex.diffraction.kinematic import electron_structure_factors
-
-    if max_index <= 0 or reflection_max_index <= 0:
-        raise ValueError("max_index and reflection_max_index must be strictly positive.")
-    if limit <= 0:
-        raise ValueError("limit must be strictly positive.")
-    if cutoff_inv_angstrom <= 0.0:
-        raise ValueError("cutoff_inv_angstrom must be strictly positive.")
-    if current_zone_axis is not None and current_zone_axis.phase != phase:
-        raise ValueError("current_zone_axis.phase must match phase.")
-    if max_angle_deg is not None and current_zone_axis is None:
-        raise ValueError("max_angle_deg requires a current_zone_axis to measure from.")
+    _require_atlas_request(
+        phase,
+        current_zone_axis=current_zone_axis,
+        max_index=max_index,
+        reflection_max_index=reflection_max_index,
+        limit=limit,
+        cutoff_inv_angstrom=cutoff_inv_angstrom,
+        max_angle_deg=max_angle_deg,
+    )
 
     direct = np.asarray(phase.lattice.direct_basis().matrix, dtype=float)
-    reciprocal = np.asarray(phase.lattice.reciprocal_basis().matrix, dtype=float)
-
-    values = np.arange(-reflection_max_index, reflection_max_index + 1, dtype=np.int64)
-    grid = np.stack(np.meshgrid(values, values, values, indexing="ij"), axis=-1).reshape(-1, 3)
-    hkl = grid[np.any(grid != 0, axis=1)]
-    g_cartesian = hkl.astype(float) @ reciprocal.T
-    g_magnitude = np.linalg.norm(g_cartesian, axis=1)
-    keep = g_magnitude <= cutoff_inv_angstrom
-    hkl = hkl[keep]
-    g_cartesian = g_cartesian[keep]
-    g_magnitude = g_magnitude[keep]
-    amplitude = np.abs(electron_structure_factors(phase, hkl, g_magnitude))
-
-    axis_values = np.arange(-max_index, max_index + 1, dtype=np.int64)
-    axis_grid = np.stack(
-        np.meshgrid(axis_values, axis_values, axis_values, indexing="ij"), axis=-1
-    ).reshape(-1, 3)
-    candidates = axis_grid[np.any(axis_grid != 0, axis=1)]
+    reflections = _atlas_reflections(
+        phase,
+        reflection_max_index=reflection_max_index,
+        cutoff_inv_angstrom=cutoff_inv_angstrom,
+    )
+    candidates = _nonzero_index_triples(max_index)
 
     current_unit: np.ndarray | None = None
     if current_zone_axis is not None:
@@ -462,66 +613,19 @@ def zone_axis_atlas(
             continue
         orbit = _orbit_indices(phase, reduced)
         seen.update(orbit)
-        representative = min((np.asarray(member) for member in orbit), key=_preference_key)
-        if current_zone_axis is not None:
-            # "You are here" should be labelled with the indices the user has in
-            # hand. [001] and [100] are one cubic family, and telling someone
-            # looking down [001] that they are at [100] is a needless puzzle.
-            current_reduced = _reduce(np.asarray(current_zone_axis.indices, dtype=np.int64))
-            if tuple(int(value) for value in current_reduced) in orbit:
-                representative = current_reduced
-
-        members = np.asarray(orbit, dtype=float) @ direct.T
-        norms = np.linalg.norm(members, axis=1)
-        members = members[norms > 0.0] / norms[norms > 0.0, None]
-
-        angle = float("nan")
-        nearest = representative
-        if current_unit is not None:
-            cosines = np.abs(members @ current_unit)
-            best = int(np.argmax(np.clip(cosines, -1.0, 1.0)))
-            angle = float(math.degrees(math.acos(float(np.clip(cosines[best], -1.0, 1.0)))))
-            nearest = np.asarray(orbit[best], dtype=np.int64)
-            # The tolerance is not cosmetic. ⟨110⟩ is at exactly 45° from
-            # ⟨001⟩, and computing that through a basis product lands a few
-            # ulps either side of it, so a bare comparison drops the single
-            # most-wanted target from a 45° search about half the time.
-            if max_angle_deg is not None and angle > float(max_angle_deg) + 1e-9:
-                continue
-
-        axis_cartesian = direct @ representative.astype(float)
-        axis_cartesian = axis_cartesian / float(np.linalg.norm(axis_cartesian))
-        count, largest_d, order = _zone_reflection_statistics(
+        entry = _atlas_entry(
             phase,
-            axis_cartesian,
-            hkl,
-            g_cartesian,
-            g_magnitude,
-            amplitude,
+            orbit,
+            direct=direct,
+            reflections=reflections,
+            current_zone_axis=current_zone_axis,
+            current_unit=current_unit,
+            max_angle_deg=max_angle_deg,
             cutoff_inv_angstrom=cutoff_inv_angstrom,
             intensity_floor=intensity_floor,
         )
-        if count == 0:
-            continue
-        entries.append(
-            ZoneAxisEntry(
-                indices=representative,
-                label=format_direction_indices(
-                    tuple(int(value) for value in representative), style="plain"
-                ),
-                family_label=format_direction_family_indices(
-                    tuple(int(value) for value in representative), style="plain"
-                ),
-                # Both senses give the same pattern, so the orbit — which holds
-                # them both — is counted in pairs.
-                family_size=max(len(orbit) // 2, 1),
-                angle_from_current_deg=angle,
-                nearest_member=nearest,
-                reflection_count=count,
-                largest_d_angstrom=largest_d,
-                rotational_order=order,
-            )
-        )
+        if entry is not None:
+            entries.append(entry)
 
     if current_unit is None:
         entries.sort(key=lambda entry: (-entry.reflection_count, _preference_key(entry.indices)))

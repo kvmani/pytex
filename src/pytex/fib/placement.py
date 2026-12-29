@@ -188,6 +188,164 @@ def _fits(table: np.ndarray, rows: int, cols: int) -> np.ndarray | None:
     return inside if bool(inside.any()) else None
 
 
+def _footprint_steps(
+    mask: np.ndarray, step_um: tuple[float, float], *, length_um: float, width_um: float
+) -> tuple[float, float]:
+    """The scan steps, once the mask, the steps and the rectangle are known to be usable."""
+
+    if mask.ndim != 2 or not mask.any():
+        raise ValueError("fit_footprint needs a non-empty 2D grain mask.")
+    dx, dy = (float(value) for value in step_um)
+    if dx <= 0.0 or dy <= 0.0:
+        raise ValueError("step_um must be positive.")
+    if length_um <= 0.0 or width_um <= 0.0:
+        raise ValueError("The rectangle must have positive length and width.")
+    return dx, dy
+
+
+@dataclass(frozen=True)
+class _RotatedGrain:
+    """The grain resampled on a grid along the lamella (columns along t_L, rows along n_L).
+
+    ``table`` is its summed-area table and ``distance`` each cell's depth inside the grain;
+    ``along`` and ``across`` are the grain's points in lamella coordinates.
+    """
+
+    resampled: np.ndarray
+    table: np.ndarray
+    distance: np.ndarray
+    u: np.ndarray
+    v: np.ndarray
+    along: np.ndarray
+    across: np.ndarray
+    resolution: float
+
+    def best_position(self, rows: int, cols: int, inside: np.ndarray) -> tuple[float, float]:
+        """The deepest window of this size, as its centre's (across, along) coordinates.
+
+        Many positions can tie on depth (a long grain constrains only one direction); among them
+        it takes the one nearest their own centroid, so the rectangle sits in the middle of the
+        admissible run.
+        """
+
+        from scipy import ndimage
+
+        # Centre of each window, and the depth of that centre inside the grain.
+        centre_rows = np.arange(inside.shape[0]) + (rows - 1) / 2.0
+        centre_cols = np.arange(inside.shape[1]) + (cols - 1) / 2.0
+        depth = ndimage.map_coordinates(
+            self.distance,
+            np.meshgrid(centre_rows, centre_cols, indexing="ij"),
+            order=1,
+            mode="nearest",
+        )
+        score = np.where(inside, depth, -np.inf)
+        deepest = score >= float(score.max()) - 1e-6
+        rr, cc = np.nonzero(deepest)
+        nearest = int(np.argmin((rr - rr.mean()) ** 2 + (cc - cc.mean()) ** 2))
+        r, c = int(rr[nearest]), int(cc[nearest])
+        return (
+            float(self.v[0] + centre_rows[r] * self.resolution),
+            float(self.u[0] + centre_cols[c] * self.resolution),
+        )
+
+
+def _rotated_grain(
+    mask: np.ndarray,
+    *,
+    step: tuple[float, float],
+    origin: tuple[float, float],
+    long_axis: np.ndarray,
+    normal: np.ndarray,
+    resolution: float,
+) -> _RotatedGrain:
+    """Resample the mask on a lamella-aligned grid padded two cells beyond the grain."""
+
+    from scipy import ndimage
+
+    dx, dy = step
+    x0, y0 = origin
+    rows_total, cols_total = mask.shape
+    # Points of the grain, in scan micrometres, to bound the rotated grid.
+    iy, ix = np.nonzero(mask)
+    points = np.column_stack([x0 + ix * dx, y0 + iy * dy])
+    along = points @ long_axis
+    across = points @ normal
+    pad = 2.0 * resolution
+    u = np.arange(along.min() - pad, along.max() + pad + resolution, resolution)
+    v = np.arange(across.min() - pad, across.max() + pad + resolution, resolution)
+    uu, vv = np.meshgrid(u, v)  # rows along v (n_L), columns along u (t_L)
+    world = uu[..., None] * long_axis + vv[..., None] * normal
+    col = np.rint((world[..., 0] - x0) / dx).astype(np.int64)
+    row = np.rint((world[..., 1] - y0) / dy).astype(np.int64)
+    valid = (col >= 0) & (col < cols_total) & (row >= 0) & (row < rows_total)
+    resampled = np.zeros(uu.shape, dtype=bool)
+    resampled[valid] = mask[row[valid], col[valid]]
+
+    table = np.zeros((resampled.shape[0] + 1, resampled.shape[1] + 1), dtype=np.int64)
+    table[1:, 1:] = np.cumsum(np.cumsum(resampled.astype(np.int64), axis=0), axis=1)
+    return _RotatedGrain(
+        resampled=resampled,
+        table=table,
+        distance=ndimage.distance_transform_edt(resampled),
+        u=u,
+        v=v,
+        along=along,
+        across=across,
+        resolution=resolution,
+    )
+
+
+def _deepest_fit(
+    grain: _RotatedGrain, width_cells: int, length_cells: int
+) -> tuple[float, float, int]:
+    """Where a rectangle that fits goes: the widest all-round margin, then the deepest position.
+
+    Returns the centre's (across, along) coordinates and the margin in cells.
+    """
+
+    table = grain.table
+    low, high = 0, (min(grain.resampled.shape) // 2) + 1
+    while low < high:
+        middle = (low + high + 1) // 2
+        if _fits(table, width_cells + 2 * middle, length_cells + 2 * middle) is None:
+            high = middle - 1
+        else:
+            low = middle
+    margin_cells = low
+    inside = _fits(table, width_cells + 2 * margin_cells, length_cells + 2 * margin_cells)
+    assert inside is not None
+    v_centre, u_centre = grain.best_position(
+        width_cells + 2 * margin_cells, length_cells + 2 * margin_cells, inside
+    )
+    return v_centre, u_centre, margin_cells
+
+
+def _longest_fit(
+    grain: _RotatedGrain, width_cells: int, length_cells: int
+) -> tuple[float, float, float]:
+    """Where a rectangle too long for the grain goes: the longest one of full width that fits.
+
+    Returns the centre's (across, along) coordinates and that length; if not even the width
+    fits, the grain's centroid and a length of zero.
+    """
+
+    table = grain.table
+    if _fits(table, width_cells, 1) is None:
+        return float(np.mean(grain.across)), float(np.mean(grain.along)), 0.0
+    low, high = 1, length_cells - 1
+    while low < high:
+        middle = (low + high + 1) // 2
+        if _fits(table, width_cells, middle) is None:
+            high = middle - 1
+        else:
+            low = middle
+    inside = _fits(table, width_cells, low)
+    assert inside is not None
+    v_centre, u_centre = grain.best_position(width_cells, low, inside)
+    return v_centre, u_centre, low * grain.resolution
+
+
 def fit_footprint(
     grain_mask: ArrayLike,
     *,
@@ -229,104 +387,35 @@ def fit_footprint(
     side, ``(20 - 2) / 2 = 9`` um.
     """
 
-    from scipy import ndimage
-
     surface = surface or SurfaceGeometry()
     registration = registration or ImageRegistration.identity()
     mask = np.asarray(grain_mask, dtype=bool)
-    if mask.ndim != 2 or not mask.any():
-        raise ValueError("fit_footprint needs a non-empty 2D grain mask.")
-    dx, dy = (float(value) for value in step_um)
-    if dx <= 0.0 or dy <= 0.0:
-        raise ValueError("step_um must be positive.")
-    if length_um <= 0.0 or width_um <= 0.0:
-        raise ValueError("The rectangle must have positive length and width.")
+    dx, dy = _footprint_steps(mask, step_um, length_um=length_um, width_um=width_um)
     x0, y0 = (float(value) for value in origin_um)
     rows_total, cols_total = mask.shape
     resolution = min(dx, dy)
     long_axis, normal = _lamella_axes_scan(theta_sample_deg, surface)
-
-    # Points of the grain, in scan micrometres, to bound the rotated grid.
-    iy, ix = np.nonzero(mask)
-    points = np.column_stack([x0 + ix * dx, y0 + iy * dy])
-    along = points @ long_axis
-    across = points @ normal
-    pad = 2.0 * resolution
-    u = np.arange(along.min() - pad, along.max() + pad + resolution, resolution)
-    v = np.arange(across.min() - pad, across.max() + pad + resolution, resolution)
-    uu, vv = np.meshgrid(u, v)  # rows along v (n_L), columns along u (t_L)
-    world = uu[..., None] * long_axis + vv[..., None] * normal
-    col = np.rint((world[..., 0] - x0) / dx).astype(np.int64)
-    row = np.rint((world[..., 1] - y0) / dy).astype(np.int64)
-    valid = (col >= 0) & (col < cols_total) & (row >= 0) & (row < rows_total)
-    resampled = np.zeros(uu.shape, dtype=bool)
-    resampled[valid] = mask[row[valid], col[valid]]
-
-    table = np.zeros((resampled.shape[0] + 1, resampled.shape[1] + 1), dtype=np.int64)
-    table[1:, 1:] = np.cumsum(np.cumsum(resampled.astype(np.int64), axis=0), axis=1)
-    distance = ndimage.distance_transform_edt(resampled)
+    grain = _rotated_grain(
+        mask,
+        step=(dx, dy),
+        origin=(x0, y0),
+        long_axis=long_axis,
+        normal=normal,
+        resolution=resolution,
+    )
 
     length_cells = max(1, math.ceil(length_um / resolution - 1e-9))
     width_cells = max(1, math.ceil(width_um / resolution - 1e-9))
 
-    def best_position(rows: int, cols: int, inside: np.ndarray) -> tuple[float, float]:
-        # Centre of each window, and the depth of that centre inside the grain.
-        centre_rows = np.arange(inside.shape[0]) + (rows - 1) / 2.0
-        centre_cols = np.arange(inside.shape[1]) + (cols - 1) / 2.0
-        depth = ndimage.map_coordinates(
-            distance,
-            np.meshgrid(centre_rows, centre_cols, indexing="ij"),
-            order=1,
-            mode="nearest",
-        )
-        score = np.where(inside, depth, -np.inf)
-        # Many positions can tie on depth (a long grain constrains only one
-        # direction); among them take the one nearest their own centroid, so
-        # the rectangle sits in the middle of the admissible run.
-        deepest = score >= float(score.max()) - 1e-6
-        rr, cc = np.nonzero(deepest)
-        nearest = int(np.argmin((rr - rr.mean()) ** 2 + (cc - cc.mean()) ** 2))
-        r, c = int(rr[nearest]), int(cc[nearest])
-        return float(v[0] + centre_rows[r] * resolution), float(u[0] + centre_cols[c] * resolution)
-
-    base = _fits(table, width_cells, length_cells)
-    if base is not None:
-        low, high = 0, (min(resampled.shape) // 2) + 1
-        while low < high:
-            middle = (low + high + 1) // 2
-            if _fits(table, width_cells + 2 * middle, length_cells + 2 * middle) is None:
-                high = middle - 1
-            else:
-                low = middle
-        margin_cells = low
-        inside = _fits(table, width_cells + 2 * margin_cells, length_cells + 2 * margin_cells)
-        assert inside is not None
-        v_centre, u_centre = best_position(
-            width_cells + 2 * margin_cells, length_cells + 2 * margin_cells, inside
-        )
+    if _fits(grain.table, width_cells, length_cells) is not None:
+        v_centre, u_centre, margin_cells = _deepest_fit(grain, width_cells, length_cells)
         fits = True
         largest = float(length_um)
         margin_um = margin_cells * resolution
     else:
         fits = False
         margin_um = 0.0
-        width_fit = _fits(table, width_cells, 1)
-        if width_fit is None:
-            largest = 0.0
-            v_centre = float(np.mean(across))
-            u_centre = float(np.mean(along))
-        else:
-            low, high = 1, length_cells - 1
-            while low < high:
-                middle = (low + high + 1) // 2
-                if _fits(table, width_cells, middle) is None:
-                    high = middle - 1
-                else:
-                    low = middle
-            inside = _fits(table, width_cells, low)
-            assert inside is not None
-            v_centre, u_centre = best_position(width_cells, low, inside)
-            largest = low * resolution
+        v_centre, u_centre, largest = _longest_fit(grain, width_cells, length_cells)
 
     centre = u_centre * long_axis + v_centre * normal
     placed_length = float(length_um) if fits else float(largest)

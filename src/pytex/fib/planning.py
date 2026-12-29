@@ -1005,6 +1005,47 @@ class LamellaPlan:
         Every number stated here is also in :meth:`to_json_dict`.
         """
 
+        head = self._opening_text(self._location_text())
+        geometry = self.geometry
+        azimuths = (
+            f"Cut with the lamella normal n_L at theta_S = "
+            f"{geometry.theta_sample_deg:.2f} deg in the "
+            f"sample frame (from X_s towards Y_s; long axis t_L at "
+            f"{geometry.long_axis_azimuth_deg:.2f} deg), theta_I = {self.theta_image_deg:.2f} deg "
+            f"in the SEM image, and pattern rotation theta_ion = {self.theta_ion_deg:.2f} deg for "
+            f"the normal ({self.long_axis_ion_deg:.2f} deg for the long axis). "
+            f"{self.chamber.calibration_caveat()} "
+        )
+        placement = ""
+        if self.placement is not None:
+            placement = self.placement.describe() + " "
+        tem = self._tem_text()
+        secondary, score, flags = self._ranking_texts()
+        return (
+            head
+            + azimuths
+            + placement
+            + tem
+            + self.budget.describe()
+            + " "
+            + secondary
+            + score
+            + flags
+            + self.surface.describe()
+            + " "
+            + self.registration.describe()
+            + " "
+            + self.spec.describe()
+            + " Sources: symmetry orbits after International Tables for Crystallography, "
+            "Vol. A (doi:10.1107/97809553602060000100); the double-tilt closed form after De "
+            "Graef, Introduction to Conventional Transmission Electron Microscopy "
+            "(doi:10.1017/CBO9780511615092) and Williams & Carter, Transmission Electron "
+            "Microscopy (doi:10.1007/978-0-387-76501-3)."
+        ).strip()
+
+    def _location_text(self) -> str:
+        """Which grain and scan point the lamella is for, as far as the plan knows."""
+
         where = ""
         if self.grain_id is not None:
             where = f"grain {self.grain_id}"
@@ -1014,7 +1055,11 @@ class LamellaPlan:
             where += (" at " if where else "the point at ") + (
                 f"scan ({self.location_um[0]:.2f}, {self.location_um[1]:.2f}) um"
             )
-        where = where or "the given orientation"
+        return where or "the given orientation"
+
+    def _opening_text(self, where: str) -> str:
+        """The target zone axis, the orbit member nearest the surface, and its residual tilt."""
+
         geometry = self.geometry
         head = (
             f"Lamella for zone axis {self.orbit.family_text} in {self.phase_name}, {where}. "
@@ -1034,18 +1079,11 @@ class LamellaPlan:
                 f"{geometry.tied_members} distinct azimuths reach the same eps*; the one with the "
                 "smallest azimuth is given. "
             )
-        azimuths = (
-            f"Cut with the lamella normal n_L at theta_S = "
-            f"{geometry.theta_sample_deg:.2f} deg in the "
-            f"sample frame (from X_s towards Y_s; long axis t_L at "
-            f"{geometry.long_axis_azimuth_deg:.2f} deg), theta_I = {self.theta_image_deg:.2f} deg "
-            f"in the SEM image, and pattern rotation theta_ion = {self.theta_ion_deg:.2f} deg for "
-            f"the normal ({self.long_axis_ion_deg:.2f} deg for the long axis). "
-            f"{self.chamber.calibration_caveat()} "
-        )
-        placement = ""
-        if self.placement is not None:
-            placement = self.placement.describe() + " "
+        return head
+
+    def _tem_text(self) -> str:
+        """The holder verdict, why the residual splits unknowably, and the solver cross-check."""
+
         sweep = self.sweep
         verdict = {
             FeasibilityClass.GUARANTEED: (
@@ -1080,6 +1118,11 @@ class LamellaPlan:
             "front's axis); for kinematic and centrosymmetric conditions that is immaterial, for "
             "CBED of a polar or non-centrosymmetric phase it is not. "
         )
+        return tem
+
+    def _ranking_texts(self) -> tuple[str, str, str]:
+        """The secondary target, the ranking score and the risk flags, each empty if absent."""
+
         secondary = ""
         if self.secondary is not None:
             secondary = (
@@ -1101,27 +1144,7 @@ class LamellaPlan:
                 + ", ".join(f"{key} {value:.3f}" for key, value in self.score_terms.items())
                 + ". "
             )
-        return (
-            head
-            + azimuths
-            + placement
-            + tem
-            + self.budget.describe()
-            + " "
-            + secondary
-            + score
-            + flags
-            + self.surface.describe()
-            + " "
-            + self.registration.describe()
-            + " "
-            + self.spec.describe()
-            + " Sources: symmetry orbits after International Tables for Crystallography, "
-            "Vol. A (doi:10.1107/97809553602060000100); the double-tilt closed form after De "
-            "Graef, Introduction to Conventional Transmission Electron Microscopy "
-            "(doi:10.1017/CBO9780511615092) and Williams & Carter, Transmission Electron "
-            "Microscopy (doi:10.1007/978-0-387-76501-3)."
-        ).strip()
+        return secondary, score, flags
 
     def to_json_dict(self) -> dict[str, Any]:
         """Serializable payload, in lockstep with :meth:`describe`."""

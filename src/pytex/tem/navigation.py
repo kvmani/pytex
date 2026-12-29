@@ -710,6 +710,132 @@ def _forward_residual_deg(
     return float(np.degrees(angle(normalize_vector(achieved), BEAM_AXIS_LABORATORY)))
 
 
+def _seed_angles(
+    stage: StageModel, holder_direction: np.ndarray, seed: tuple[float, float]
+) -> tuple[float, float]:
+    """The closed-form tilts as they are on an ideal stage, refined through a calibrated one."""
+
+    if stage.calibration.axes.is_ideal:
+        return seed
+    return _refine_angles(stage, holder_direction, seed)
+
+
+def _seed_solution(
+    current: CurrentState,
+    stage: StageModel,
+    family: AmbiguityFamily,
+    member: np.ndarray,
+    family_matrix: np.ndarray,
+    seed: tuple[float, float],
+    *,
+    allow_reverse: bool,
+    tolerance_deg: float,
+    ranking: RankingWeights,
+    target_cartesian: np.ndarray,
+) -> TiltSolution | None:
+    """The solution one closed-form seed gives, or ``None`` if it misses or is out of range.
+
+    The cheap rejections come first: assembling a solution rationalizes the landed direction
+    against a lattice-index grid, which is far more expensive than either test and is wasted on a
+    candidate that fails one of them. An exact solution outside the envelope is never offered,
+    not even as a nearest approach, which must by definition be a position the holder can reach.
+    """
+
+    holder_direction = family_matrix @ member
+    alpha, beta = _seed_angles(stage, holder_direction, seed)
+    residual = _forward_residual_deg(
+        stage,
+        family_matrix,
+        member,
+        alpha,
+        beta,
+        allow_reverse=allow_reverse,
+    )
+    if residual > tolerance_deg:
+        return None
+    margin = float(stage.envelope.margin_deg(alpha, beta))
+    if margin < 0.0:
+        return None
+    return _build_solution(
+        current=current,
+        stage=stage,
+        phase=current.phase,
+        family=family,
+        member=member,
+        family_matrix=family_matrix,
+        alpha=alpha,
+        beta=beta,
+        residual=residual,
+        margin=margin,
+        tolerance_deg=tolerance_deg,
+        ranking=ranking,
+        target_cartesian=target_cartesian,
+    )
+
+
+def _exact_solutions(
+    current: CurrentState,
+    stage: StageModel,
+    families: tuple[AmbiguityFamily, ...],
+    orbit: np.ndarray,
+    *,
+    allow_reverse: bool,
+    tolerance_deg: float,
+    ranking: RankingWeights,
+    target_cartesian: np.ndarray,
+) -> tuple[list[TiltSolution], set[tuple[int, int, int]]]:
+    """Every reachable exact solution, for every ambiguity family and orbit member.
+
+    Also returns the orbit members that at least one solution reaches.
+    """
+
+    matrix = current.matrix
+    candidates: list[TiltSolution] = []
+    reachable_members: set[tuple[int, int, int]] = set()
+    for family in families:
+        family_matrix = matrix @ family.operator
+        for member in orbit:
+            for seed in solve_tilts_for_direction(
+                family_matrix @ member, allow_reverse=allow_reverse
+            ):
+                solution = _seed_solution(
+                    current,
+                    stage,
+                    family,
+                    member,
+                    family_matrix,
+                    seed,
+                    allow_reverse=allow_reverse,
+                    tolerance_deg=tolerance_deg,
+                    ranking=ranking,
+                    target_cartesian=target_cartesian,
+                )
+                if solution is not None:
+                    reachable_members.add(_member_key(member))
+                    candidates.append(solution)
+    return candidates, reachable_members
+
+
+def _plan_notes(current: CurrentState, stage: StageModel) -> list[str]:
+    """Caveats the plan carries: a refined non-ideal stage, a poorly consistent reconstruction."""
+
+    notes: list[str] = []
+    if not stage.calibration.axes.is_ideal:
+        notes.append(
+            "The stage axes are non-ideal, so the closed-form solution was refined "
+            "numerically through the calibrated model; the reported residual comes "
+            "from that model."
+        )
+    if current.consistency_residual_deg is not None and current.consistency_residual_deg > 2.0:
+        notes.append(
+            f"WARNING: the reconstruction's interzonal-angle residual is "
+            f"{current.consistency_residual_deg:.1f} deg, which is large. Suspect a "
+            "reversed stage sign convention, a mis-indexed zone, or a bent specimen "
+            "before trusting these tilts."
+        )
+    return notes
+
+
 def plan_tilt_to_zone_axis(
     current: CurrentState,
     target: ZoneAxis | CrystalDirection | ArrayLike,
@@ -801,69 +927,20 @@ def plan_tilt_to_zone_axis(
     phase = current.phase
     target_zone = _coerce_target(target, phase)
     target_cartesian = normalize_vector(target_zone.unit_vector)
-    matrix = current.matrix
 
     orbit = _orbit_directions(phase, target_cartesian)
     families = current.ambiguity.families
 
-    candidates: list[TiltSolution] = []
-    rejected_best: tuple[float, float, float] | None = None
-    reachable_members: set[tuple[int, int, int]] = set()
-
-    for family in families:
-        family_matrix = matrix @ family.operator
-        for member in orbit:
-            holder_direction = family_matrix @ member
-            for alpha_seed, beta_seed in solve_tilts_for_direction(
-                holder_direction, allow_reverse=allow_reverse
-            ):
-                if stage.calibration.axes.is_ideal:
-                    alpha, beta = alpha_seed, beta_seed
-                else:
-                    alpha, beta = _refine_angles(
-                        stage, holder_direction, (alpha_seed, beta_seed)
-                    )
-                residual = _forward_residual_deg(
-                    stage,
-                    family_matrix,
-                    member,
-                    alpha,
-                    beta,
-                    allow_reverse=allow_reverse,
-                )
-                # The cheap rejections come first: assembling a solution
-                # rationalizes the landed direction against a lattice-index grid,
-                # which is far more expensive than either test and is wasted on a
-                # candidate that fails one of them.
-                if residual > tolerance_deg:
-                    continue
-                margin = float(stage.envelope.margin_deg(alpha, beta))
-                if margin < 0.0:
-                    # An exact solution exists but lies outside the envelope.
-                    # Kept only to explain *how far* out of range the target is;
-                    # it is never offered as a nearest approach, which must by
-                    # definition be a position the holder can actually reach.
-                    if rejected_best is None or margin > rejected_best[0]:
-                        rejected_best = (margin, alpha, beta)
-                    continue
-                solution = _build_solution(
-                    current=current,
-                    stage=stage,
-                    phase=phase,
-                    family=family,
-                    member=member,
-                    family_matrix=family_matrix,
-                    alpha=alpha,
-                    beta=beta,
-                    residual=residual,
-                    margin=margin,
-                    tolerance_deg=tolerance_deg,
-                    ranking=ranking,
-                    target_cartesian=target_cartesian,
-                )
-                key = _member_key(member)
-                reachable_members.add(key)
-                candidates.append(solution)
+    candidates, reachable_members = _exact_solutions(
+        current,
+        stage,
+        families,
+        orbit,
+        allow_reverse=allow_reverse,
+        tolerance_deg=tolerance_deg,
+        ranking=ranking,
+        target_cartesian=target_cartesian,
+    )
 
     deduplicated = _deduplicate(candidates)
     deduplicated.sort(key=lambda solution: solution.cost)
@@ -897,20 +974,7 @@ def plan_tilt_to_zone_axis(
             selected[0].orbit_member,
         )
 
-    notes: list[str] = []
-    if not stage.calibration.axes.is_ideal:
-        notes.append(
-            "The stage axes are non-ideal, so the closed-form solution was refined "
-            "numerically through the calibrated model; the reported residual comes "
-            "from that model."
-        )
-    if current.consistency_residual_deg is not None and current.consistency_residual_deg > 2.0:
-        notes.append(
-            f"WARNING: the reconstruction's interzonal-angle residual is "
-            f"{current.consistency_residual_deg:.1f} deg, which is large. Suspect a "
-            "reversed stage sign convention, a mis-indexed zone, or a bent specimen "
-            "before trusting these tilts."
-        )
+    notes = _plan_notes(current, stage)
 
     return TiltPlanReport(
         solutions=tuple(selected),

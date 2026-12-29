@@ -59,6 +59,173 @@ from pytex.ebsd._map_segmentation import GrainSegmentation
 from pytex.ebsd._map_values import CoordinateNeighborGraph, CrystalMapPhase, Grain, TextureReport
 
 
+def _resolved_graph_connectivity(
+    crystal_map: CrystalMap, connectivity: int | None, order: int
+) -> int:
+    """The connectivity to use: the one asked for, or the topology's natural one, if it fits."""
+
+    resolved_connectivity = (
+        crystal_map.default_connectivity if connectivity is None else connectivity
+    )
+    if resolved_connectivity not in {4, 6, 8}:
+        raise ValueError("connectivity must be 4, 6, or 8.")
+    if crystal_map.grid_kind == "hexagonal" and resolved_connectivity != 6:
+        raise ValueError("Hexagonal CrystalMap topology requires connectivity=6.")
+    if crystal_map.grid_kind == "square" and resolved_connectivity == 6:
+        raise ValueError("Rectangular CrystalMap topology requires connectivity=4 or 8.")
+    if order <= 0:
+        raise ValueError("order must be strictly positive.")
+    return resolved_connectivity
+
+
+def _graph_from_pairs(
+    coordinates: np.ndarray,
+    pairs: np.ndarray,
+    *,
+    connectivity: int,
+    order: int,
+    mode: str,
+) -> CoordinateNeighborGraph:
+    """A neighbour graph from known pairs, with the distance of each."""
+
+    distances = np.linalg.norm(coordinates[pairs[:, 0]] - coordinates[pairs[:, 1]], axis=1)
+    return CoordinateNeighborGraph(
+        pairs=pairs,
+        distances=distances,
+        connectivity=connectivity,
+        order=order,
+        mode=mode,
+    )
+
+
+def _hexagonal_pairs(crystal_map: CrystalMap, order: int) -> np.ndarray:
+    """Pairs within ``order`` steps on a hexagonal scan, from its rows or its declared lattice."""
+
+    if crystal_map.row_lengths is not None:
+        return _vectorized_hexagonal_grid_pairs(
+            crystal_map.coordinates,
+            crystal_map.row_lengths,
+            order=order,
+        )
+    first_shell = None
+    if crystal_map.step_sizes is not None:
+        first_shell = _coordinate_lattice_pairs(
+            crystal_map.coordinates, crystal_map.step_sizes, connectivity=6
+        )
+    if first_shell is None:
+        raise ValueError(
+            "Partial hexagonal adjacency requires distinct coordinates on the "
+            "staggered lattice defined by the declared sampling steps."
+        )
+    return _pairs_within_graph_order(first_shell, len(crystal_map.coordinates), order=order)
+
+
+def _radius_graph(
+    coordinates: np.ndarray,
+    step_sizes: tuple[float, ...] | None,
+    *,
+    connectivity: int,
+    order: int,
+    max_distance: float | None,
+) -> CoordinateNeighborGraph:
+    """Every pair within a distance: the one given, or ``order`` base spacings (diagonal for 8)."""
+
+    tree = cKDTree(coordinates)
+    radius = max_distance
+    if radius is None:
+        base_spacing = (
+            float(min(step_sizes)) if step_sizes is not None else _inferred_base_spacing(tree)
+        )
+        radius_scale = float(order) * (np.sqrt(2.0) if connectivity == 8 else 1.0)
+        radius = base_spacing * radius_scale + 1e-9
+    if not np.isfinite(radius) or radius <= 0:
+        raise ValueError("max_distance must be positive and finite.")
+    # A bounding cube includes exact-radius ties even when the tree's
+    # Euclidean rounding differs from NumPy. Restore row-major edge order.
+    candidates = tree.query_pairs(radius, p=np.inf, output_type="ndarray")
+    distances = np.linalg.norm(
+        coordinates[candidates[:, 0]] - coordinates[candidates[:, 1]], axis=1
+    )
+    keep = distances <= radius
+    indices = candidates[keep]
+    order_by_pair = np.lexsort((indices[:, 1], indices[:, 0]))
+    indices = indices[order_by_pair]
+    pair_distances = distances[keep][order_by_pair]
+    return CoordinateNeighborGraph(
+        pairs=indices,
+        distances=pair_distances,
+        connectivity=connectivity,
+        order=order,
+        mode="coordinate_radius",
+        max_distance=radius,
+    )
+
+
+def _require_kernel_request(
+    crystal_map: CrystalMap,
+    threshold_deg: float | None,
+    statistic: str,
+    segmentation: GrainSegmentation | None,
+) -> None:
+    """A non-negative threshold, a known statistic, and a segmentation of this very map."""
+
+    if threshold_deg is not None and threshold_deg < 0.0:
+        raise ValueError("threshold_deg must be non-negative when provided.")
+    if statistic not in {"mean", "max"}:
+        raise ValueError("statistic must be either 'mean' or 'max'.")
+    if segmentation is not None and segmentation.crystal_map is not crystal_map:
+        raise ValueError("segmentation.crystal_map must be this CrystalMap instance.")
+
+
+def _kernel_misorientations_deg(
+    crystal_map: CrystalMap,
+    pairs: np.ndarray,
+    *,
+    symmetry_aware: bool,
+    threshold_deg: float | None,
+) -> tuple[np.ndarray, np.ndarray]:
+    """The pairs with a finite misorientation within the threshold, and those angles in degrees."""
+
+    if not pairs.size:
+        return pairs, np.empty(0, dtype=np.float64)
+    angle_deg = np.rad2deg(
+        crystal_map._pair_misorientation_rad(pairs, symmetry_aware=symmetry_aware)
+    )
+    finite_mask = np.isfinite(angle_deg)
+    if threshold_deg is not None:
+        finite_mask &= angle_deg <= threshold_deg
+    return pairs[finite_mask], angle_deg[finite_mask]
+
+
+def _kernel_sums(
+    pairs: np.ndarray, angle_deg: np.ndarray, point_count: int
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Per point: the sum of its pair angles, how many pairs it is in, and the largest angle."""
+
+    sums = np.zeros(point_count, dtype=np.float64)
+    counts = np.zeros(point_count, dtype=np.int64)
+    maxima = np.zeros(point_count, dtype=np.float64)
+    if not pairs.size:
+        return sums, counts, maxima
+    pair_indices = np.concatenate([pairs[:, 0], pairs[:, 1]])
+    pair_values = np.concatenate([angle_deg, angle_deg])
+    sums = np.asarray(
+        np.bincount(
+            pair_indices,
+            weights=pair_values,
+            minlength=point_count,
+        ),
+        dtype=np.float64,
+    )
+    counts = np.asarray(
+        np.bincount(pair_indices, minlength=point_count),
+        dtype=np.int64,
+    )
+    np.maximum.at(maxima, pairs[:, 0], angle_deg)
+    np.maximum.at(maxima, pairs[:, 1], angle_deg)
+    return sums, counts, maxima
+
+
 @dataclass(frozen=True, slots=True)
 class CrystalMap:
     """An EBSD orientation map: one orientation per measurement point.
@@ -1327,41 +1494,11 @@ class CrystalMap:
             fit its declared sampling steps to establish six-neighbour contacts.
         """
 
-        resolved_connectivity = self.default_connectivity if connectivity is None else connectivity
-        if resolved_connectivity not in {4, 6, 8}:
-            raise ValueError("connectivity must be 4, 6, or 8.")
-        if self.grid_kind == "hexagonal" and resolved_connectivity != 6:
-            raise ValueError("Hexagonal CrystalMap topology requires connectivity=6.")
-        if self.grid_kind == "square" and resolved_connectivity == 6:
-            raise ValueError("Rectangular CrystalMap topology requires connectivity=4 or 8.")
-        if order <= 0:
-            raise ValueError("order must be strictly positive.")
+        resolved_connectivity = _resolved_graph_connectivity(self, connectivity, order)
         if self.grid_kind == "hexagonal" and max_distance is None:
-            if self.row_lengths is not None:
-                pairs = _vectorized_hexagonal_grid_pairs(
-                    self.coordinates,
-                    self.row_lengths,
-                    order=order,
-                )
-            else:
-                first_shell = None
-                if self.step_sizes is not None:
-                    first_shell = _coordinate_lattice_pairs(
-                        self.coordinates, self.step_sizes, connectivity=6
-                    )
-                if first_shell is None:
-                    raise ValueError(
-                        "Partial hexagonal adjacency requires distinct coordinates on the "
-                        "staggered lattice defined by the declared sampling steps."
-                    )
-                pairs = _pairs_within_graph_order(first_shell, len(self.coordinates), order=order)
-            distances = np.linalg.norm(
-                self.coordinates[pairs[:, 0]] - self.coordinates[pairs[:, 1]],
-                axis=1,
-            )
-            return CoordinateNeighborGraph(
-                pairs=pairs,
-                distances=distances,
+            return _graph_from_pairs(
+                self.coordinates,
+                _hexagonal_pairs(self, order),
                 connectivity=6,
                 order=order,
                 mode="hexagonal_grid",
@@ -1375,13 +1512,9 @@ class CrystalMap:
                     connectivity=resolved_connectivity,
                     order=order,
                 )
-                distances = np.linalg.norm(
-                    self.coordinates[pairs[:, 0]] - self.coordinates[pairs[:, 1]],
-                    axis=1,
-                )
-                return CoordinateNeighborGraph(
-                    pairs=pairs,
-                    distances=distances,
+                return _graph_from_pairs(
+                    self.coordinates,
+                    pairs,
                     connectivity=resolved_connectivity,
                     order=order,
                     mode="regular_grid",
@@ -1399,46 +1532,19 @@ class CrystalMap:
                 pairs = _pairs_within_graph_order(
                     first_shell, len(self.coordinates), order=order
                 )
-                distances = np.linalg.norm(
-                    self.coordinates[pairs[:, 0]] - self.coordinates[pairs[:, 1]], axis=1
-                )
-                return CoordinateNeighborGraph(
-                    pairs=pairs,
-                    distances=distances,
+                return _graph_from_pairs(
+                    self.coordinates,
+                    pairs,
                     connectivity=resolved_connectivity,
                     order=order,
                     mode="coordinate_lattice",
                 )
-        tree = cKDTree(self.coordinates)
-        radius = max_distance
-        if radius is None:
-            base_spacing = (
-                float(min(self.step_sizes))
-                if self.step_sizes is not None
-                else _inferred_base_spacing(tree)
-            )
-            radius_scale = float(order) * (np.sqrt(2.0) if resolved_connectivity == 8 else 1.0)
-            radius = base_spacing * radius_scale + 1e-9
-        if not np.isfinite(radius) or radius <= 0:
-            raise ValueError("max_distance must be positive and finite.")
-        # A bounding cube includes exact-radius ties even when the tree's
-        # Euclidean rounding differs from NumPy. Restore row-major edge order.
-        candidates = tree.query_pairs(radius, p=np.inf, output_type="ndarray")
-        distances = np.linalg.norm(
-            self.coordinates[candidates[:, 0]] - self.coordinates[candidates[:, 1]], axis=1
-        )
-        keep = distances <= radius
-        indices = candidates[keep]
-        order_by_pair = np.lexsort((indices[:, 1], indices[:, 0]))
-        indices = indices[order_by_pair]
-        pair_distances = distances[keep][order_by_pair]
-        return CoordinateNeighborGraph(
-            pairs=indices,
-            distances=pair_distances,
+        return _radius_graph(
+            self.coordinates,
+            self.step_sizes,
             connectivity=resolved_connectivity,
             order=order,
-            mode="coordinate_radius",
-            max_distance=radius,
+            max_distance=max_distance,
         )
 
     def neighbor_pairs(self, *, connectivity: int | None = None) -> np.ndarray:
@@ -1513,12 +1619,7 @@ class CrystalMap:
             defined here.
         """
 
-        if threshold_deg is not None and threshold_deg < 0.0:
-            raise ValueError("threshold_deg must be non-negative when provided.")
-        if statistic not in {"mean", "max"}:
-            raise ValueError("statistic must be either 'mean' or 'max'.")
-        if segmentation is not None and segmentation.crystal_map is not self:
-            raise ValueError("segmentation.crystal_map must be this CrystalMap instance.")
+        _require_kernel_request(self, threshold_deg, statistic, segmentation)
         graph = self.neighbor_graph(connectivity=connectivity, order=order)
         neighbor_pairs = graph.pairs
         valid_mask = self._same_phase_pair_mask(neighbor_pairs)
@@ -1527,36 +1628,13 @@ class CrystalMap:
                 segmentation.labels[neighbor_pairs[:, 0]]
                 == segmentation.labels[neighbor_pairs[:, 1]]
             )
-        filtered_pairs = neighbor_pairs[valid_mask]
-        sums = np.zeros(len(self.orientations), dtype=np.float64)
-        counts = np.zeros(len(self.orientations), dtype=np.int64)
-        maxima = np.zeros(len(self.orientations), dtype=np.float64)
-        if filtered_pairs.size:
-            angle_deg = np.rad2deg(
-                self._pair_misorientation_rad(filtered_pairs, symmetry_aware=symmetry_aware)
-            )
-            finite_mask = np.isfinite(angle_deg)
-            if threshold_deg is not None:
-                finite_mask &= angle_deg <= threshold_deg
-            filtered_pairs = filtered_pairs[finite_mask]
-            angle_deg = angle_deg[finite_mask]
-            if filtered_pairs.size:
-                pair_indices = np.concatenate([filtered_pairs[:, 0], filtered_pairs[:, 1]])
-                pair_values = np.concatenate([angle_deg, angle_deg])
-                sums = np.asarray(
-                    np.bincount(
-                        pair_indices,
-                        weights=pair_values,
-                        minlength=len(self.orientations),
-                    ),
-                    dtype=np.float64,
-                )
-                counts = np.asarray(
-                    np.bincount(pair_indices, minlength=len(self.orientations)),
-                    dtype=np.int64,
-                )
-                np.maximum.at(maxima, filtered_pairs[:, 0], angle_deg)
-                np.maximum.at(maxima, filtered_pairs[:, 1], angle_deg)
+        filtered_pairs, angle_deg = _kernel_misorientations_deg(
+            self,
+            neighbor_pairs[valid_mask],
+            symmetry_aware=symmetry_aware,
+            threshold_deg=threshold_deg,
+        )
+        sums, counts, maxima = _kernel_sums(filtered_pairs, angle_deg, len(self.orientations))
         if statistic == "mean":
             with np.errstate(divide="ignore", invalid="ignore"):
                 values = np.divide(

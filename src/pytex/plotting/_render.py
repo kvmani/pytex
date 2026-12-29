@@ -659,6 +659,96 @@ def render_multi_figure_spec_2d(spec: MultiFigureSpec2D) -> Any:
     return fig
 
 
+def _draw_scatter_layer_3d(fig: Any, axes: Any, scatter_layer: ScatterLayer3D) -> np.ndarray:
+    """Draw one point layer, coloured by value (with a colour bar if labelled) or by colour."""
+
+    color_input = scatter_layer.colors if scatter_layer.values is None else scatter_layer.values
+    scatter_artist = axes.scatter(
+        scatter_layer.points[:, 0],
+        scatter_layer.points[:, 1],
+        scatter_layer.points[:, 2],
+        c=color_input,
+        s=scatter_layer.sizes,
+        cmap=scatter_layer.cmap if scatter_layer.values is not None else None,
+        alpha=scatter_layer.alpha,
+        depthshade=scatter_layer.depthshade,
+        label=scatter_layer.label,
+    )
+    if scatter_layer.values is not None and scatter_layer.colorbar_label is not None:
+        colorbar = fig.colorbar(scatter_artist, ax=axes, shrink=0.75)
+        colorbar.set_label(scatter_layer.colorbar_label)
+    points: np.ndarray = scatter_layer.points
+    return points
+
+
+def _draw_arrow_layer_3d(axes: Any, arrow_layer: ArrowLayer3D) -> np.ndarray:
+    """Draw one layer of vectors from the origin, with their labels at the tips if given."""
+
+    vectors: np.ndarray = arrow_layer.vectors
+    axes.quiver(
+        np.zeros(vectors.shape[0], dtype=np.float64),
+        np.zeros(vectors.shape[0], dtype=np.float64),
+        np.zeros(vectors.shape[0], dtype=np.float64),
+        vectors[:, 0],
+        vectors[:, 1],
+        vectors[:, 2],
+        normalize=arrow_layer.normalize,
+        color=arrow_layer.color,
+        linewidth=arrow_layer.linewidth,
+        alpha=arrow_layer.alpha,
+    )
+    if arrow_layer.labels is not None:
+        for vector, label in zip(vectors, arrow_layer.labels, strict=True):
+            axes.text(
+                float(vector[0]),
+                float(vector[1]),
+                float(vector[2]),
+                label,
+                color=arrow_layer.color,
+            )
+    return vectors
+
+
+def _draw_unit_sphere(axes: Any, radius: float) -> np.ndarray:
+    """Draw a light wireframe sphere; return the six axis extremes it spans."""
+
+    u = np.linspace(0.0, 2.0 * np.pi, 48)
+    v = np.linspace(0.0, np.pi, 24)
+    x = radius * np.outer(np.cos(u), np.sin(v))
+    y = radius * np.outer(np.sin(u), np.sin(v))
+    z = radius * np.outer(np.ones_like(u), np.cos(v))
+    axes.plot_wireframe(x, y, z, color="lightgray", linewidth=0.5, alpha=0.35)
+    return np.array(
+        [
+            [-radius, 0.0, 0.0],
+            [radius, 0.0, 0.0],
+            [0.0, -radius, 0.0],
+            [0.0, radius, 0.0],
+            [0.0, 0.0, -radius],
+            [0.0, 0.0, radius],
+        ],
+        dtype=np.float64,
+    )
+
+
+def _finish_axes_3d(axes: Any, spec: FigureSpec3D, all_points: list[np.ndarray]) -> None:
+    """Labels, title, grid, equal aspect over everything drawn, and a legend if any is named."""
+
+    axes.set_xlabel(spec.xlabel)
+    axes.set_ylabel(spec.ylabel)
+    axes.set_zlabel(spec.zlabel)
+    if spec.title is not None:
+        axes.set_title(spec.title)
+    if spec.grid:
+        axes.grid(True, alpha=0.3)
+    else:
+        axes.grid(False)
+    if all_points:
+        _set_equal_aspect_3d(axes, np.vstack(all_points))
+    if any(layer.label is not None for layer in spec.scatter_layers):
+        axes.legend(loc="best")
+
+
 def render_figure_spec_3d(spec: FigureSpec3D, *, ax: Any | None = None) -> Any:
     """Render one 3-D panel to a matplotlib figure with equal axis scaling.
 
@@ -673,82 +763,14 @@ def render_figure_spec_3d(spec: FigureSpec3D, *, ax: Any | None = None) -> Any:
     else:
         axes = ax
         fig = axes.figure
-    scatter_artist: Any | None = None
     all_points: list[np.ndarray] = []
     for scatter_layer in spec.scatter_layers:
-        color_input = scatter_layer.colors if scatter_layer.values is None else scatter_layer.values
-        scatter_artist = axes.scatter(
-            scatter_layer.points[:, 0],
-            scatter_layer.points[:, 1],
-            scatter_layer.points[:, 2],
-            c=color_input,
-            s=scatter_layer.sizes,
-            cmap=scatter_layer.cmap if scatter_layer.values is not None else None,
-            alpha=scatter_layer.alpha,
-            depthshade=scatter_layer.depthshade,
-            label=scatter_layer.label,
-        )
-        all_points.append(scatter_layer.points)
-        if scatter_layer.values is not None and scatter_layer.colorbar_label is not None:
-            colorbar = fig.colorbar(scatter_artist, ax=axes, shrink=0.75)
-            colorbar.set_label(scatter_layer.colorbar_label)
+        all_points.append(_draw_scatter_layer_3d(fig, axes, scatter_layer))
     for arrow_layer in spec.arrow_layers:
-        vectors = arrow_layer.vectors
-        all_points.append(vectors)
-        axes.quiver(
-            np.zeros(vectors.shape[0], dtype=np.float64),
-            np.zeros(vectors.shape[0], dtype=np.float64),
-            np.zeros(vectors.shape[0], dtype=np.float64),
-            vectors[:, 0],
-            vectors[:, 1],
-            vectors[:, 2],
-            normalize=arrow_layer.normalize,
-            color=arrow_layer.color,
-            linewidth=arrow_layer.linewidth,
-            alpha=arrow_layer.alpha,
-        )
-        if arrow_layer.labels is not None:
-            for vector, label in zip(vectors, arrow_layer.labels, strict=True):
-                axes.text(
-                    float(vector[0]),
-                    float(vector[1]),
-                    float(vector[2]),
-                    label,
-                    color=arrow_layer.color,
-                )
+        all_points.append(_draw_arrow_layer_3d(axes, arrow_layer))
     if spec.unit_sphere_radius is not None:
-        u = np.linspace(0.0, 2.0 * np.pi, 48)
-        v = np.linspace(0.0, np.pi, 24)
-        x = spec.unit_sphere_radius * np.outer(np.cos(u), np.sin(v))
-        y = spec.unit_sphere_radius * np.outer(np.sin(u), np.sin(v))
-        z = spec.unit_sphere_radius * np.outer(np.ones_like(u), np.cos(v))
-        axes.plot_wireframe(x, y, z, color="lightgray", linewidth=0.5, alpha=0.35)
-        all_points.append(
-            np.array(
-                [
-                    [-spec.unit_sphere_radius, 0.0, 0.0],
-                    [spec.unit_sphere_radius, 0.0, 0.0],
-                    [0.0, -spec.unit_sphere_radius, 0.0],
-                    [0.0, spec.unit_sphere_radius, 0.0],
-                    [0.0, 0.0, -spec.unit_sphere_radius],
-                    [0.0, 0.0, spec.unit_sphere_radius],
-                ],
-                dtype=np.float64,
-            )
-        )
-    axes.set_xlabel(spec.xlabel)
-    axes.set_ylabel(spec.ylabel)
-    axes.set_zlabel(spec.zlabel)
-    if spec.title is not None:
-        axes.set_title(spec.title)
-    if spec.grid:
-        axes.grid(True, alpha=0.3)
-    else:
-        axes.grid(False)
-    if all_points:
-        _set_equal_aspect_3d(axes, np.vstack(all_points))
-    if any(layer.label is not None for layer in spec.scatter_layers):
-        axes.legend(loc="best")
+        all_points.append(_draw_unit_sphere(axes, spec.unit_sphere_radius))
+    _finish_axes_3d(axes, spec, all_points)
     fig.tight_layout()
     return fig
 
