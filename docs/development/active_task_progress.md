@@ -24,6 +24,27 @@ Baseline (2026-12-29; `python scripts/quality_metrics.py`, coverage at `0415246`
 - 1 property-test file;
 - full suite about 54 minutes.
 
+### Q4.4, Q4.5, Q4.7, Q4.8 every module above 2,000 lines (2026-12-29, Claude; in progress)
+
+- Owner's instruction (2026-12-29): Claude splits all 13 modules still above 2,000 lines, so
+  these four WPs move from Codex and "either" to Claude. Q4.7's dependency on Q3.2 is waived:
+  a verbatim split carries the complexity entries with it, renamed, at the same ceilings.
+- The 13, largest first: `app/services/tem.py` 4,139, `app/services/xrd.py` 3,603,
+  `diffraction/xrd_residual_stress.py` 3,062, `texture/models.py` 2,727,
+  `app/services/calculator.py` 2,474, `diffraction/models.py` 2,433, `app/services/crystal.py`
+  2,352, `app/services/ebsd.py` 2,310, `app/services/tem_hrem.py` 2,255,
+  `app/services/xrd_stress.py` 2,122, `contracts.py` 2,098, `plotting/crystal3d.py` 2,080,
+  `diffraction/xrd_lattice_parameter.py` 2,048.
+- Method, per module (protocol section 9): a facade over private parts made by
+  `scripts/refactoring/split_module.py`, code moved verbatim and checked statement by statement.
+  Workbench services keep their registration order (`import_parts`, `facade_private`) and are
+  checked by a registry snapshot, old tree against new: manifest hash, example order, every
+  example's result. Library modules are checked by the tests of every importer, the worked
+  examples, the class atlas and, for `contracts.py`, the serialized type names. One commit per
+  module or pair, each with its own evidence below.
+- Done when no module under `src/` exceeds 2,000 lines and the module-size ratchet's limit holds
+  without a single per-module exception.
+
 ### Reproducible ZIP downloads (2026-12-29, Claude; done; owner request, outside the WP register)
 
 - Defect, found in Q4.6 (entry below): `zipfile.writestr(name, ...)` stamps each entry with the
