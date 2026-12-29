@@ -311,6 +311,70 @@ def test_vendored_site_assets_are_tracked_by_git() -> None:
     assert sum(1 for name in tracked if name.endswith(".woff")) >= 15
 
 
+def test_split_facades_keep_their_constants_in_the_full_reference(monkeypatch) -> None:
+    """A facade's declared constants keep the doc comment written next to them.
+
+    Autodoc documents an imported function or class from its own docstring, but a
+    module constant only through a ``#:`` comment in the documented module's own
+    source. Splitting a module into private parts behind a facade moved those
+    comments with the code, and the full reference then dropped five constants and
+    type aliases without a single warning. When the builder starts, ``conf.py``
+    lends each facade's cached source analyzer the comment of the part defining a
+    name the facade declares in ``__all__``, and nothing else.
+    """
+    import runpy
+    import sys
+    from collections.abc import Callable
+
+    from sphinx.pycode import ModuleAnalyzer
+
+    monkeypatch.setattr(sys, "path", list(sys.path))
+    monkeypatch.setattr(ModuleAnalyzer, "cache", {})
+    conf = runpy.run_path(str(REPO_ROOT / "docs" / "site" / "conf.py"))
+
+    connected: list[tuple[str, Callable[..., None]]] = []
+
+    class _Application:
+        def connect(self, event: str, handler: Callable[..., None]) -> None:
+            connected.append((event, handler))
+
+    conf["setup"](_Application())
+    ((event, handler),) = connected
+    assert event == "builder-inited"
+
+    lent_from = {
+        "pytex.core.transformation": {
+            "DEFAULT_OR_TOLERANCE_DEG": "pytex.core._or_characterization",
+            "DEFAULT_RATIONALIZATION_MAX_INDEX": "pytex.core._or_indices",
+        },
+        "pytex.texture.models": {
+            "DEFAULT_RESAMPLING_HALFWIDTH_DEG": "pytex.texture._texture_densities",
+            "PoleFigureSampling": "pytex.texture._texture_densities",
+            "ResamplingEstimator": "pytex.texture._texture_densities",
+        },
+    }
+    reference = _read("docs/site/api/full_reference.md")
+    own = {}
+    for facade in lent_from:
+        assert f".. automodule:: {facade}\n" in reference, facade
+        source = (REPO_ROOT / "src" / (facade.replace(".", "/") + ".py")).read_text("utf-8")
+        written_here = ModuleAnalyzer.for_string(source, facade)
+        written_here.analyze()
+        own[facade] = dict(written_here.attr_docs)
+
+    handler(_Application())
+
+    for facade, names in lent_from.items():
+        analyzer = ModuleAnalyzer.for_module(facade)
+        lent = {key: value for key, value in analyzer.attr_docs.items() if key not in own[facade]}
+        assert {name for _, name in lent} == set(names), facade
+        for name, part in names.items():
+            definition = ModuleAnalyzer.for_module(part)
+            definition.analyze()
+            assert lent[("", name)] == definition.attr_docs[("", name)], name
+            assert any(line.strip() for line in lent[("", name)]), name
+
+
 def test_site_does_not_register_the_unused_mermaid_extension() -> None:
     """Mermaid is already forbidden on canonical visual pages in favour of SVG.
 

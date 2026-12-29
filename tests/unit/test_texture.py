@@ -27,7 +27,7 @@ from pytex.texture import (
     PoleFigure,
     random_pole_density,
 )
-from pytex.texture.models import _projected_gradient_nonnegative_weights
+from pytex.texture._texture_densities import _projected_gradient_nonnegative_weights
 
 
 def make_orientation_context() -> tuple[ReferenceFrame, ReferenceFrame, Phase]:

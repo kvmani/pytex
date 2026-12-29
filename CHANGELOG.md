@@ -64,6 +64,16 @@ downstream analyses depend on them.
 
 ### Fixed
 
+- The full API reference again lists every constant and type alias that a split
+  module declares. Autodoc documents a module constant only through the `#:`
+  comment next to it, and when a module was split behind a facade that comment
+  moved into a private part, so the reference silently dropped
+  `pytex.core.transformation.DEFAULT_OR_TOLERANCE_DEG` and
+  `DEFAULT_RATIONALIZATION_MAX_INDEX` (since the transformation split) and
+  `pytex.texture.models.DEFAULT_RESAMPLING_HALFWIDTH_DEG`, `PoleFigureSampling`
+  and `ResamplingEstimator`. The documentation build now gives each facade the
+  comments of the parts it re-exports, so the reference documents the same 3,889
+  objects as before the splits.
 - Archives the workbench offers (the HREM image series, the report bundle and the
   XLSX workbook, which is itself a ZIP) no longer stamp each file with the moment it
   was written. Every entry now carries 1980-01-01 00:00, so the same result
@@ -462,6 +472,16 @@ Module layout, no effect on results:
   The workbench manifest is byte-identical and every example gives the same
   result. Each keeps its `__all__`, its other public names, and the private names
   other services import from it.
+- `pytex.texture.models`, `pytex.diffraction.models`, `pytex.contracts` and
+  `pytex.plotting.crystal3d` (2,727, 2,433, 2,098 and 2,080 lines) are now
+  facades over private parts (`texture/_texture_*`, `diffraction/_diffraction_*`,
+  `_contract_*` and `plotting/_crystal3d_*`, 18 parts, none above 1,090 lines).
+  Every public name keeps its import path, and each facade now declares
+  `__all__`, so `from ... import *` gives exactly the public surface. Names a
+  module only imported for its own use (for example `pytex.contracts.Phase`)
+  are no longer attributes of it; nothing in the repository used them. JSON
+  contract payloads are unchanged: they carry a `schema_id`, not a module path.
+  No module under `src/` is now above 2,000 lines.
 - The class-model atlas places a class defined in a private module under the
   public module that exports it. This also adds `ParentReconstructionResult`,
   which it had left out (359 public classes, was 358).

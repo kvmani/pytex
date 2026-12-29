@@ -24,7 +24,7 @@ Baseline (2026-12-29; `python scripts/quality_metrics.py`, coverage at `0415246`
 - 1 property-test file;
 - full suite about 54 minutes.
 
-### Q4.4, Q4.5, Q4.7, Q4.8 every module above 2,000 lines (2026-12-29, Claude; in progress)
+### Q4.4, Q4.5, Q4.7, Q4.8 every module above 2,000 lines (2026-12-29, Claude; done)
 
 - Owner's instruction (2026-12-29): Claude splits all 13 modules still above 2,000 lines, so
   these four WPs move from Codex and "either" to Claude. Q4.7's dependency on Q3.2 is waived:
@@ -44,6 +44,80 @@ Baseline (2026-12-29; `python scripts/quality_metrics.py`, coverage at `0415246`
   module or pair, each with its own evidence below.
 - Done when no module under `src/` exceeds 2,000 lines and the module-size ratchet's limit holds
   without a single per-module exception.
+- Done (six commits tagged `[Q4.4]`, `[Q4.5]`, `[Q4.7]` and `[Q4.8]`, evidence in the entries
+  below). With Q4.1-Q4.3 and Q4.6 before them, all 17 modules that were above 2,000 lines at the
+  program baseline are facades over 100 private parts. No module under `src/` exceeds 2,000
+  lines, the module-size ratchet's exception list (`module_lines` in `quality_baseline.json`) is
+  empty, and the largest module is `core/miller.py` (1,970), which was never above the limit.
+  Every split moved code verbatim; the workbench manifest and every example's result, the worked
+  examples and the JSON contract payloads are unchanged, and the full suite passes.
+
+### Q4.8 (libraries) split `texture/models.py`, `diffraction/models.py`, `contracts.py` and `plotting/crystal3d.py` (2026-12-29, Claude; done)
+
+- Layout: four facades (33, 40, 31 and 71 lines) over 18 private parts:
+
+  | Part | Lines | Holds |
+  | --- | ---: | --- |
+  | `texture/_texture_densities` | 607 | `random_pole_density`, `KernelSpec`, the response matrices and the non-negative solver |
+  | `texture/_texture_pole_figure` | 1,084 | `PoleFigure`, `PoleFigureDifference` |
+  | `texture/_texture_inverse_pole_figure` | 191 | `InversePoleFigure` |
+  | `texture/_texture_odf` | 936 | `ODFSectionData`, `ODF`, `ODFInversionReport` |
+  | `diffraction/_diffraction_geometry` | 955 | `DiffractionGeometry`, `DetectorAcceptanceMask` |
+  | `diffraction/_diffraction_patterns` | 664 | reflection families, kinematic spots, `DiffractionPattern` and the indexing results |
+  | `diffraction/_diffraction_simulation` | 713 | `KinematicSimulation` |
+  | `diffraction/_diffraction_indexing` | 205 | `estimate_zone_axis`, `index_saed_pattern` |
+  | `_contract_frames` | 327 | the schema version, payload helpers, provenance, frames, calibration, acquisition |
+  | `_contract_crystal` | 426 | symmetry, lattices, phases, Miller and Miller-Bravais indices |
+  | `_contract_orientations` | 250 | rotations, orientations, misorientations, EBSD pattern-centre, detector and calibration geometry |
+  | `_contract_texture` | 490 | kernels, pole figures, ODFs, crystal maps, texture reports |
+  | `_contract_diffraction` | 565 | orientation relationships, transformation records, powder and diffraction patterns |
+  | `_contract_registry` | 381 | the serializer and deserializer tables; `to_json_contract` and its three siblings |
+  | `plotting/_crystal3d_glyphs` | 640 | render styles, glyphs, overlays, `CrystalScene` |
+  | `plotting/_crystal3d_geometry` | 561 | supercell, prism and polyhedron geometry, species colours |
+  | `plotting/_crystal3d_scene` | 501 | `build_crystal_scene` |
+  | `plotting/_crystal3d_draw` | 465 | depth cue, view, zoom, `plot_crystal_structure_3d` |
+
+- Code moved verbatim: 27, 26, 125 and 58 statements, each found verbatim in exactly one part;
+  all 93, 10, 9 and 57 comment lines survive. No part uses a later one: `KinematicSimulation`
+  returns the pattern and indexing-result classes defined after it, so those form
+  `_diffraction_patterns`, placed before it. The contract families follow the order of the old
+  file, except the texture kernel's contract, which joins the texture family.
+- None of the four declared `__all__`; each facade now declares its public names (11, 14, 5 and
+  17), as the Q4.1-Q4.3 facades did, and they enter the API snapshot. Before splitting, every
+  `src`, test, script, worked-example, notebook and documentation import from these modules was
+  checked: none uses a name the module only imported.
+- Moved with the code (library rule): `texture/components.py` and `plotting/scene3d.py` import
+  their private helpers from the parts (one and six names); four tests too
+  (`test_ghost_correction`, `test_texture`, `test_vesta_parity_features`,
+  `test_json_contract_edges`, which called `contracts._deserialize_rotation` through the module).
+  Two complexity-baseline keys follow their functions (`DiffractionGeometry.__post_init__`,
+  `KinematicSimulation.simulate_spots`) at the same ceilings. The contract registry maps classes
+  to serializers by identity and payloads carry a `schema_id`, so the moved `__module__` changes no
+  payload. The class atlas is unchanged: it places a class under the public module that exports
+  it.
+- Found by comparing the built API reference with a build from before the splits, object by
+  object: the full reference had lost five constants and type aliases, two of
+  `core/transformation.py` (since Q4.1) and three of `texture/models.py`. Autodoc documents a
+  module constant only through a `#:` comment in the documented module's own source, and the
+  comment moves with the constant; Sphinx raised no warning. `docs/site/conf.py` now lends each
+  facade's cached source analyzer, when the builder starts, the comments of the private parts it
+  re-exports, for names it declares in `__all__` only. It hooks `builder-inited` rather than
+  replacing the module documenter, because Sphinx 9 runs a new autodoc implementation and a
+  documenter override only produced an `automodule is already registered` warning.
+  `test_documentation_policy` pins the five and checks each lent comment is the part's own.
+- Evidence:
+  - the full suite on a frozen copy of the final tree, one pytest process per file under
+    coverage (211 files): 10,208 passed, 21 skipped, 0 failed. The 21 skips are those of every
+    earlier run (abTEM and ASE absent, the documentation bundle not built, operations that need a
+    user's file). Line coverage 93.38% (44,471 of 47,624 statements; 93.28% at Q4.1-Q4.3), branch
+    coverage 78.69% (10,097 of 12,832; unchanged);
+  - worked examples regenerated with no change; Sphinx on the frozen copy, 0 warnings, and the
+    built reference documents the same 3,889 objects as a build from before the splits (none
+    lost, none added);
+  - `ruff`, `mypy src`, the integrity check and the class atlas (no change) pass;
+    `module_lines` is empty.
+- Metrics: modules above 2,000 lines 4 to 0; the largest module is `core/miller.py` (1,970),
+  which was never split.
 
 ### Q4.8 (services) split `app/services/calculator.py`, `crystal.py` and `ebsd.py` (2026-12-29, Claude; done)
 

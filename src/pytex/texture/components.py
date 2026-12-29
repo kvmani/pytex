@@ -19,7 +19,8 @@ from pytex.core.frames import ReferenceFrame
 from pytex.core.lattice import Phase
 from pytex.core.orientation import Orientation, OrientationSet, Rotation
 from pytex.core.symmetry import SymmetrySpec
-from pytex.texture.models import ODF, KernelSpec, _project_onto_simplex
+from pytex.texture._texture_densities import _project_onto_simplex
+from pytex.texture.models import ODF, KernelSpec
 
 ODF_COMPONENT_FIT_SCHEMA = "pytex.texture.odf_component_fit"
 

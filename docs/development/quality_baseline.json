@@ -3,12 +3,12 @@
   "complexity_limit": 15,
   "complexity": {
     "src/pytex/adapters/scan_files.py::read_oh5": 29,
-    "src/pytex/diffraction/models.py::DiffractionGeometry.__post_init__": 29,
+    "src/pytex/diffraction/_diffraction_geometry.py::DiffractionGeometry.__post_init__": 29,
     "src/pytex/diffraction/_residual_stress_peaks.py::locate_stress_peak": 24,
     "src/pytex/adapters/scan_files.py::read_ctf": 23,
     "src/pytex/diffraction/_lattice_parameter_le_bail.py::determine_lattice_parameters_le_bail": 22,
     "src/pytex/core/_orientation_inputs.py::_coerce_plane_direction_vectors": 20,
-    "src/pytex/diffraction/models.py::KinematicSimulation.simulate_spots": 20,
+    "src/pytex/diffraction/_diffraction_simulation.py::KinematicSimulation.simulate_spots": 20,
     "src/pytex/diffraction/xrd_peaks.py::detect_peaks": 19,
     "src/pytex/adapters/ebsd.py::EBSDImportManifest.__post_init__": 18,
     "src/pytex/adapters/scan_files.py::read_ang": 18,
@@ -25,12 +25,7 @@
   },
   "module_line_limit": 2000,
   "module_growth_allowance": 50,
-  "module_lines": {
-    "src/pytex/texture/models.py": 2755,
-    "src/pytex/diffraction/models.py": 2481,
-    "src/pytex/contracts.py": 2140,
-    "src/pytex/plotting/crystal3d.py": 2130
-  },
+  "module_lines": {},
   "docstring_gaps": {},
   "type_ignores": 22,
   "broad_excepts": 4,

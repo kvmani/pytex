@@ -164,17 +164,29 @@ cadence").
     ranges, moving code verbatim (comments travel with the definition below them), and adds the
     `TYPE_CHECKING` and local imports a back reference needs. It refuses a module-level use of a
     later part. For a module that acts when imported, `import_parts` makes the facade import
-    every part and `facade_private` re-exports the private names other modules use.
+    every part and `facade_private` re-exports the private names other modules use. The facade
+    keeps the source's `__all__` exactly as declared (a public name it leaves out is re-exported
+    as `name as name`), and a file-level `# ruff: noqa: CODES` goes only to the parts ruff still
+    flags.
   - `extract_family` moves a family of definitions to a new private sibling and imports them back;
     it refuses a family that needs, at run time, a name that stays behind.
   - `record_calls` is a pytest plugin that records a digest of what the named functions return and
     draw, on the old tree (`git archive`) and on the new one; `compare` lists the tests that differ.
     Its docstring gives the exact commands and the two differences that are not behaviour changes.
+- **Verifying on a frozen copy.** To keep working while a long check runs, copy the tree
+  (`cp -a`) and run the check there with `PYTHONPATH=<copy>/src:<copy>`. pytest's own
+  `pythonpath` covers the test process, but a subprocess or a Jupyter kernel (Sphinx executes the
+  tutorial notebooks) otherwise imports `pytex` from the live tree through the editable install,
+  and reports the state of whatever you are editing there (Q4.7).
 - **No behaviour drift.** A refactor commit changes no numerical output. Worked examples
   (`python scripts/generate_worked_examples.py`, then `test_worked_examples.py`) and the generated
   galleries must come out byte-identical. If they do not, the refactor changed behaviour.
 - **Generated docs.** Regenerate the class-model atlas (`python scripts/generate_class_model_figures.py`)
   and commit the figures with the move. Update `docs/site/api/` pages that name module paths.
+  A constant's `#:` doc comment moves into the part with it; `docs/site/conf.py` lends it back to
+  the facade that declares the name in `__all__`. Sphinx does not warn when an object drops out
+  of the reference, so compare the documented objects of the built site before and after a split
+  (Q4.8 found five missing that way).
 - **Complexity.** Split a complex function into named steps that each do one thing. Do not hide
   the branching in lookup tables that make the logic harder to read. The goal is a reader who can
   check each step against the science.

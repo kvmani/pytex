@@ -1142,6 +1142,13 @@
   "uploaded_file",
   "uploaded_name_and_text"
  ],
+ "pytex.contracts": [
+  "JSON_CONTRACT_SCHEMA_VERSION",
+  "from_json_contract",
+  "read_json_contract",
+  "to_json_contract",
+  "write_json_contract"
+ ],
  "pytex.core": [
   "AcquisitionGeometry",
   "AngleConvention",
@@ -1961,6 +1968,22 @@
   "PlanarLatticeFit",
   "fit_planar_lattice"
  ],
+ "pytex.diffraction.models": [
+  "DetectedSpotCluster",
+  "DetectorAcceptanceMask",
+  "DiffractionGeometry",
+  "DiffractionPattern",
+  "FamilyIndexingReport",
+  "IndexingCandidate",
+  "KinematicSimulation",
+  "KinematicSpot",
+  "OrientationIndexingCandidate",
+  "OrientationRefinementResult",
+  "ReflectionFamily",
+  "SpotAssignment",
+  "estimate_zone_axis",
+  "index_saed_pattern"
+ ],
  "pytex.diffraction.multislice": [
   "ANTIALIAS_CUTOFF_FRACTION",
   "DefocusThicknessMap",
@@ -2534,6 +2557,25 @@
   "format_hkl",
   "render_composite_saed"
  ],
+ "pytex.plotting.crystal3d": [
+  "CrystalAtomGlyph",
+  "CrystalBondGlyph",
+  "CrystalCellGlyph",
+  "CrystalCellOverlay",
+  "CrystalDirectionGlyph",
+  "CrystalDirectionOverlay",
+  "CrystalPlaneGlyph",
+  "CrystalPlaneOverlay",
+  "CrystalPolyhedronGlyph",
+  "CrystalScene",
+  "DirectionAnnotationStyle",
+  "PlaneAnnotationStyle",
+  "build_crystal_scene",
+  "has_hexagonal_axes",
+  "plot_crystal_structure_3d",
+  "prism_axis_anchor",
+  "prism_region_for"
+ ],
  "pytex.plotting.fib_figures": [
   "FIB_FIGURE_KINDS",
   "FIB_THEMES",
@@ -2990,6 +3032,19 @@
   "AbelPoissonKernel",
   "DeLaValleePoussinKernel",
   "GaussianSO3Kernel"
+ ],
+ "pytex.texture.models": [
+  "DEFAULT_RESAMPLING_HALFWIDTH_DEG",
+  "InversePoleFigure",
+  "KernelSpec",
+  "ODF",
+  "ODFInversionReport",
+  "ODFSectionData",
+  "PoleFigure",
+  "PoleFigureDifference",
+  "PoleFigureSampling",
+  "ResamplingEstimator",
+  "random_pole_density"
  ],
  "pytex.texture.projections": [
   "fold_upper_hemisphere",

@@ -137,10 +137,10 @@ def test_a_payload_of_the_wrong_kind_or_version_is_refused(
 ) -> None:
     payload = to_json_contract(Rotation.identity())
     payload.update(change)
-    from pytex import contracts
+    from pytex._contract_orientations import _deserialize_rotation
 
     with pytest.raises(ValueError, match=message):
-        contracts._deserialize_rotation(payload)
+        _deserialize_rotation(payload)
 
 
 def test_from_json_contract_needs_a_known_string_schema_id() -> None:

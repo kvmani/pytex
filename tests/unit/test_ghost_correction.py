@@ -42,8 +42,8 @@ from pytex.texture import (
     correct_ghosts,
     random_pole_density,
 )
+from pytex.texture._texture_densities import _pole_density_response_matrix
 from pytex.texture.harmonics import _symmetry_projected_raw_basis
-from pytex.texture.models import _pole_density_response_matrix
 
 #: Truth halfwidth, expansion bandlimit and quadrature step for the worked case.
 #: The truth is deliberately broad: a texture that a degree-4 expansion can
