@@ -66,6 +66,66 @@ _BASIS_ZONE_ALIGNMENT_ATOL = 1e-9
 _DEBYE_WALLER_DENOMINATOR = 4.0
 
 
+def _require_simulation_optics(config: KinematicSimulationConfig) -> None:
+    """Beam energy, camera constant, index and reciprocal-space bounds are positive and finite."""
+
+    if not np.isfinite(config.beam_energy_kev) or config.beam_energy_kev <= 0.0:
+        raise ValueError("beam_energy_kev must be finite and strictly positive.")
+    if (
+        not np.isfinite(config.camera_constant_mm_angstrom)
+        or config.camera_constant_mm_angstrom <= 0.0
+    ):
+        raise ValueError("camera_constant_mm_angstrom must be finite and strictly positive.")
+    if int(config.max_index) != config.max_index or config.max_index <= 0:
+        raise ValueError("max_index must be a strictly positive integer.")
+    if config.g_max_inv_angstrom is not None and (
+        not np.isfinite(config.g_max_inv_angstrom) or config.g_max_inv_angstrom <= 0.0
+    ):
+        raise ValueError("g_max_inv_angstrom must be finite and strictly positive when set.")
+    if (
+        not np.isfinite(config.max_excitation_error_inv_angstrom)
+        or config.max_excitation_error_inv_angstrom <= 0.0
+    ):
+        raise ValueError(
+            "max_excitation_error_inv_angstrom must be finite and strictly positive."
+        )
+
+
+def _require_simulation_models(config: KinematicSimulationConfig) -> None:
+    """A known intensity model, at most one finite-thickness model, and fractions in range."""
+
+    if config.intensity_model not in {"electron_atomic_number", "unit"}:
+        raise ValueError("intensity_model must be 'electron_atomic_number' or 'unit'.")
+    if config.relrod_sigma_inv_angstrom is not None and (
+        not np.isfinite(config.relrod_sigma_inv_angstrom)
+        or config.relrod_sigma_inv_angstrom <= 0.0
+    ):
+        raise ValueError(
+            "relrod_sigma_inv_angstrom must be finite and strictly positive when set."
+        )
+    if config.foil_thickness_angstrom is not None and (
+        not np.isfinite(config.foil_thickness_angstrom) or config.foil_thickness_angstrom <= 0.0
+    ):
+        raise ValueError(
+            "foil_thickness_angstrom must be finite and strictly positive when set."
+        )
+    if config.foil_thickness_angstrom is not None and config.relrod_sigma_inv_angstrom is not None:
+        raise ValueError(
+            "foil_thickness_angstrom and relrod_sigma_inv_angstrom are mutually "
+            "exclusive finite-thickness models."
+        )
+    if (
+        not np.isfinite(config.min_relative_intensity)
+        or not 0.0 <= config.min_relative_intensity < 1.0
+    ):
+        raise ValueError("min_relative_intensity must lie in the interval [0, 1).")
+    if (
+        not np.isfinite(config.double_diffraction_coupling)
+        or not 0.0 < config.double_diffraction_coupling <= 1.0
+    ):
+        raise ValueError("double_diffraction_coupling must lie in the interval (0, 1].")
+
+
 @dataclass(frozen=True, slots=True)
 class KinematicSimulationConfig:
     """Configuration for vectorized kinematic zone-axis simulation.
@@ -106,55 +166,8 @@ class KinematicSimulationConfig:
     double_diffraction_coupling: float = 0.05
 
     def __post_init__(self) -> None:
-        if not np.isfinite(self.beam_energy_kev) or self.beam_energy_kev <= 0.0:
-            raise ValueError("beam_energy_kev must be finite and strictly positive.")
-        if (
-            not np.isfinite(self.camera_constant_mm_angstrom)
-            or self.camera_constant_mm_angstrom <= 0.0
-        ):
-            raise ValueError("camera_constant_mm_angstrom must be finite and strictly positive.")
-        if int(self.max_index) != self.max_index or self.max_index <= 0:
-            raise ValueError("max_index must be a strictly positive integer.")
-        if self.g_max_inv_angstrom is not None and (
-            not np.isfinite(self.g_max_inv_angstrom) or self.g_max_inv_angstrom <= 0.0
-        ):
-            raise ValueError("g_max_inv_angstrom must be finite and strictly positive when set.")
-        if (
-            not np.isfinite(self.max_excitation_error_inv_angstrom)
-            or self.max_excitation_error_inv_angstrom <= 0.0
-        ):
-            raise ValueError(
-                "max_excitation_error_inv_angstrom must be finite and strictly positive."
-            )
-        if self.intensity_model not in {"electron_atomic_number", "unit"}:
-            raise ValueError("intensity_model must be 'electron_atomic_number' or 'unit'.")
-        if self.relrod_sigma_inv_angstrom is not None and (
-            not np.isfinite(self.relrod_sigma_inv_angstrom) or self.relrod_sigma_inv_angstrom <= 0.0
-        ):
-            raise ValueError(
-                "relrod_sigma_inv_angstrom must be finite and strictly positive when set."
-            )
-        if self.foil_thickness_angstrom is not None and (
-            not np.isfinite(self.foil_thickness_angstrom) or self.foil_thickness_angstrom <= 0.0
-        ):
-            raise ValueError(
-                "foil_thickness_angstrom must be finite and strictly positive when set."
-            )
-        if self.foil_thickness_angstrom is not None and self.relrod_sigma_inv_angstrom is not None:
-            raise ValueError(
-                "foil_thickness_angstrom and relrod_sigma_inv_angstrom are mutually "
-                "exclusive finite-thickness models."
-            )
-        if (
-            not np.isfinite(self.min_relative_intensity)
-            or not 0.0 <= self.min_relative_intensity < 1.0
-        ):
-            raise ValueError("min_relative_intensity must lie in the interval [0, 1).")
-        if (
-            not np.isfinite(self.double_diffraction_coupling)
-            or not 0.0 < self.double_diffraction_coupling <= 1.0
-        ):
-            raise ValueError("double_diffraction_coupling must lie in the interval (0, 1].")
+        _require_simulation_optics(self)
+        _require_simulation_models(self)
 
     @property
     def wavelength_angstrom(self) -> float:
@@ -386,6 +399,59 @@ def _enumerate_hkl_cube(max_index: int) -> np.ndarray:
     return np.asarray(hkl[np.any(hkl != 0, axis=1)], dtype=np.int64)
 
 
+def _double_diffraction_flags(flags: np.ndarray | None, count: int) -> np.ndarray:
+    """One flag per spot, true where the spot is a double-diffraction product; all false if none."""
+
+    if flags is None:
+        return np.zeros(count, dtype=bool)
+    forbidden = np.ascontiguousarray(np.asarray(flags, dtype=bool))
+    if forbidden.shape != (count,):
+        raise ValueError("SpotTable.is_double_diffraction must have shape (N,).")
+    return forbidden
+
+
+def _double_diffraction_parents(
+    parents_in: np.ndarray | None, count: int, *, hkl: np.ndarray, forbidden: np.ndarray
+) -> np.ndarray:
+    """The two parent reflections of each spot (zeros if none); a product's parents sum to it."""
+
+    if parents_in is None:
+        return np.zeros((count, 2, 3), dtype=np.int64)
+    parents = np.ascontiguousarray(np.asarray(parents_in, dtype=np.int64))
+    if parents.shape != (count, 2, 3):
+        raise ValueError("SpotTable.double_diffraction_parents must have shape (N, 2, 3).")
+    if count and np.any(parents.sum(axis=1)[forbidden] != hkl[forbidden]):
+        raise ValueError(
+            "SpotTable.double_diffraction_parents must sum to the reflection they produce."
+        )
+    return parents
+
+
+def _require_finite_spots(
+    *,
+    g_crystal: np.ndarray,
+    detector_mm: np.ndarray,
+    d_spacing: np.ndarray,
+    intensity: np.ndarray,
+    amplitude: np.ndarray,
+    excitation: np.ndarray,
+) -> None:
+    """Every spot's position, spacing, intensity, amplitude and excitation error is physical."""
+
+    if np.any(~np.isfinite(g_crystal)) or np.any(~np.isfinite(detector_mm)):
+        raise ValueError("SpotTable coordinate arrays must be finite.")
+    if np.any(d_spacing <= 0.0) or np.any(~np.isfinite(d_spacing)):
+        raise ValueError("SpotTable.d_spacing_angstrom must be finite and positive.")
+    if np.any(intensity < 0.0) or np.any(~np.isfinite(intensity)):
+        raise ValueError("SpotTable.intensity must be finite and non-negative.")
+    if np.any(amplitude < 0.0) or np.any(~np.isfinite(amplitude)):
+        raise ValueError(
+            "SpotTable.structure_factor_amplitude must be finite and non-negative."
+        )
+    if np.any(~np.isfinite(excitation)):
+        raise ValueError("SpotTable.excitation_error_inv_angstrom must be finite.")
+
+
 @dataclass(frozen=True, slots=True)
 class SpotTable:
     """Struct-of-arrays result of a vectorized zone-axis simulation.
@@ -442,37 +508,19 @@ class SpotTable:
         amplitude = as_float_array(self.structure_factor_amplitude, shape=(count,))
         intensity = as_float_array(self.intensity, shape=(count,))
         excitation = as_float_array(self.excitation_error_inv_angstrom, shape=(count,))
-        if self.is_double_diffraction is None:
-            forbidden = np.zeros(count, dtype=bool)
-        else:
-            forbidden = np.ascontiguousarray(np.asarray(self.is_double_diffraction, dtype=bool))
-            if forbidden.shape != (count,):
-                raise ValueError("SpotTable.is_double_diffraction must have shape (N,).")
-        if self.double_diffraction_parents is None:
-            parents = np.zeros((count, 2, 3), dtype=np.int64)
-        else:
-            parents = np.ascontiguousarray(
-                np.asarray(self.double_diffraction_parents, dtype=np.int64)
-            )
-            if parents.shape != (count, 2, 3):
-                raise ValueError("SpotTable.double_diffraction_parents must have shape (N, 2, 3).")
-            if count and np.any(parents.sum(axis=1)[forbidden] != hkl[forbidden]):
-                raise ValueError(
-                    "SpotTable.double_diffraction_parents must sum to the reflection they produce."
-                )
+        forbidden = _double_diffraction_flags(self.is_double_diffraction, count)
+        parents = _double_diffraction_parents(
+            self.double_diffraction_parents, count, hkl=hkl, forbidden=forbidden
+        )
         if count:
-            if np.any(~np.isfinite(g_crystal)) or np.any(~np.isfinite(detector_mm)):
-                raise ValueError("SpotTable coordinate arrays must be finite.")
-            if np.any(d_spacing <= 0.0) or np.any(~np.isfinite(d_spacing)):
-                raise ValueError("SpotTable.d_spacing_angstrom must be finite and positive.")
-            if np.any(intensity < 0.0) or np.any(~np.isfinite(intensity)):
-                raise ValueError("SpotTable.intensity must be finite and non-negative.")
-            if np.any(amplitude < 0.0) or np.any(~np.isfinite(amplitude)):
-                raise ValueError(
-                    "SpotTable.structure_factor_amplitude must be finite and non-negative."
-                )
-            if np.any(~np.isfinite(excitation)):
-                raise ValueError("SpotTable.excitation_error_inv_angstrom must be finite.")
+            _require_finite_spots(
+                g_crystal=g_crystal,
+                detector_mm=detector_mm,
+                d_spacing=d_spacing,
+                intensity=intensity,
+                amplitude=amplitude,
+                excitation=excitation,
+            )
         for array in (
             basis,
             hkl,

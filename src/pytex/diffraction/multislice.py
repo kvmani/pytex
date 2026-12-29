@@ -1129,6 +1129,94 @@ class MultisliceExitWave:
         return " ".join(lines)
 
 
+def _multislice_grid(
+    snapshot: AtomicSnapshot, grid: MultisliceGrid | None, sampling_angstrom: float | None
+) -> MultisliceGrid:
+    """The grid given, or one over the cell's in-plane extent at the given sampling."""
+
+    if grid is None:
+        if sampling_angstrom is None:
+            raise ValueError("Give either a sampling or a grid.")
+        extent = (float(snapshot.cell[0, 0]), float(snapshot.cell[1, 1]))
+        grid = MultisliceGrid.from_sampling(extent, sampling_angstrom)
+    return grid
+
+
+def _configuration_count(
+    frozen_phonon_configurations: int,
+    frozen_phonon_sigma_angstrom: Mapping[str, float] | float | None,
+) -> tuple[int, bool]:
+    """How many configurations to average, and whether they are thermal (frozen-phonon) ones.
+
+    Without a displacement amplitude, or with a single configuration, one static one is run.
+    """
+
+    configurations = int(frozen_phonon_configurations)
+    if configurations < 1:
+        raise ValueError(f"At least one configuration is needed, got {configurations}.")
+    thermal = frozen_phonon_sigma_angstrom is not None and configurations > 1
+    if not thermal:
+        configurations = 1
+    return configurations, thermal
+
+
+def _exit_stops(
+    exit_depths_angstrom: Iterable[float] | None, edges: np.ndarray, num_slices: int
+) -> np.ndarray:
+    """The slice counts after which to keep the wave: the nearest slice edge to each depth."""
+
+    if exit_depths_angstrom is None:
+        return np.array([num_slices], dtype=np.int64)
+    wanted = np.asarray(list(exit_depths_angstrom), dtype=np.float64)
+    if wanted.size == 0 or np.any(wanted <= 0.0):
+        raise ValueError("Exit depths must be positive.")
+    stops: np.ndarray = np.unique(
+        np.clip(np.rint(np.interp(wanted, edges, np.arange(edges.size))), 1, num_slices)
+    ).astype(np.int64)
+    return stops
+
+
+def _propagate_through_slices(
+    sliced: SlicedPotential,
+    *,
+    out: np.ndarray,
+    stops: np.ndarray,
+    sigma: float,
+    aperture: np.ndarray,
+    propagator: np.ndarray,
+    step: int,
+    total_steps: int,
+) -> tuple[np.ndarray, int]:
+    """Run one configuration from a unit plane wave; keep the wave at each stop in ``out``.
+
+    A transmission function is computed once for each slice that repeats. Returns the mean
+    intensity at each stop and the progress counter after the last slice.
+    """
+
+    repeats = Counter(sliced.slice_keys)
+    cache: dict[int, np.ndarray] = {}
+    ny, nx = out.shape[1:]
+    psi = np.ones((ny, nx), dtype=np.complex128)
+    intensities = np.zeros(stops.size, dtype=np.float64)
+    stored = 0
+    for n in range(sliced.num_slices):
+        key = sliced.slice_keys[n]
+        t = cache.get(key)
+        if t is None:
+            t = _transmission(sliced.projected_potential(n), sigma, aperture)
+            if repeats[key] > 1:
+                cache[key] = t
+        psi = scipy.fft.ifft2(scipy.fft.fft2(psi * t, workers=-1) * propagator, workers=-1)
+        step += 1
+        if step % max(1, total_steps // 50) == 0:
+            report(step / total_steps, stage="Propagating the wave through the slices")
+        if stored < stops.size and n + 1 == stops[stored]:
+            out[stored] = psi
+            intensities[stored] = float(np.mean(np.abs(psi) ** 2))
+            stored += 1
+    return intensities, step
+
+
 def multislice(
     snapshot: AtomicSnapshot,
     energy_kev: float,
@@ -1202,31 +1290,16 @@ def multislice(
 
     if not energy_kev > 0.0:
         raise ValueError(f"The beam energy must be positive, got {energy_kev}.")
-    if grid is None:
-        if sampling_angstrom is None:
-            raise ValueError("Give either a sampling or a grid.")
-        extent = (float(snapshot.cell[0, 0]), float(snapshot.cell[1, 1]))
-        grid = MultisliceGrid.from_sampling(extent, sampling_angstrom)
-    configurations = int(frozen_phonon_configurations)
-    if configurations < 1:
-        raise ValueError(f"At least one configuration is needed, got {configurations}.")
-    thermal = frozen_phonon_sigma_angstrom is not None and configurations > 1
-    if not thermal:
-        configurations = 1
+    grid = _multislice_grid(snapshot, grid, sampling_angstrom)
+    configurations, thermal = _configuration_count(
+        frozen_phonon_configurations, frozen_phonon_sigma_angstrom
+    )
 
     base = SlicedPotential.from_snapshot(
         snapshot, grid, slice_thickness_angstrom, parametrization, debye_waller_sigma_angstrom
     )
     edges = base.slice_edges_angstrom
-    if exit_depths_angstrom is None:
-        stops = np.array([base.num_slices], dtype=np.int64)
-    else:
-        wanted = np.asarray(list(exit_depths_angstrom), dtype=np.float64)
-        if wanted.size == 0 or np.any(wanted <= 0.0):
-            raise ValueError("Exit depths must be positive.")
-        stops = np.unique(
-            np.clip(np.rint(np.interp(wanted, edges, np.arange(edges.size))), 1, base.num_slices)
-        ).astype(np.int64)
+    stops = _exit_stops(exit_depths_angstrom, edges, base.num_slices)
 
     sigma = relativistic_interaction_parameter_inv_v_angstrom(energy_kev)
     aperture = antialias_aperture(grid)
@@ -1252,27 +1325,17 @@ def multislice(
                 debye_waller_sigma_angstrom,
             )
             unique = max(unique, sliced.unique_slice_count)
-        repeats = Counter(sliced.slice_keys)
-        cache: dict[int, np.ndarray] = {}
-        psi = np.ones((ny, nx), dtype=np.complex128)
-        stored = 0
-        for n in range(sliced.num_slices):
-            key = sliced.slice_keys[n]
-            t = cache.get(key)
-            if t is None:
-                t = _transmission(sliced.projected_potential(n), sigma, aperture)
-                if repeats[key] > 1:
-                    cache[key] = t
-            psi = scipy.fft.ifft2(
-                scipy.fft.fft2(psi * t, workers=-1) * propagator, workers=-1
-            )
-            step += 1
-            if step % max(1, total_steps // 50) == 0:
-                report(step / total_steps, stage="Propagating the wave through the slices")
-            if stored < stops.size and n + 1 == stops[stored]:
-                waves[configuration, stored] = psi
-                retained[stored] += float(np.mean(np.abs(psi) ** 2)) / configurations
-                stored += 1
+        intensities, step = _propagate_through_slices(
+            sliced,
+            out=waves[configuration],
+            stops=stops,
+            sigma=sigma,
+            aperture=aperture,
+            propagator=propagator,
+            step=step,
+            total_steps=total_steps,
+        )
+        retained += intensities / configurations
 
     return MultisliceExitWave(
         waves=waves,

@@ -21,6 +21,34 @@ INTENSITY_UNITS = ("counts", "counts_per_second", "arbitrary")
 IntensityUnit = Literal["counts", "counts_per_second", "arbitrary"]
 
 
+def _require_measured_profile(axis: np.ndarray, intensity: np.ndarray) -> None:
+    """Two or more aligned points, increasing in angle, non-negative and not all zero."""
+
+    if axis.size < 2:
+        raise ValueError("A measured powder pattern needs at least two data points.")
+    if axis.shape != intensity.shape:
+        raise ValueError("Measured powder-pattern axis and intensity arrays must align.")
+    if np.any(~np.isfinite(axis)) or np.any(np.diff(axis) <= 0.0):
+        raise ValueError("Measured 2*theta values must be finite and strictly increasing.")
+    if np.any(~np.isfinite(intensity)) or np.any(intensity < 0.0):
+        raise ValueError("Measured intensities must be finite and non-negative.")
+    if not np.any(intensity > 0.0):
+        raise ValueError("A measured powder pattern cannot contain only zero intensity.")
+
+
+def _measured_uncertainty(uncertainty: np.ndarray | None, axis: np.ndarray) -> np.ndarray | None:
+    """The standard uncertainties as an array aligned with the points, positive; or none."""
+
+    if uncertainty is None:
+        return None
+    uncertainty = as_float_array(uncertainty, shape=(None,))
+    if uncertainty.shape != axis.shape:
+        raise ValueError("Standard uncertainties must align with measured intensities.")
+    if np.any(~np.isfinite(uncertainty)) or np.any(uncertainty <= 0.0):
+        raise ValueError("Standard uncertainties must be finite and strictly positive.")
+    return uncertainty
+
+
 @dataclass(frozen=True, slots=True)
 class MeasuredPowderPattern:
     """A measured one-dimensional powder diffractogram.
@@ -47,29 +75,14 @@ class MeasuredPowderPattern:
         intensity = as_float_array(self.intensity, shape=(None,))
         if not self.name.strip():
             raise ValueError("MeasuredPowderPattern.name must be non-empty.")
-        if axis.size < 2:
-            raise ValueError("A measured powder pattern needs at least two data points.")
-        if axis.shape != intensity.shape:
-            raise ValueError("Measured powder-pattern axis and intensity arrays must align.")
-        if np.any(~np.isfinite(axis)) or np.any(np.diff(axis) <= 0.0):
-            raise ValueError("Measured 2*theta values must be finite and strictly increasing.")
-        if np.any(~np.isfinite(intensity)) or np.any(intensity < 0.0):
-            raise ValueError("Measured intensities must be finite and non-negative.")
-        if not np.any(intensity > 0.0):
-            raise ValueError("A measured powder pattern cannot contain only zero intensity.")
+        _require_measured_profile(axis, intensity)
         if self.intensity_unit not in INTENSITY_UNITS:
             raise ValueError(
                 "MeasuredPowderPattern.intensity_unit must be one of "
                 + ", ".join(INTENSITY_UNITS)
                 + "."
             )
-        uncertainty = self.standard_uncertainty
-        if uncertainty is not None:
-            uncertainty = as_float_array(uncertainty, shape=(None,))
-            if uncertainty.shape != axis.shape:
-                raise ValueError("Standard uncertainties must align with measured intensities.")
-            if np.any(~np.isfinite(uncertainty)) or np.any(uncertainty <= 0.0):
-                raise ValueError("Standard uncertainties must be finite and strictly positive.")
+        uncertainty = _measured_uncertainty(self.standard_uncertainty, axis)
         object.__setattr__(self, "two_theta_deg", axis)
         object.__setattr__(self, "intensity", intensity)
         object.__setattr__(self, "standard_uncertainty", uncertainty)
@@ -111,6 +124,43 @@ class MeasuredPowderPattern:
         )
 
 
+def _require_comparison_profiles(arrays: tuple[np.ndarray, ...]) -> None:
+    """Angle, observed, calculated and residual: aligned, finite, increasing; residual = o - c."""
+
+    if arrays[0].size < 2 or len({array.shape for array in arrays}) != 1:
+        raise ValueError("Powder-pattern comparison arrays must align and contain two points.")
+    if np.any(~np.isfinite(np.concatenate(arrays))):
+        raise ValueError("Powder-pattern comparison arrays must be finite.")
+    if np.any(np.diff(arrays[0]) <= 0.0):
+        raise ValueError("Powder-pattern comparison angles must be strictly increasing.")
+    if np.any(arrays[1] < 0.0):
+        raise ValueError("Observed powder-pattern intensities must be non-negative.")
+    if not np.allclose(arrays[3], arrays[1] - arrays[2], rtol=1e-12, atol=1e-12):
+        raise ValueError("Residual intensity must equal observed minus calculated intensity.")
+
+
+def _require_comparison_statistics(comparison: PowderPatternComparison) -> None:
+    """Scale, background, R factors and correlation are finite and in range; weights known."""
+
+    for name in (
+        "scale_factor",
+        "background_offset",
+        "profile_r_factor",
+        "weighted_profile_r_factor",
+        "correlation_coefficient",
+    ):
+        if not np.isfinite(getattr(comparison, name)):
+            raise ValueError(f"PowderPatternComparison.{name} must be finite.")
+    if comparison.scale_factor < 0.0:
+        raise ValueError("PowderPatternComparison.scale_factor must be non-negative.")
+    if comparison.profile_r_factor < 0.0 or comparison.weighted_profile_r_factor < 0.0:
+        raise ValueError("Powder-pattern profile R factors must be non-negative.")
+    if not -1.0 <= comparison.correlation_coefficient <= 1.0:
+        raise ValueError("Correlation coefficient must lie in [-1, 1].")
+    if comparison.weight_model not in {"unit", "inverse_variance"}:
+        raise ValueError("Powder-pattern comparison weight model is not recognized.")
+
+
 @dataclass(frozen=True, slots=True)
 class PowderPatternComparison:
     """An explainable measured-versus-simulated whole-profile comparison."""
@@ -139,33 +189,8 @@ class PowderPatternComparison:
                 self.residual_intensity,
             )
         )
-        if arrays[0].size < 2 or len({array.shape for array in arrays}) != 1:
-            raise ValueError("Powder-pattern comparison arrays must align and contain two points.")
-        if np.any(~np.isfinite(np.concatenate(arrays))):
-            raise ValueError("Powder-pattern comparison arrays must be finite.")
-        if np.any(np.diff(arrays[0]) <= 0.0):
-            raise ValueError("Powder-pattern comparison angles must be strictly increasing.")
-        if np.any(arrays[1] < 0.0):
-            raise ValueError("Observed powder-pattern intensities must be non-negative.")
-        if not np.allclose(arrays[3], arrays[1] - arrays[2], rtol=1e-12, atol=1e-12):
-            raise ValueError("Residual intensity must equal observed minus calculated intensity.")
-        for name in (
-            "scale_factor",
-            "background_offset",
-            "profile_r_factor",
-            "weighted_profile_r_factor",
-            "correlation_coefficient",
-        ):
-            if not np.isfinite(getattr(self, name)):
-                raise ValueError(f"PowderPatternComparison.{name} must be finite.")
-        if self.scale_factor < 0.0:
-            raise ValueError("PowderPatternComparison.scale_factor must be non-negative.")
-        if self.profile_r_factor < 0.0 or self.weighted_profile_r_factor < 0.0:
-            raise ValueError("Powder-pattern profile R factors must be non-negative.")
-        if not -1.0 <= self.correlation_coefficient <= 1.0:
-            raise ValueError("Correlation coefficient must lie in [-1, 1].")
-        if self.weight_model not in {"unit", "inverse_variance"}:
-            raise ValueError("Powder-pattern comparison weight model is not recognized.")
+        _require_comparison_profiles(arrays)
+        _require_comparison_statistics(self)
         object.__setattr__(self, "two_theta_deg", arrays[0])
         object.__setattr__(self, "observed_intensity", arrays[1])
         object.__setattr__(self, "calculated_intensity", arrays[2])

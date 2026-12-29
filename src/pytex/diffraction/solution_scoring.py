@@ -416,6 +416,106 @@ def _angle_between(first: np.ndarray, second: np.ndarray) -> float:
     return float(math.degrees(math.acos(float(np.clip(cosine, -1.0, 1.0)))))
 
 
+def _scoring_vectors(measured_g: Any, *, max_pairs: int) -> np.ndarray:
+    """The measured in-plane g vectors as an ``(n, 2)`` array, after checking the pair budget."""
+
+    if max_pairs <= 0:
+        raise ValueError("max_pairs must be strictly positive.")
+    vectors = np.asarray(measured_g, dtype=float)
+    if vectors.ndim != 2 or vectors.shape[1] != 2:
+        raise ValueError("measured_g must be an (n, 2) array of in-plane g vectors.")
+    return vectors
+
+
+def _require_solved_spots_measured(solved: list[Any], measured_count: int) -> None:
+    """Every solved spot refers to one of the measured spots."""
+
+    for spot in solved:
+        if not 0 <= int(spot.measured_index) < measured_count:
+            raise ValueError(
+                f"Solved spot {spot.measured_index} lies outside the {measured_count} measured "
+                "spots supplied."
+            )
+
+
+def _spot_deviations(
+    solved: list[Any], vectors: np.ndarray
+) -> tuple[list[SpotDeviation], list[np.ndarray], list[np.ndarray]]:
+    """Measured against calculated spacing for every solved spot with two non-zero vectors.
+
+    Returns the deviations and, in the same order, the measured and calculated vectors.
+    """
+
+    spot_deviations: list[SpotDeviation] = []
+    measured_vectors: list[np.ndarray] = []
+    calculated_vectors: list[np.ndarray] = []
+    for spot in solved:
+        index = int(spot.measured_index)
+        measured = vectors[index]
+        calculated = np.asarray(spot.predicted_g_inv_angstrom, dtype=float).reshape(2)
+        indices = tuple(int(value) for value in np.asarray(spot.hkl, dtype=int).reshape(3))
+        measured_length = float(np.linalg.norm(measured))
+        calculated_length = float(np.linalg.norm(calculated))
+        if measured_length <= 0.0 or calculated_length <= 0.0:
+            continue
+        measured_vectors.append(measured)
+        calculated_vectors.append(calculated)
+        spot_deviations.append(
+            SpotDeviation(
+                spot=index + 1,
+                hkl=(indices[0], indices[1], indices[2]),
+                label=str(spot.label),
+                d_measured_angstrom=1.0 / measured_length,
+                d_calculated_angstrom=1.0 / calculated_length,
+            )
+        )
+    return spot_deviations, measured_vectors, calculated_vectors
+
+
+def _angle_deviations(
+    spot_deviations: list[SpotDeviation],
+    measured_vectors: list[np.ndarray],
+    calculated_vectors: list[np.ndarray],
+    *,
+    max_pairs: int,
+) -> list[AngleDeviation]:
+    """Measured against calculated interplanar angle for up to ``max_pairs`` pairs of spots.
+
+    Shortest vectors first: their directions are the best determined, and a pair of long vectors
+    adds an angle that is largely implied by pairs already counted.
+    """
+
+    angle_deviations: list[AngleDeviation] = []
+    if len(measured_vectors) < 2:
+        return angle_deviations
+    order = sorted(
+        range(len(measured_vectors)), key=lambda index: np.linalg.norm(measured_vectors[index])
+    )
+    for position, first in enumerate(order):
+        for second in order[position + 1 :]:
+            if len(angle_deviations) >= max_pairs:
+                break
+            measured_angle = _angle_between(measured_vectors[first], measured_vectors[second])
+            calculated_angle = _angle_between(
+                calculated_vectors[first], calculated_vectors[second]
+            )
+            if not (math.isfinite(measured_angle) and math.isfinite(calculated_angle)):
+                continue
+            angle_deviations.append(
+                AngleDeviation(
+                    first_spot=spot_deviations[first].spot,
+                    second_spot=spot_deviations[second].spot,
+                    first_label=spot_deviations[first].label,
+                    second_label=spot_deviations[second].label,
+                    measured_deg=measured_angle,
+                    calculated_deg=calculated_angle,
+                )
+            )
+        if len(angle_deviations) >= max_pairs:
+            break
+    return angle_deviations
+
+
 def score_solution(
     solution: Any,
     measured_g: Any,
@@ -480,76 +580,13 @@ def score_solution(
     """
 
     policy = weights if weights is not None else ScoringWeights()
-    if max_pairs <= 0:
-        raise ValueError("max_pairs must be strictly positive.")
-    vectors = np.asarray(measured_g, dtype=float)
-    if vectors.ndim != 2 or vectors.shape[1] != 2:
-        raise ValueError("measured_g must be an (n, 2) array of in-plane g vectors.")
-
+    vectors = _scoring_vectors(measured_g, max_pairs=max_pairs)
     solved = list(solution.solved_spots)
-    for spot in solved:
-        if not 0 <= int(spot.measured_index) < vectors.shape[0]:
-            raise ValueError(
-                f"Solved spot {spot.measured_index} lies outside the {vectors.shape[0]} measured "
-                "spots supplied."
-            )
-
-    spot_deviations: list[SpotDeviation] = []
-    measured_vectors: list[np.ndarray] = []
-    calculated_vectors: list[np.ndarray] = []
-    for spot in solved:
-        index = int(spot.measured_index)
-        measured = vectors[index]
-        calculated = np.asarray(spot.predicted_g_inv_angstrom, dtype=float).reshape(2)
-        indices = tuple(int(value) for value in np.asarray(spot.hkl, dtype=int).reshape(3))
-        measured_length = float(np.linalg.norm(measured))
-        calculated_length = float(np.linalg.norm(calculated))
-        if measured_length <= 0.0 or calculated_length <= 0.0:
-            continue
-        measured_vectors.append(measured)
-        calculated_vectors.append(calculated)
-        spot_deviations.append(
-            SpotDeviation(
-                spot=index + 1,
-                hkl=(indices[0], indices[1], indices[2]),
-                label=str(spot.label),
-                d_measured_angstrom=1.0 / measured_length,
-                d_calculated_angstrom=1.0 / calculated_length,
-            )
-        )
-
-    angle_deviations: list[AngleDeviation] = []
-    if len(measured_vectors) >= 2:
-        # Shortest vectors first: their directions are the best determined, and a
-        # pair of long vectors adds an angle that is largely implied by pairs
-        # already counted.
-        order = sorted(
-            range(len(measured_vectors)), key=lambda index: np.linalg.norm(measured_vectors[index])
-        )
-        for position, first in enumerate(order):
-            for second in order[position + 1 :]:
-                if len(angle_deviations) >= max_pairs:
-                    break
-                measured_angle = _angle_between(
-                    measured_vectors[first], measured_vectors[second]
-                )
-                calculated_angle = _angle_between(
-                    calculated_vectors[first], calculated_vectors[second]
-                )
-                if not (math.isfinite(measured_angle) and math.isfinite(calculated_angle)):
-                    continue
-                angle_deviations.append(
-                    AngleDeviation(
-                        first_spot=spot_deviations[first].spot,
-                        second_spot=spot_deviations[second].spot,
-                        first_label=spot_deviations[first].label,
-                        second_label=spot_deviations[second].label,
-                        measured_deg=measured_angle,
-                        calculated_deg=calculated_angle,
-                    )
-                )
-            if len(angle_deviations) >= max_pairs:
-                break
+    _require_solved_spots_measured(solved, vectors.shape[0])
+    spot_deviations, measured_vectors, calculated_vectors = _spot_deviations(solved, vectors)
+    angle_deviations = _angle_deviations(
+        spot_deviations, measured_vectors, calculated_vectors, max_pairs=max_pairs
+    )
 
     return SolutionScore(
         spot_deviations=tuple(spot_deviations),

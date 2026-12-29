@@ -192,6 +192,51 @@ def project_great_circle_trace(
     return projected
 
 
+def _meridian_line(azimuth_deg: float, *, method: str, samples: int) -> np.ndarray:
+    """The projected meridian (great circle through the pole) at one azimuth."""
+
+    direction = spherical_angles_to_directions(90.0, azimuth_deg).reshape(3)
+    normal = np.cross(direction, np.array([0.0, 0.0, 1.0], dtype=np.float64))
+    return project_great_circle_trace(normal, method=method, samples=samples)
+
+
+def _parallel_line(polar_deg: float, *, method: str, samples: int) -> np.ndarray:
+    """The projected parallel (small circle about the pole) at one polar angle, read-only."""
+
+    circle = project_directions(
+        sample_small_circle(float(polar_deg), samples=samples),
+        method=method,
+        antipodal=False,
+    )
+    circle = np.ascontiguousarray(circle, dtype=np.float64)
+    circle.setflags(write=False)
+    return circle
+
+
+def _minor_lines(
+    minor_step_deg: float, major_step_deg: float, *, method: str, samples: int
+) -> list[np.ndarray]:
+    """Meridians and parallels at the minor step, skipping those the major grid already draws."""
+
+    minor_lines: list[np.ndarray] = []
+    minor_meridians = np.arange(0.0, 180.0, minor_step_deg, dtype=np.float64)
+    minor_parallels = np.arange(
+        minor_step_deg,
+        90.0,
+        minor_step_deg,
+        dtype=np.float64,
+    )
+    for azimuth_deg in minor_meridians:
+        if np.isclose(np.mod(float(azimuth_deg), major_step_deg), 0.0, atol=1e-8):
+            continue
+        minor_lines.append(_meridian_line(float(azimuth_deg), method=method, samples=samples))
+    for polar_deg in minor_parallels:
+        if np.isclose(np.mod(float(polar_deg), major_step_deg), 0.0, atol=1e-8):
+            continue
+        minor_lines.append(_parallel_line(float(polar_deg), method=method, samples=samples))
+    return minor_lines
+
+
 def generate_stereonet_grid(
     *,
     method: str = "stereographic",
@@ -232,21 +277,6 @@ def generate_stereonet_grid(
     major_lines: list[np.ndarray] = []
     minor_lines: list[np.ndarray] = []
 
-    def _meridian_line(azimuth_deg: float) -> np.ndarray:
-        direction = spherical_angles_to_directions(90.0, azimuth_deg).reshape(3)
-        normal = np.cross(direction, np.array([0.0, 0.0, 1.0], dtype=np.float64))
-        return project_great_circle_trace(normal, method=method, samples=samples)
-
-    def _parallel_line(polar_deg: float) -> np.ndarray:
-        circle = project_directions(
-            sample_small_circle(float(polar_deg), samples=samples),
-            method=method,
-            antipodal=False,
-        )
-        circle = np.ascontiguousarray(circle, dtype=np.float64)
-        circle.setflags(write=False)
-        return circle
-
     major_meridians = np.arange(0.0, 180.0, float(major_step_deg), dtype=np.float64)
     major_parallels = np.arange(
         float(major_step_deg),
@@ -255,26 +285,14 @@ def generate_stereonet_grid(
         dtype=np.float64,
     )
     for azimuth_deg in major_meridians:
-        major_lines.append(_meridian_line(float(azimuth_deg)))
+        major_lines.append(_meridian_line(float(azimuth_deg), method=method, samples=samples))
     for polar_deg in major_parallels:
-        major_lines.append(_parallel_line(float(polar_deg)))
+        major_lines.append(_parallel_line(float(polar_deg), method=method, samples=samples))
 
     if minor_step_deg is not None and not np.isclose(minor_step_deg, major_step_deg):
-        minor_meridians = np.arange(0.0, 180.0, float(minor_step_deg), dtype=np.float64)
-        minor_parallels = np.arange(
-            float(minor_step_deg),
-            90.0,
-            float(minor_step_deg),
-            dtype=np.float64,
+        minor_lines = _minor_lines(
+            float(minor_step_deg), float(major_step_deg), method=method, samples=samples
         )
-        for azimuth_deg in minor_meridians:
-            if np.isclose(np.mod(float(azimuth_deg), float(major_step_deg)), 0.0, atol=1e-8):
-                continue
-            minor_lines.append(_meridian_line(float(azimuth_deg)))
-        for polar_deg in minor_parallels:
-            if np.isclose(np.mod(float(polar_deg), float(major_step_deg)), 0.0, atol=1e-8):
-                continue
-            minor_lines.append(_parallel_line(float(polar_deg)))
 
     return StereonetGrid(
         method=method,

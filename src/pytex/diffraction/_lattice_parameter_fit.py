@@ -7,6 +7,8 @@ its public names.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 import numpy as np
 
 from pytex.core.lattice import Phase
@@ -24,7 +26,195 @@ from pytex.diffraction._lattice_parameter_result import (
     LatticeParameterResult,
     _propagate_cell_uncertainty,
 )
-from pytex.diffraction.xrd_indexing import PeakIndexing
+from pytex.diffraction.xrd import RadiationSpec
+from pytex.diffraction.xrd_indexing import IndexedReflection, PeakIndexing
+
+
+@dataclass(frozen=True)
+class _CellFit:
+    """A solved cell before conversion: free parameters of the reciprocal tensor and their fit."""
+
+    parameters: np.ndarray
+    covariance: np.ndarray
+    drift: float
+    drift_uncertainty: float
+    extrapolation: ExtrapolationFunction
+    residual_sin_squared: np.ndarray
+    reduced_chi_squared: float
+    count: int
+    correlation: np.ndarray | None = None
+    correlation_names: tuple[str, ...] = ()
+
+
+def _lattice_radiation(
+    indexing: PeakIndexing, *, method: LatticeMethod, extrapolation: ExtrapolationFunction
+) -> RadiationSpec:
+    """The indexing's radiation, once the method and the extrapolation are known to be solvable."""
+
+    if method not in {"cohen", "average"}:
+        raise ValueError(
+            "determine_lattice_parameters handles 'cohen' and 'average'; for 'le_bail' call "
+            "determine_lattice_parameters_le_bail, which needs the measured profile."
+        )
+    if extrapolation not in EXTRAPOLATION_FUNCTIONS:
+        raise ValueError(
+            f"determine_lattice_parameters requires extrapolation in {EXTRAPOLATION_FUNCTIONS}."
+        )
+    if indexing.radiation is None:
+        raise ValueError("determine_lattice_parameters needs the indexing to carry a radiation.")
+    return indexing.radiation
+
+
+def _surviving_reflections(
+    indexing: PeakIndexing, minimum_two_theta_deg: float | None
+) -> list[IndexedReflection]:
+    """The indexed reflections at or above the angular cut; at least one must survive."""
+
+    reflections = list(indexing.reflections)
+    if minimum_two_theta_deg is not None:
+        reflections = [
+            item
+            for item in reflections
+            if item.peak.two_theta_deg >= float(minimum_two_theta_deg)
+        ]
+    if not reflections:
+        raise ValueError(
+            "No indexed reflection survives the angular restriction, so there is nothing to "
+            "determine a cell from."
+        )
+    return reflections
+
+
+def _average_cell(
+    indices: np.ndarray,
+    constraint: np.ndarray,
+    observed: np.ndarray,
+    sigma: np.ndarray,
+    *,
+    wavelength: float,
+    names: tuple[str, ...],
+    system: str,
+) -> _CellFit:
+    """One parameter per reflection, then their mean: defined only when the cell has one."""
+
+    if len(names) != 1:
+        raise ValueError(
+            f"The 'average' method is defined only for a cubic cell. The {system} system "
+            f"has {len(names)} free cell parameters, and a single reflection cannot "
+            "determine more than one, so a lattice parameter per reflection does not exist. "
+            "Use method='cohen'."
+        )
+    # One reflection, one parameter: solve each independently, then average.
+    rows = _quadratic_rows(indices) @ constraint
+    per_reflection = observed / (0.25 * wavelength**2 * rows[:, 0])
+    parameters = np.array([float(np.mean(per_reflection))])
+    count = per_reflection.size
+    spread = float(np.std(per_reflection, ddof=1)) if count > 1 else 0.0
+    standard_error = spread / np.sqrt(count) if count > 1 else float("inf")
+    calculated = 0.25 * wavelength**2 * rows[:, 0] * parameters[0]
+    residual_sin_squared = observed - calculated
+    return _CellFit(
+        parameters=parameters,
+        covariance=np.array([[standard_error**2]]),
+        drift=0.0,
+        drift_uncertainty=0.0,
+        extrapolation="none",
+        residual_sin_squared=residual_sin_squared,
+        reduced_chi_squared=(
+            float(np.sum(np.square(residual_sin_squared / sigma)) / max(count - 1, 1))
+            if count > 1
+            else float("nan")
+        ),
+        count=count,
+    )
+
+
+def _parameter_correlation(full_covariance: np.ndarray) -> np.ndarray:
+    """The correlation matrix of the fitted parameters, with undefined entries set to zero.
+
+    The correlation, not only the variances: a cell parameter strongly correlated with D is one
+    the scan cannot separate from the systematic error, which the per-parameter uncertainty
+    states only implicitly.
+    """
+
+    scale = np.sqrt(np.maximum(np.diag(full_covariance), 0.0))
+    with np.errstate(divide="ignore", invalid="ignore"):
+        correlation = full_covariance / np.outer(scale, scale)
+    correlation = np.where(np.isfinite(correlation), correlation, 0.0)
+    np.fill_diagonal(correlation, 1.0)
+    clipped: np.ndarray = np.clip(correlation, -1.0, 1.0)
+    return clipped
+
+
+def _cohen_cell(
+    indices: np.ndarray,
+    constraint: np.ndarray,
+    observed: np.ndarray,
+    sigma: np.ndarray,
+    *,
+    angles: np.ndarray,
+    wavelength: float,
+    names: tuple[str, ...],
+    system: str,
+    extrapolation: ExtrapolationFunction,
+) -> _CellFit:
+    """Cohen's weighted least squares, with a drift column D when an extrapolation is used."""
+
+    design = 0.25 * wavelength**2 * (_quadratic_rows(indices) @ constraint)
+    if extrapolation != "none":
+        drift_column = observed * extrapolation_values(angles, function=extrapolation)
+        design = np.column_stack([design, drift_column])
+    free = design.shape[1]
+    if angles.size < free:
+        raise ValueError(
+            f"A {system} determination with the '{extrapolation}' term needs at least "
+            f"{free} indexed reflections and was given {angles.size}."
+        )
+    weights = 1.0 / sigma
+    weighted_design = design * weights[:, None]
+    weighted_observed = observed * weights
+    solution, *_ = np.linalg.lstsq(weighted_design, weighted_observed, rcond=None)
+    residual_sin_squared = observed - design @ solution
+    degrees_of_freedom = max(angles.size - free, 1)
+    reduced_chi_squared = float(
+        np.sum(np.square(residual_sin_squared / sigma)) / degrees_of_freedom
+    )
+    normal = weighted_design.T @ weighted_design
+    try:
+        full_covariance = np.linalg.inv(normal) * reduced_chi_squared
+    except np.linalg.LinAlgError as error:  # pragma: no cover - singular designs
+        raise ValueError(
+            "The least-squares design matrix is singular: the indexed reflections do not "
+            "determine every free cell parameter. This happens when, for example, no "
+            "reflection with a non-zero l index was indexed in a hexagonal pattern."
+        ) from error
+    correlation = _parameter_correlation(full_covariance)
+    correlation_names = tuple(names) + (("D",) if extrapolation != "none" else ())
+    if extrapolation != "none":
+        return _CellFit(
+            parameters=solution[:-1],
+            covariance=full_covariance[:-1, :-1],
+            drift=float(solution[-1]),
+            drift_uncertainty=float(np.sqrt(max(full_covariance[-1, -1], 0.0))),
+            extrapolation=extrapolation,
+            residual_sin_squared=residual_sin_squared,
+            reduced_chi_squared=reduced_chi_squared,
+            count=int(angles.size),
+            correlation=correlation,
+            correlation_names=correlation_names,
+        )
+    return _CellFit(
+        parameters=solution,
+        covariance=full_covariance,
+        drift=0.0,
+        drift_uncertainty=0.0,
+        extrapolation=extrapolation,
+        residual_sin_squared=residual_sin_squared,
+        reduced_chi_squared=reduced_chi_squared,
+        count=int(angles.size),
+        correlation=correlation,
+        correlation_names=correlation_names,
+    )
 
 
 def determine_lattice_parameters(
@@ -133,34 +323,12 @@ def determine_lattice_parameters(
     and the two answers should agree.
     """
 
-    if method not in {"cohen", "average"}:
-        raise ValueError(
-            "determine_lattice_parameters handles 'cohen' and 'average'; for 'le_bail' call "
-            "determine_lattice_parameters_le_bail, which needs the measured profile."
-        )
-    if extrapolation not in EXTRAPOLATION_FUNCTIONS:
-        raise ValueError(
-            f"determine_lattice_parameters requires extrapolation in {EXTRAPOLATION_FUNCTIONS}."
-        )
-    if indexing.radiation is None:
-        raise ValueError("determine_lattice_parameters needs the indexing to carry a radiation.")
-
-    reflections = list(indexing.reflections)
-    if minimum_two_theta_deg is not None:
-        reflections = [
-            item
-            for item in reflections
-            if item.peak.two_theta_deg >= float(minimum_two_theta_deg)
-        ]
-    if not reflections:
-        raise ValueError(
-            "No indexed reflection survives the angular restriction, so there is nothing to "
-            "determine a cell from."
-        )
+    radiation = _lattice_radiation(indexing, method=method, extrapolation=extrapolation)
+    reflections = _surviving_reflections(indexing, minimum_two_theta_deg)
 
     system = crystal_system_of(phase)
     names, constraint = _constraint_matrix(system)
-    wavelength = float(indexing.radiation.wavelength_angstrom)
+    wavelength = float(radiation.wavelength_angstrom)
 
     angles = np.array([item.peak.two_theta_deg for item in reflections], dtype=np.float64)
     uncertainties = np.array(
@@ -177,85 +345,25 @@ def determine_lattice_parameters(
     sigma = 0.5 * np.abs(np.sin(2.0 * theta)) * np.deg2rad(uncertainties)
     sigma = np.maximum(sigma, 1.0e-12)
 
-    correlation: np.ndarray | None = None
-    correlation_names: tuple[str, ...] = ()
     if method == "average":
-        if len(names) != 1:
-            raise ValueError(
-                f"The 'average' method is defined only for a cubic cell. The {system} system "
-                f"has {len(names)} free cell parameters, and a single reflection cannot "
-                "determine more than one, so a lattice parameter per reflection does not exist. "
-                "Use method='cohen'."
-            )
-        # One reflection, one parameter: solve each independently, then average.
-        rows = _quadratic_rows(indices) @ constraint
-        per_reflection = observed / (0.25 * wavelength**2 * rows[:, 0])
-        parameters = np.array([float(np.mean(per_reflection))])
-        count = per_reflection.size
-        spread = float(np.std(per_reflection, ddof=1)) if count > 1 else 0.0
-        standard_error = spread / np.sqrt(count) if count > 1 else float("inf")
-        covariance = np.array([[standard_error**2]])
-        drift = 0.0
-        drift_uncertainty = 0.0
-        used_extrapolation: ExtrapolationFunction = "none"
-        calculated = 0.25 * wavelength**2 * rows[:, 0] * parameters[0]
-        residual_sin_squared = observed - calculated
-        reduced_chi_squared = (
-            float(np.sum(np.square(residual_sin_squared / sigma)) / max(count - 1, 1))
-            if count > 1
-            else float("nan")
+        fit = _average_cell(
+            indices, constraint, observed, sigma, wavelength=wavelength, names=names, system=system
         )
     else:
-        design = 0.25 * wavelength**2 * (_quadratic_rows(indices) @ constraint)
-        used_extrapolation = extrapolation
-        if extrapolation != "none":
-            drift_column = observed * extrapolation_values(angles, function=extrapolation)
-            design = np.column_stack([design, drift_column])
-        free = design.shape[1]
-        if angles.size < free:
-            raise ValueError(
-                f"A {system} determination with the '{extrapolation}' term needs at least "
-                f"{free} indexed reflections and was given {angles.size}."
-            )
-        weights = 1.0 / sigma
-        weighted_design = design * weights[:, None]
-        weighted_observed = observed * weights
-        solution, *_ = np.linalg.lstsq(weighted_design, weighted_observed, rcond=None)
-        residual_sin_squared = observed - design @ solution
-        degrees_of_freedom = max(angles.size - free, 1)
-        reduced_chi_squared = float(
-            np.sum(np.square(residual_sin_squared / sigma)) / degrees_of_freedom
+        fit = _cohen_cell(
+            indices,
+            constraint,
+            observed,
+            sigma,
+            angles=angles,
+            wavelength=wavelength,
+            names=names,
+            system=system,
+            extrapolation=extrapolation,
         )
-        normal = weighted_design.T @ weighted_design
-        try:
-            full_covariance = np.linalg.inv(normal) * reduced_chi_squared
-        except np.linalg.LinAlgError as error:  # pragma: no cover - singular designs
-            raise ValueError(
-                "The least-squares design matrix is singular: the indexed reflections do not "
-                "determine every free cell parameter. This happens when, for example, no "
-                "reflection with a non-zero l index was indexed in a hexagonal pattern."
-            ) from error
-        # The correlation, not only the variances: a cell parameter strongly
-        # correlated with D is one the scan cannot separate from the systematic
-        # error, which the per-parameter uncertainty states only implicitly.
-        scale = np.sqrt(np.maximum(np.diag(full_covariance), 0.0))
-        with np.errstate(divide="ignore", invalid="ignore"):
-            correlation = full_covariance / np.outer(scale, scale)
-        correlation = np.where(np.isfinite(correlation), correlation, 0.0)
-        np.fill_diagonal(correlation, 1.0)
-        correlation = np.clip(correlation, -1.0, 1.0)
-        correlation_names = tuple(names) + (("D",) if extrapolation != "none" else ())
-        if extrapolation != "none":
-            parameters = solution[:-1]
-            covariance = full_covariance[:-1, :-1]
-            drift = float(solution[-1])
-            drift_uncertainty = float(np.sqrt(max(full_covariance[-1, -1], 0.0)))
-        else:
-            parameters = solution
-            covariance = full_covariance
-            drift = 0.0
-            drift_uncertainty = 0.0
-        count = int(angles.size)
+    parameters = fit.parameters
+    covariance = fit.covariance
+    residual_sin_squared = fit.residual_sin_squared
 
     components = constraint @ parameters
     cell = _cell_from_reciprocal_tensor(components)
@@ -280,11 +388,11 @@ def determine_lattice_parameters(
         b_standard_uncertainty=sigma_b,
         c_standard_uncertainty=sigma_c,
         free_parameter_names=names,
-        extrapolation=used_extrapolation,
-        drift_coefficient=drift,
-        drift_standard_uncertainty=drift_uncertainty,
-        reflection_count=count,
-        reduced_chi_squared=reduced_chi_squared,
+        extrapolation=fit.extrapolation,
+        drift_coefficient=fit.drift,
+        drift_standard_uncertainty=fit.drift_uncertainty,
+        reflection_count=fit.count,
+        reduced_chi_squared=fit.reduced_chi_squared,
         residual_two_theta_deg=residual_deg,
         miller_indices=miller,
         two_theta_deg=angles,
@@ -294,8 +402,8 @@ def determine_lattice_parameters(
             "source_indexing": indexing.name,
             "minimum_two_theta_deg": float(minimum_two_theta_deg or 0.0),
         },
-        parameter_correlation=correlation,
-        correlation_parameter_names=correlation_names,
+        parameter_correlation=fit.correlation,
+        correlation_parameter_names=fit.correlation_names,
     )
 
 

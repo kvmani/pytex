@@ -727,6 +727,99 @@ def _antipodal_reduced_triples(max_index: int) -> np.ndarray:
     return np.ascontiguousarray(nonzero[leading > 0])
 
 
+def _require_kikuchi_limits(
+    *,
+    max_index: int,
+    zone_axis_max_index: int,
+    min_relative_intensity: float,
+    max_bands: int | None,
+    min_d_spacing_angstrom: float | None,
+) -> None:
+    """Index bounds, intensity threshold, band count and spacing cut are in range."""
+
+    if max_index <= 0:
+        raise ValueError("max_index must be strictly positive.")
+    if zone_axis_max_index < 0:
+        raise ValueError("zone_axis_max_index must be non-negative.")
+    if not 0.0 <= min_relative_intensity <= 1.0:
+        raise ValueError("min_relative_intensity must lie in [0, 1].")
+    if max_bands is not None and max_bands <= 0:
+        raise ValueError("max_bands must be strictly positive when provided.")
+    if min_d_spacing_angstrom is not None and min_d_spacing_angstrom <= 0.0:
+        raise ValueError("min_d_spacing_angstrom must be strictly positive when provided.")
+
+
+def _require_kikuchi_frames(
+    geometry: DiffractionGeometry, phase: Phase, orientation: Orientation
+) -> None:
+    """The orientation is of this phase, from its crystal frame to the geometry's specimen frame."""
+
+    if orientation.phase is not None and orientation.phase != phase:
+        raise ValueError("orientation.phase must match phase when specified.")
+    if orientation.crystal_frame != phase.crystal_frame:
+        raise ValueError("orientation.crystal_frame must match phase.crystal_frame.")
+    if orientation.specimen_frame != geometry.specimen_frame:
+        raise ValueError("orientation.specimen_frame must match geometry.specimen_frame.")
+
+
+def _kikuchi_reflections(
+    phase: Phase,
+    *,
+    max_index: int,
+    wavelength: float,
+    min_d_spacing_angstrom: float | None,
+    min_relative_intensity: float,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """The planes that make bands: centring-allowed, diffracting, and strong enough.
+
+    Returns their indices, reciprocal vectors, spacings, Bragg sines and relative intensities.
+    """
+
+    candidates = _antipodal_reduced_triples(max_index)
+    allowed = centering_allowed_mask(candidates, ReflectionCondition.from_phase(phase))
+    candidates = candidates[allowed]
+    if candidates.shape[0] == 0:
+        raise ValueError("No reflections survive the lattice centring condition.")
+
+    reciprocal_basis = phase.lattice.reciprocal_basis().matrix
+    g_crystal = candidates.astype(np.float64) @ reciprocal_basis.T
+    g_magnitude = np.linalg.norm(g_crystal, axis=1)
+    d_spacing = 1.0 / g_magnitude
+
+    # A plane diffracts only if lambda / 2d <= 1; wide-spacing planes always do,
+    # so in practice this drops only the very finest spacings.
+    sin_bragg = wavelength / (2.0 * d_spacing)
+    diffracting = sin_bragg < 1.0
+    if min_d_spacing_angstrom is not None:
+        diffracting &= d_spacing >= min_d_spacing_angstrom
+    if not np.any(diffracting):
+        raise ValueError("No lattice plane satisfies the Bragg condition at this wavelength.")
+    candidates = candidates[diffracting]
+    g_crystal = g_crystal[diffracting]
+    g_magnitude = g_magnitude[diffracting]
+    d_spacing = d_spacing[diffracting]
+    sin_bragg = sin_bragg[diffracting]
+
+    structure_factors = electron_structure_factors(
+        phase, candidates.astype(np.float64), g_magnitude
+    )
+    intensities = np.abs(structure_factors) ** 2
+    peak = float(np.max(intensities))
+    if peak <= 0.0:
+        raise ValueError("All candidate reflections have zero structure factor.")
+    intensities = intensities / peak
+    strong = intensities >= min_relative_intensity
+    if not np.any(strong):
+        raise ValueError("No reflection exceeds min_relative_intensity.")
+    return (
+        candidates[strong],
+        g_crystal[strong],
+        d_spacing[strong],
+        sin_bragg[strong],
+        intensities[strong],
+    )
+
+
 def simulate_kikuchi_pattern(
     geometry: DiffractionGeometry,
     phase: Phase,
@@ -802,65 +895,23 @@ def simulate_kikuchi_pattern(
     GnomonicProjection : The coordinate system the band geometry is expressed in.
     """
 
-    if max_index <= 0:
-        raise ValueError("max_index must be strictly positive.")
-    if zone_axis_max_index < 0:
-        raise ValueError("zone_axis_max_index must be non-negative.")
-    if not 0.0 <= min_relative_intensity <= 1.0:
-        raise ValueError("min_relative_intensity must lie in [0, 1].")
-    if max_bands is not None and max_bands <= 0:
-        raise ValueError("max_bands must be strictly positive when provided.")
-    if min_d_spacing_angstrom is not None and min_d_spacing_angstrom <= 0.0:
-        raise ValueError("min_d_spacing_angstrom must be strictly positive when provided.")
-    if orientation.phase is not None and orientation.phase != phase:
-        raise ValueError("orientation.phase must match phase when specified.")
-    if orientation.crystal_frame != phase.crystal_frame:
-        raise ValueError("orientation.crystal_frame must match phase.crystal_frame.")
-    if orientation.specimen_frame != geometry.specimen_frame:
-        raise ValueError("orientation.specimen_frame must match geometry.specimen_frame.")
+    _require_kikuchi_limits(
+        max_index=max_index,
+        zone_axis_max_index=zone_axis_max_index,
+        min_relative_intensity=min_relative_intensity,
+        max_bands=max_bands,
+        min_d_spacing_angstrom=min_d_spacing_angstrom,
+    )
+    _require_kikuchi_frames(geometry, phase, orientation)
 
     wavelength = geometry.electron_wavelength_angstrom
-    candidates = _antipodal_reduced_triples(max_index)
-    allowed = centering_allowed_mask(candidates, ReflectionCondition.from_phase(phase))
-    candidates = candidates[allowed]
-    if candidates.shape[0] == 0:
-        raise ValueError("No reflections survive the lattice centring condition.")
-
-    reciprocal_basis = phase.lattice.reciprocal_basis().matrix
-    g_crystal = candidates.astype(np.float64) @ reciprocal_basis.T
-    g_magnitude = np.linalg.norm(g_crystal, axis=1)
-    d_spacing = 1.0 / g_magnitude
-
-    # A plane diffracts only if lambda / 2d <= 1; wide-spacing planes always do,
-    # so in practice this drops only the very finest spacings.
-    sin_bragg = wavelength / (2.0 * d_spacing)
-    diffracting = sin_bragg < 1.0
-    if min_d_spacing_angstrom is not None:
-        diffracting &= d_spacing >= min_d_spacing_angstrom
-    if not np.any(diffracting):
-        raise ValueError("No lattice plane satisfies the Bragg condition at this wavelength.")
-    candidates = candidates[diffracting]
-    g_crystal = g_crystal[diffracting]
-    g_magnitude = g_magnitude[diffracting]
-    d_spacing = d_spacing[diffracting]
-    sin_bragg = sin_bragg[diffracting]
-
-    structure_factors = electron_structure_factors(
-        phase, candidates.astype(np.float64), g_magnitude
+    candidates, g_crystal, d_spacing, sin_bragg, intensities = _kikuchi_reflections(
+        phase,
+        max_index=max_index,
+        wavelength=wavelength,
+        min_d_spacing_angstrom=min_d_spacing_angstrom,
+        min_relative_intensity=min_relative_intensity,
     )
-    intensities = np.abs(structure_factors) ** 2
-    peak = float(np.max(intensities))
-    if peak <= 0.0:
-        raise ValueError("All candidate reflections have zero structure factor.")
-    intensities = intensities / peak
-    strong = intensities >= min_relative_intensity
-    if not np.any(strong):
-        raise ValueError("No reflection exceeds min_relative_intensity.")
-    candidates = candidates[strong]
-    g_crystal = g_crystal[strong]
-    d_spacing = d_spacing[strong]
-    sin_bragg = sin_bragg[strong]
-    intensities = intensities[strong]
 
     normals_crystal = g_crystal / np.linalg.norm(g_crystal, axis=1)[:, None]
     normals_specimen = normals_crystal @ orientation.rotation.as_matrix().T

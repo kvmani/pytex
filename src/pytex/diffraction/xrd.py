@@ -825,6 +825,55 @@ def apply_preferred_orientation(
     )
 
 
+def _require_xrd_profile(
+    *,
+    resolution_deg: float,
+    broadening_fwhm_deg: float | None,
+    profile: str,
+    pseudo_voigt_eta: float,
+    caglioti_uvw: tuple[float, float, float] | None,
+) -> None:
+    """Step, width, profile shape, mixing parameter and Caglioti triple are valid."""
+
+    if resolution_deg <= 0.0:
+        raise ValueError("resolution_deg must be strictly positive.")
+    if broadening_fwhm_deg is not None and broadening_fwhm_deg <= 0.0:
+        raise ValueError("broadening_fwhm_deg must be strictly positive when provided.")
+    if profile not in {"gaussian", "pseudo_voigt"}:
+        raise ValueError("profile must be 'gaussian' or 'pseudo_voigt'.")
+    if not 0.0 <= pseudo_voigt_eta <= 1.0:
+        raise ValueError("pseudo_voigt_eta must lie in [0, 1].")
+    if caglioti_uvw is not None and len(caglioti_uvw) != 3:
+        raise ValueError("caglioti_uvw must provide (U, V, W).")
+
+
+def _textured_reflections(
+    phase: Phase,
+    radiation: RadiationSpec,
+    *,
+    two_theta_range_deg: tuple[float, float],
+    max_index: int,
+    intensity_model: Literal["xray_atomic_number", "xray_tabulated", "unit"],
+    preferred_orientation: PreferredOrientationModel | None,
+) -> tuple[PowderReflection, ...]:
+    """The reflections of one wavelength, with the texture correction when one is given.
+
+    The K-alpha2 line diffracts from the same textured specimen as K-alpha1, so it carries the
+    same correction; omitting it would make the doublet ratio depend on the texture.
+    """
+
+    reflections = generate_powder_reflections(
+        phase,
+        radiation=radiation,
+        two_theta_range_deg=two_theta_range_deg,
+        max_index=max_index,
+        intensity_model=intensity_model,
+    )
+    if preferred_orientation is not None:
+        reflections = apply_preferred_orientation(reflections, preferred_orientation, phase=phase)
+    return reflections
+
+
 def generate_xrd_pattern(
     phase: Phase,
     *,
@@ -862,28 +911,22 @@ def generate_xrd_pattern(
     default.
     """
 
-    if resolution_deg <= 0.0:
-        raise ValueError("resolution_deg must be strictly positive.")
-    if broadening_fwhm_deg is not None and broadening_fwhm_deg <= 0.0:
-        raise ValueError("broadening_fwhm_deg must be strictly positive when provided.")
-    if profile not in {"gaussian", "pseudo_voigt"}:
-        raise ValueError("profile must be 'gaussian' or 'pseudo_voigt'.")
-    if not 0.0 <= pseudo_voigt_eta <= 1.0:
-        raise ValueError("pseudo_voigt_eta must lie in [0, 1].")
-    if caglioti_uvw is not None and len(caglioti_uvw) != 3:
-        raise ValueError("caglioti_uvw must provide (U, V, W).")
+    _require_xrd_profile(
+        resolution_deg=resolution_deg,
+        broadening_fwhm_deg=broadening_fwhm_deg,
+        profile=profile,
+        pseudo_voigt_eta=pseudo_voigt_eta,
+        caglioti_uvw=caglioti_uvw,
+    )
     radiation_spec = RadiationSpec.cu_ka() if radiation is None else radiation
-    reflections = generate_powder_reflections(
+    reflections = _textured_reflections(
         phase,
-        radiation=radiation_spec,
+        radiation_spec,
         two_theta_range_deg=two_theta_range_deg,
         max_index=max_index,
         intensity_model=intensity_model,
+        preferred_orientation=preferred_orientation,
     )
-    if preferred_orientation is not None:
-        reflections = apply_preferred_orientation(
-            reflections, preferred_orientation, phase=phase
-        )
     min_two_theta, max_two_theta = map(float, two_theta_range_deg)
     grid = np.arange(min_two_theta, max_two_theta + 0.5 * resolution_deg, resolution_deg)
     intensity_grid = _accumulate_reflection_profiles(
@@ -896,26 +939,19 @@ def generate_xrd_pattern(
         caglioti_uvw=caglioti_uvw,
     )
     if radiation_spec.kalpha2_wavelength_angstrom is not None:
-        kalpha2_spec = RadiationSpec(
-            name=f"{radiation_spec.name} (Ka2)",
-            wavelength_angstrom=radiation_spec.kalpha2_wavelength_angstrom,
-            anode=radiation_spec.anode,
-            kind=radiation_spec.kind,
-        )
-        kalpha2_reflections = generate_powder_reflections(
+        kalpha2_reflections = _textured_reflections(
             phase,
-            radiation=kalpha2_spec,
+            RadiationSpec(
+                name=f"{radiation_spec.name} (Ka2)",
+                wavelength_angstrom=radiation_spec.kalpha2_wavelength_angstrom,
+                anode=radiation_spec.anode,
+                kind=radiation_spec.kind,
+            ),
             two_theta_range_deg=two_theta_range_deg,
             max_index=max_index,
             intensity_model=intensity_model,
+            preferred_orientation=preferred_orientation,
         )
-        if preferred_orientation is not None:
-            # The K-alpha2 line diffracts from the same textured specimen, so it
-            # carries the same correction; omitting it here would make the
-            # doublet ratio depend on the texture.
-            kalpha2_reflections = apply_preferred_orientation(
-                kalpha2_reflections, preferred_orientation, phase=phase
-            )
         intensity_grid += _accumulate_reflection_profiles(
             grid,
             kalpha2_reflections,

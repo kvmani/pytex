@@ -781,6 +781,144 @@ def _zone_axis_from_rotation(
     )
 
 
+def _require_solve_request(
+    phases: Sequence[Phase],
+    *,
+    max_index: int,
+    length_tolerance_relative: float,
+    angle_tolerance_deg: float,
+) -> None:
+    """At least one phase; an index bound and two tolerances in range."""
+
+    if not phases:
+        raise ValueError("solve_saed_pattern requires at least one candidate phase.")
+    if max_index < 1:
+        raise ValueError("max_index must be at least 1.")
+    if not 0.0 < length_tolerance_relative < 1.0:
+        raise ValueError("length_tolerance_relative must lie in (0, 1).")
+    if not 0.0 < angle_tolerance_deg < 180.0:
+        raise ValueError("angle_tolerance_deg must lie in (0, 180).")
+
+
+@dataclass(frozen=True)
+class _SeedSearch:
+    """The measured pattern, its seed pairs, and the tolerances every assignment is held to."""
+
+    g_observed: np.ndarray
+    magnitudes: np.ndarray
+    match_radius: np.ndarray
+    seeds: tuple[tuple[int, int], ...]
+    measured_spot_count: int
+    max_index: int
+    length_tolerance_relative: float
+    angle_tolerance_deg: float
+
+
+def _seed_assignments(
+    search: _SeedSearch,
+    first: int,
+    second: int,
+    *,
+    calculated: np.ndarray,
+    units: np.ndarray,
+) -> list[tuple[int, int]]:
+    """Reflection pairs whose lengths and angle match a seed pair of spots, best-first capped.
+
+    Each reflection must match its spot's length to the relative tolerance, and the angle between
+    the two must match the measured one to the angular tolerance.
+    """
+
+    target_a, target_b = search.magnitudes[first], search.magnitudes[second]
+    tolerance = search.length_tolerance_relative
+    pool_a = np.flatnonzero(np.abs(calculated - target_a) <= tolerance * target_a)
+    pool_b = np.flatnonzero(np.abs(calculated - target_b) <= tolerance * target_b)
+    if pool_a.size == 0 or pool_b.size == 0:
+        return []
+    observed_cos = float(
+        np.dot(search.g_observed[first], search.g_observed[second]) / (target_a * target_b)
+    )
+    cosines = units[pool_a] @ units[pool_b].T
+    observed_angle = float(np.arccos(np.clip(observed_cos, -1.0, 1.0)))
+    calculated_angles = np.arccos(np.clip(cosines, -1.0, 1.0))
+    admissible = np.argwhere(
+        np.abs(calculated_angles - observed_angle) <= np.radians(search.angle_tolerance_deg)
+    )
+    return [
+        (int(pool_a[int(row[0])]), int(pool_b[int(row[1])]))
+        for row in admissible[:_MAX_ASSIGNMENTS_PER_SEED]
+    ]
+
+
+def _assignment_solution(
+    phase: Phase,
+    hkl: np.ndarray,
+    g_crystal: np.ndarray,
+    search: _SeedSearch,
+    seed: tuple[int, int],
+    assignment: tuple[int, int],
+) -> PatternSolution | None:
+    """The solution one assignment of a seed pair implies, or ``None`` if it leads nowhere.
+
+    It leads nowhere when the pair fixes no rotation, the rotation has no low-index zone axis,
+    or no measured spot indexes under it.
+    """
+
+    first, second = seed
+    index_a, index_b = assignment
+    rotation = _rotation_from_pair(
+        g_crystal[index_a],
+        g_crystal[index_b],
+        search.g_observed[first],
+        search.g_observed[second],
+    )
+    if rotation is None:
+        return None
+    zone = _zone_axis_from_rotation(rotation, phase, search.max_index)
+    if zone is None:
+        return None
+    zone_axis, _ = zone
+    solved, unindexed = _assign_spots(
+        rotation=rotation,
+        hkl=hkl,
+        g_crystal=g_crystal,
+        g_observed=search.g_observed,
+        match_radius=search.match_radius,
+        phase=phase,
+    )
+    if not solved:
+        return None
+    return PatternSolution(
+        phase_name=phase.name,
+        zone_axis=zone_axis,
+        zone_axis_label=format_direction_indices(
+            tuple(int(value) for value in zone_axis.indices), style="plain"
+        ),
+        orientation=Rotation.from_matrix(rotation).canonicalized(),
+        solved_spots=tuple(solved),
+        unindexed_spot_indices=tuple(unindexed),
+        measured_spot_count=search.measured_spot_count,
+        seed_spot_indices=(first, second),
+    )
+
+
+def _phase_solutions(
+    phase: Phase, hkl: np.ndarray, g_crystal: np.ndarray, search: _SeedSearch
+) -> list[PatternSolution]:
+    """Every solution one phase offers, seed pair by seed pair, in search order."""
+
+    calculated = np.linalg.norm(g_crystal, axis=1)
+    units = g_crystal / calculated[:, None]
+    solutions: list[PatternSolution] = []
+    for seed in search.seeds:
+        for assignment in _seed_assignments(
+            search, seed[0], seed[1], calculated=calculated, units=units
+        ):
+            solution = _assignment_solution(phase, hkl, g_crystal, search, seed, assignment)
+            if solution is not None:
+                solutions.append(solution)
+    return solutions
+
+
 def solve_saed_pattern(
     pattern: MeasuredSAEDPattern,
     phases: Sequence[Phase],
@@ -833,19 +971,26 @@ def solve_saed_pattern(
     `solve_saed_pattern_file` : read and solve in one call.
     """
 
-    if not phases:
-        raise ValueError("solve_saed_pattern requires at least one candidate phase.")
-    if max_index < 1:
-        raise ValueError("max_index must be at least 1.")
-    if not 0.0 < length_tolerance_relative < 1.0:
-        raise ValueError("length_tolerance_relative must lie in (0, 1).")
-    if not 0.0 < angle_tolerance_deg < 180.0:
-        raise ValueError("angle_tolerance_deg must lie in (0, 180).")
+    _require_solve_request(
+        phases,
+        max_index=max_index,
+        length_tolerance_relative=length_tolerance_relative,
+        angle_tolerance_deg=angle_tolerance_deg,
+    )
 
     g_observed = pattern.g_vectors_inv_angstrom()
     magnitudes = pattern.g_magnitudes_inv_angstrom()
     match_radius = length_tolerance_relative * magnitudes
-    seeds = _seed_pairs(g_observed, magnitudes)
+    search = _SeedSearch(
+        g_observed=g_observed,
+        magnitudes=magnitudes,
+        match_radius=match_radius,
+        seeds=tuple(_seed_pairs(g_observed, magnitudes)),
+        measured_spot_count=len(pattern),
+        max_index=max_index,
+        length_tolerance_relative=length_tolerance_relative,
+        angle_tolerance_deg=angle_tolerance_deg,
+    )
 
     solutions: list[PatternSolution] = []
     phase_by_name = {phase.name: phase for phase in phases}
@@ -855,67 +1000,7 @@ def solve_saed_pattern(
         reflections[phase.name] = (hkl, g_crystal)
         if hkl.shape[0] == 0:
             continue
-        calculated = np.linalg.norm(g_crystal, axis=1)
-        units = g_crystal / calculated[:, None]
-        for first, second in seeds:
-            target_a, target_b = magnitudes[first], magnitudes[second]
-            pool_a = np.flatnonzero(
-                np.abs(calculated - target_a) <= length_tolerance_relative * target_a
-            )
-            pool_b = np.flatnonzero(
-                np.abs(calculated - target_b) <= length_tolerance_relative * target_b
-            )
-            if pool_a.size == 0 or pool_b.size == 0:
-                continue
-            observed_cos = float(
-                np.dot(g_observed[first], g_observed[second]) / (target_a * target_b)
-            )
-            cosines = units[pool_a] @ units[pool_b].T
-            observed_angle = float(np.arccos(np.clip(observed_cos, -1.0, 1.0)))
-            calculated_angles = np.arccos(np.clip(cosines, -1.0, 1.0))
-            admissible = np.argwhere(
-                np.abs(calculated_angles - observed_angle)
-                <= np.radians(angle_tolerance_deg)
-            )
-            for row in admissible[:_MAX_ASSIGNMENTS_PER_SEED]:
-                index_a = int(pool_a[int(row[0])])
-                index_b = int(pool_b[int(row[1])])
-                rotation = _rotation_from_pair(
-                    g_crystal[index_a],
-                    g_crystal[index_b],
-                    g_observed[first],
-                    g_observed[second],
-                )
-                if rotation is None:
-                    continue
-                zone = _zone_axis_from_rotation(rotation, phase, max_index)
-                if zone is None:
-                    continue
-                zone_axis, _ = zone
-                solved, unindexed = _assign_spots(
-                    rotation=rotation,
-                    hkl=hkl,
-                    g_crystal=g_crystal,
-                    g_observed=g_observed,
-                    match_radius=match_radius,
-                    phase=phase,
-                )
-                if not solved:
-                    continue
-                solutions.append(
-                    PatternSolution(
-                        phase_name=phase.name,
-                        zone_axis=zone_axis,
-                        zone_axis_label=format_direction_indices(
-                            tuple(int(value) for value in zone_axis.indices), style="plain"
-                        ),
-                        orientation=Rotation.from_matrix(rotation).canonicalized(),
-                        solved_spots=tuple(solved),
-                        unindexed_spot_indices=tuple(unindexed),
-                        measured_spot_count=len(pattern),
-                        seed_spot_indices=(first, second),
-                    )
-                )
+        solutions.extend(_phase_solutions(phase, hkl, g_crystal, search))
     ranked = _deduplicate_solutions(
         sorted(
             solutions,

@@ -316,6 +316,99 @@ def _apply_double_diffraction(spots: list[SAEDSpot], *, coupling: float) -> list
     return updated
 
 
+def _require_saed_request(
+    phase: Phase,
+    zone_axis: ZoneAxis,
+    *,
+    camera_constant_mm_angstrom: float,
+    max_index: int,
+    max_g_inv_angstrom: float | None,
+    zone_tolerance_inv_angstrom: float,
+    double_diffraction_coupling: float,
+) -> None:
+    """The zone axis is of this phase; camera constant, bounds and coupling are in range."""
+
+    if zone_axis.phase != phase:
+        raise ValueError("zone_axis.phase must match phase.")
+    if camera_constant_mm_angstrom <= 0.0:
+        raise ValueError("camera_constant_mm_angstrom must be strictly positive.")
+    if max_index <= 0:
+        raise ValueError("max_index must be strictly positive.")
+    if max_g_inv_angstrom is not None and max_g_inv_angstrom <= 0.0:
+        raise ValueError("max_g_inv_angstrom must be strictly positive when provided.")
+    if zone_tolerance_inv_angstrom < 0.0:
+        raise ValueError("zone_tolerance_inv_angstrom must be non-negative.")
+    if not np.isfinite(double_diffraction_coupling) or not 0.0 < double_diffraction_coupling <= 1.0:
+        raise ValueError("double_diffraction_coupling must lie in the interval (0, 1].")
+
+
+def _zone_spot(
+    phase: Phase,
+    hkl: np.ndarray,
+    *,
+    zone_vector: np.ndarray,
+    zone_basis: np.ndarray,
+    camera_constant_mm_angstrom: float,
+    max_g_inv_angstrom: float | None,
+    zone_tolerance_inv_angstrom: float,
+    intensity_model: Literal["electron_atomic_number", "unit"],
+) -> SAEDSpot | None:
+    """The spot of one reflection, or ``None`` if it is off the zone, the origin, or too far out."""
+
+    reciprocal_vector = ReciprocalLatticeVector.from_miller_index(
+        MillerIndex(hkl, phase=phase)
+    ).cartesian_vector
+    zone_projection = float(np.dot(reciprocal_vector, zone_vector))
+    if abs(zone_projection) > zone_tolerance_inv_angstrom:
+        return None
+    g_magnitude = float(np.linalg.norm(reciprocal_vector))
+    if np.isclose(g_magnitude, 0.0):
+        return None
+    if max_g_inv_angstrom is not None and g_magnitude > max_g_inv_angstrom:
+        return None
+    detector_coords_mm = camera_constant_mm_angstrom * np.array(
+        [
+            float(np.dot(reciprocal_vector, zone_basis[:, 0])),
+            float(np.dot(reciprocal_vector, zone_basis[:, 1])),
+        ],
+        dtype=np.float64,
+    )
+    intensity = (
+        1.0
+        if intensity_model == "unit"
+        else float(abs(_structure_factor_electron(phase, hkl)) ** 2)
+        / (1.0 + g_magnitude * g_magnitude)
+    )
+    return SAEDSpot(
+        miller_indices=hkl,
+        reciprocal_vector_crystal=reciprocal_vector,
+        reciprocal_vector_detector=zone_basis.T @ reciprocal_vector,
+        detector_coordinates=detector_coords_mm,
+        intensity=intensity,
+        excitation_error_inv_angstrom=zone_projection,
+        # The repository notation standard renders a specific plane as
+        # (hkl) with overbarred negatives. The old space-joined digits
+        # were both off-standard and wide enough that adjacent spot
+        # labels ran together in a dense zone.
+        label=format_plane_indices(tuple(int(value) for value in hkl), style="mathtext"),
+    )
+
+
+def _unlabelled(spot: SAEDSpot) -> SAEDSpot:
+    """The same spot without its label, for spots past the label limit."""
+
+    return SAEDSpot(
+        miller_indices=spot.miller_indices,
+        reciprocal_vector_crystal=spot.reciprocal_vector_crystal,
+        reciprocal_vector_detector=spot.reciprocal_vector_detector,
+        detector_coordinates=spot.detector_coordinates,
+        intensity=spot.intensity,
+        excitation_error_inv_angstrom=spot.excitation_error_inv_angstrom,
+        label=None,
+        double_diffraction_parents=spot.double_diffraction_parents,
+    )
+
+
 def generate_saed_pattern(
     phase: Phase,
     zone_axis: ZoneAxis,
@@ -404,18 +497,15 @@ def generate_saed_pattern(
         Spots with indices, detector coordinates, and intensities.
     """
 
-    if zone_axis.phase != phase:
-        raise ValueError("zone_axis.phase must match phase.")
-    if camera_constant_mm_angstrom <= 0.0:
-        raise ValueError("camera_constant_mm_angstrom must be strictly positive.")
-    if max_index <= 0:
-        raise ValueError("max_index must be strictly positive.")
-    if max_g_inv_angstrom is not None and max_g_inv_angstrom <= 0.0:
-        raise ValueError("max_g_inv_angstrom must be strictly positive when provided.")
-    if zone_tolerance_inv_angstrom < 0.0:
-        raise ValueError("zone_tolerance_inv_angstrom must be non-negative.")
-    if not np.isfinite(double_diffraction_coupling) or not 0.0 < double_diffraction_coupling <= 1.0:
-        raise ValueError("double_diffraction_coupling must lie in the interval (0, 1].")
+    _require_saed_request(
+        phase,
+        zone_axis,
+        camera_constant_mm_angstrom=camera_constant_mm_angstrom,
+        max_index=max_index,
+        max_g_inv_angstrom=max_g_inv_angstrom,
+        zone_tolerance_inv_angstrom=zone_tolerance_inv_angstrom,
+        double_diffraction_coupling=double_diffraction_coupling,
+    )
 
     zone_vector = zone_axis.unit_vector
     zone_basis = _choose_zone_basis(zone_vector)
@@ -428,45 +518,18 @@ def generate_saed_pattern(
     )
     spots: list[SAEDSpot] = []
     for hkl in _enumerate_zone_hkls(max_index):
-        reciprocal_vector = ReciprocalLatticeVector.from_miller_index(
-            MillerIndex(hkl, phase=phase)
-        ).cartesian_vector
-        zone_projection = float(np.dot(reciprocal_vector, zone_vector))
-        if abs(zone_projection) > zone_tolerance_inv_angstrom:
-            continue
-        g_magnitude = float(np.linalg.norm(reciprocal_vector))
-        if np.isclose(g_magnitude, 0.0):
-            continue
-        if max_g_inv_angstrom is not None and g_magnitude > max_g_inv_angstrom:
-            continue
-        detector_coords_mm = camera_constant_mm_angstrom * np.array(
-            [
-                float(np.dot(reciprocal_vector, zone_basis[:, 0])),
-                float(np.dot(reciprocal_vector, zone_basis[:, 1])),
-            ],
-            dtype=np.float64,
+        spot = _zone_spot(
+            phase,
+            hkl,
+            zone_vector=zone_vector,
+            zone_basis=zone_basis,
+            camera_constant_mm_angstrom=camera_constant_mm_angstrom,
+            max_g_inv_angstrom=max_g_inv_angstrom,
+            zone_tolerance_inv_angstrom=zone_tolerance_inv_angstrom,
+            intensity_model=intensity_model,
         )
-        intensity = (
-            1.0
-            if intensity_model == "unit"
-            else float(abs(_structure_factor_electron(phase, hkl)) ** 2)
-            / (1.0 + g_magnitude * g_magnitude)
-        )
-        spots.append(
-            SAEDSpot(
-                miller_indices=hkl,
-                reciprocal_vector_crystal=reciprocal_vector,
-                reciprocal_vector_detector=zone_basis.T @ reciprocal_vector,
-                detector_coordinates=detector_coords_mm,
-                intensity=intensity,
-                excitation_error_inv_angstrom=zone_projection,
-                # The repository notation standard renders a specific plane as
-                # (hkl) with overbarred negatives. The old space-joined digits
-                # were both off-standard and wide enough that adjacent spot
-                # labels ran together in a dense zone.
-                label=format_plane_indices(tuple(int(value) for value in hkl), style="mathtext"),
-            )
-        )
+        if spot is not None:
+            spots.append(spot)
     if include_double_diffraction:
         spots = _apply_double_diffraction(spots, coupling=float(double_diffraction_coupling))
     # A *total* order, and one that does not depend on the last bit of a float.
@@ -491,23 +554,9 @@ def generate_saed_pattern(
             tuple(int(value) for value in spot.miller_indices),
         )
     )
-    limited_spots = []
-    for index, spot in enumerate(spots):
-        if index >= label_limit:
-            limited_spots.append(
-                SAEDSpot(
-                    miller_indices=spot.miller_indices,
-                    reciprocal_vector_crystal=spot.reciprocal_vector_crystal,
-                    reciprocal_vector_detector=spot.reciprocal_vector_detector,
-                    detector_coordinates=spot.detector_coordinates,
-                    intensity=spot.intensity,
-                    excitation_error_inv_angstrom=spot.excitation_error_inv_angstrom,
-                    label=None,
-                    double_diffraction_parents=spot.double_diffraction_parents,
-                )
-            )
-        else:
-            limited_spots.append(spot)
+    limited_spots = [
+        _unlabelled(spot) if index >= label_limit else spot for index, spot in enumerate(spots)
+    ]
     return SAEDPattern(
         phase=phase,
         zone_axis=zone_axis,

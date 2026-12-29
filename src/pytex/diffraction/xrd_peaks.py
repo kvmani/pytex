@@ -1271,6 +1271,181 @@ def _polish(
     return current
 
 
+def _peak_start_and_bounds(
+    axis: np.ndarray,
+    *,
+    centre_guess: float,
+    fwhm_guess: float,
+    height_guess: float,
+    baseline: float,
+    split: bool,
+) -> tuple[list[float], list[float], list[float]]:
+    """The starting parameter vector and its bounds.
+
+    The order is ``[centre, height, fwhm_left, (fwhm_right,) eta, bg_intercept, bg_slope]``; the
+    right width is present only for the split profile.
+    """
+
+    start = [centre_guess, height_guess, fwhm_guess]
+    lower = [axis[0], 0.0, 1e-4]
+    upper = [axis[-1], np.inf, float(axis[-1] - axis[0])]
+    if split:
+        start.append(fwhm_guess)
+        lower.append(1e-4)
+        upper.append(float(axis[-1] - axis[0]))
+    start.extend([0.5, baseline, 0.0])
+    lower.extend([0.0, -np.inf, -np.inf])
+    upper.extend([1.0, np.inf, np.inf])
+    return start, lower, upper
+
+
+def _peak_parameters(
+    parameters: np.ndarray, *, split: bool
+) -> tuple[float, float, float, float, float, float, float]:
+    """Centre, height, left and right FWHM, eta, background intercept and slope.
+
+    A symmetric profile carries one width, which is both the left and the right.
+    """
+
+    centre = float(parameters[0])
+    height = float(parameters[1])
+    fwhm_left = float(parameters[2])
+    if split:
+        return (
+            centre,
+            height,
+            fwhm_left,
+            float(parameters[3]),
+            float(parameters[4]),
+            float(parameters[5]),
+            float(parameters[6]),
+        )
+    return (
+        centre,
+        height,
+        fwhm_left,
+        fwhm_left,
+        float(parameters[3]),
+        float(parameters[4]),
+        float(parameters[5]),
+    )
+
+
+def _peak_model(
+    parameters: np.ndarray,
+    *,
+    axis: np.ndarray,
+    split: bool,
+    doublet: tuple[float, float] | None,
+) -> np.ndarray:
+    """The modelled window: the line, its K-alpha2 partner if modelled, and a linear background."""
+
+    centre, height, fwhm_left, fwhm_right, eta, intercept, slope = _peak_parameters(
+        parameters, split=split
+    )
+    background = intercept + slope * (axis - centre)
+    profile = split_pseudo_voigt_profile(
+        axis,
+        centre_deg=centre,
+        fwhm_left_deg=fwhm_left,
+        fwhm_right_deg=fwhm_right,
+        eta=eta,
+    )
+    total = height * profile
+    if doublet is not None:
+        wavelength_ratio, intensity_ratio = doublet
+        partner = _kalpha2_position_deg(centre, wavelength_ratio)
+        total = total + height * intensity_ratio * split_pseudo_voigt_profile(
+            axis,
+            centre_deg=partner,
+            fwhm_left_deg=fwhm_left,
+            fwhm_right_deg=fwhm_right,
+            eta=eta,
+        )
+    result: np.ndarray = total + background
+    return result
+
+
+def _peak_jacobian(
+    parameters: np.ndarray,
+    *,
+    axis: np.ndarray,
+    split: bool,
+    doublet: tuple[float, float] | None,
+    weights: np.ndarray,
+) -> np.ndarray:
+    """The closed-form weighted Jacobian of the window model, one column per parameter."""
+
+    centre, height, fwhm_left, fwhm_right, eta, _, slope = _peak_parameters(
+        parameters, split=split
+    )
+    profile, d_centre, d_left, d_right, d_eta = _split_pseudo_voigt_partials(
+        axis, centre, fwhm_left, fwhm_right, eta
+    )
+    by_centre = height * d_centre - slope
+    by_height = profile
+    by_left = height * d_left
+    by_right = height * d_right
+    by_eta = height * d_eta
+    if doublet is not None:
+        wavelength_ratio, intensity_ratio = doublet
+        partner = _kalpha2_position_deg(centre, wavelength_ratio)
+        (
+            partner_profile,
+            partner_centre,
+            partner_left,
+            partner_right,
+            partner_eta,
+        ) = _split_pseudo_voigt_partials(axis, partner, fwhm_left, fwhm_right, eta)
+        # sin(theta2) = ratio sin(theta1) differentiates to
+        # dtheta2/dtheta1 = ratio cos(theta1) / cos(theta2), and the
+        # degree-to-radian factors cancel between the two positions.
+        chain = (
+            wavelength_ratio
+            * np.cos(np.deg2rad(0.5 * centre))
+            / np.cos(np.deg2rad(0.5 * partner))
+        )
+        scale = height * intensity_ratio
+        by_centre = by_centre + scale * partner_centre * chain
+        by_height = by_height + intensity_ratio * partner_profile
+        by_left = by_left + scale * partner_left
+        by_right = by_right + scale * partner_right
+        by_eta = by_eta + scale * partner_eta
+    columns = [by_centre, by_height]
+    if split:
+        columns.extend([by_left, by_right])
+    else:
+        columns.append(by_left + by_right)
+    columns.extend([by_eta, np.ones_like(axis), axis - centre])
+    stacked: np.ndarray = np.column_stack(columns) * weights[:, None]
+    return stacked
+
+
+def _position_variance(
+    fitted_jacobian: np.ndarray,
+    reduced_chi_squared: float,
+    *,
+    fwhm_guess: float,
+    point_count: int,
+) -> float:
+    """The fitted centre's variance from the goodness-of-fit-scaled covariance.
+
+    The covariance is (J^T J)^-1 times the reduced chi-squared. A degenerate window still
+    deserves a number: it falls back to the width-over-signal-to-noise scaling that a single-peak
+    position uncertainty obeys asymptotically.
+    """
+
+    normal = fitted_jacobian.T @ fitted_jacobian
+    try:
+        covariance = np.linalg.inv(normal) * reduced_chi_squared
+        position_variance = float(covariance[0, 0])
+    except np.linalg.LinAlgError:  # pragma: no cover - singular only for degenerate windows
+        position_variance = np.nan
+    if not np.isfinite(position_variance) or position_variance <= 0.0:
+        position_variance = float(np.square(fwhm_guess / max(np.sqrt(point_count), 1.0)))
+    return position_variance
+
+
 def _fit_one_peak(
     axis: np.ndarray,
     intensity: np.ndarray,
@@ -1293,106 +1468,22 @@ def _fit_one_peak(
     height_guess = max(float(np.max(intensity)) - baseline, 1e-9)
 
     split = shape == "split_pseudo_voigt"
-    # [centre, height, fwhm_left, (fwhm_right,) eta, bg_intercept, bg_slope]
-    start = [centre_guess, height_guess, fwhm_guess]
-    lower = [axis[0], 0.0, 1e-4]
-    upper = [axis[-1], np.inf, float(axis[-1] - axis[0])]
-    if split:
-        start.append(fwhm_guess)
-        lower.append(1e-4)
-        upper.append(float(axis[-1] - axis[0]))
-    start.extend([0.5, baseline, 0.0])
-    lower.extend([0.0, -np.inf, -np.inf])
-    upper.extend([1.0, np.inf, np.inf])
-
-    def model(parameters: np.ndarray) -> np.ndarray:
-        centre = float(parameters[0])
-        height = float(parameters[1])
-        fwhm_left = float(parameters[2])
-        if split:
-            fwhm_right = float(parameters[3])
-            eta = float(parameters[4])
-            background = float(parameters[5]) + float(parameters[6]) * (axis - centre)
-        else:
-            fwhm_right = fwhm_left
-            eta = float(parameters[3])
-            background = float(parameters[4]) + float(parameters[5]) * (axis - centre)
-        profile = split_pseudo_voigt_profile(
-            axis,
-            centre_deg=centre,
-            fwhm_left_deg=fwhm_left,
-            fwhm_right_deg=fwhm_right,
-            eta=eta,
-        )
-        total = height * profile
-        if doublet is not None:
-            wavelength_ratio, intensity_ratio = doublet
-            partner = _kalpha2_position_deg(centre, wavelength_ratio)
-            total = total + height * intensity_ratio * split_pseudo_voigt_profile(
-                axis,
-                centre_deg=partner,
-                fwhm_left_deg=fwhm_left,
-                fwhm_right_deg=fwhm_right,
-                eta=eta,
-            )
-        return total + background
+    start, lower, upper = _peak_start_and_bounds(
+        axis,
+        centre_guess=centre_guess,
+        fwhm_guess=fwhm_guess,
+        height_guess=height_guess,
+        baseline=baseline,
+        split=split,
+    )
 
     def residual(parameters: np.ndarray) -> np.ndarray:
-        weighted: np.ndarray = (model(parameters) - intensity) * weights
+        model = _peak_model(parameters, axis=axis, split=split, doublet=doublet)
+        weighted: np.ndarray = (model - intensity) * weights
         return weighted
 
     def jacobian(parameters: np.ndarray) -> np.ndarray:
-        centre = float(parameters[0])
-        height = float(parameters[1])
-        fwhm_left = float(parameters[2])
-        if split:
-            fwhm_right = float(parameters[3])
-            eta = float(parameters[4])
-            slope = float(parameters[6])
-        else:
-            fwhm_right = fwhm_left
-            eta = float(parameters[3])
-            slope = float(parameters[5])
-        profile, d_centre, d_left, d_right, d_eta = _split_pseudo_voigt_partials(
-            axis, centre, fwhm_left, fwhm_right, eta
-        )
-        by_centre = height * d_centre - slope
-        by_height = profile
-        by_left = height * d_left
-        by_right = height * d_right
-        by_eta = height * d_eta
-        if doublet is not None:
-            wavelength_ratio, intensity_ratio = doublet
-            partner = _kalpha2_position_deg(centre, wavelength_ratio)
-            (
-                partner_profile,
-                partner_centre,
-                partner_left,
-                partner_right,
-                partner_eta,
-            ) = _split_pseudo_voigt_partials(axis, partner, fwhm_left, fwhm_right, eta)
-            # sin(theta2) = ratio sin(theta1) differentiates to
-            # dtheta2/dtheta1 = ratio cos(theta1) / cos(theta2), and the
-            # degree-to-radian factors cancel between the two positions.
-            chain = (
-                wavelength_ratio
-                * np.cos(np.deg2rad(0.5 * centre))
-                / np.cos(np.deg2rad(0.5 * partner))
-            )
-            scale = height * intensity_ratio
-            by_centre = by_centre + scale * partner_centre * chain
-            by_height = by_height + intensity_ratio * partner_profile
-            by_left = by_left + scale * partner_left
-            by_right = by_right + scale * partner_right
-            by_eta = by_eta + scale * partner_eta
-        columns = [by_centre, by_height]
-        if split:
-            columns.extend([by_left, by_right])
-        else:
-            columns.append(by_left + by_right)
-        columns.extend([by_eta, np.ones_like(axis), axis - centre])
-        stacked: np.ndarray = np.column_stack(columns) * weights[:, None]
-        return stacked
+        return _peak_jacobian(parameters, axis=axis, split=split, doublet=doublet, weights=weights)
 
     solution = least_squares(
         residual,
@@ -1433,33 +1524,15 @@ def _fit_one_peak(
     residual_sum = float(np.sum(np.square(fitted_residual)))
     reduced_chi_squared = residual_sum / degrees_of_freedom
 
-    # Goodness-of-fit-scaled covariance: (J^T J)^-1 times the reduced chi-squared.
-    fitted_jacobian = jacobian(parameters)
-    normal = fitted_jacobian.T @ fitted_jacobian
-    try:
-        covariance = np.linalg.inv(normal) * reduced_chi_squared
-        position_variance = float(covariance[0, 0])
-    except np.linalg.LinAlgError:  # pragma: no cover - singular only for degenerate windows
-        position_variance = np.nan
-    if not np.isfinite(position_variance) or position_variance <= 0.0:
-        # A degenerate window still deserves a number: fall back to the
-        # width-over-signal-to-noise scaling that a single-peak position
-        # uncertainty obeys asymptotically.
-        position_variance = float(np.square(fwhm_guess / max(np.sqrt(axis.size), 1.0)))
-
-    centre = float(parameters[0])
-    height = float(parameters[1])
-    fwhm_left = float(parameters[2])
-    if split:
-        fwhm_right = float(parameters[3])
-        eta = float(parameters[4])
-        intercept = float(parameters[5])
-        slope = float(parameters[6])
-    else:
-        fwhm_right = fwhm_left
-        eta = float(parameters[3])
-        intercept = float(parameters[4])
-        slope = float(parameters[5])
+    position_variance = _position_variance(
+        jacobian(parameters),
+        reduced_chi_squared,
+        fwhm_guess=fwhm_guess,
+        point_count=axis.size,
+    )
+    centre, height, fwhm_left, fwhm_right, eta, intercept, slope = _peak_parameters(
+        parameters, split=split
+    )
 
     mean_fwhm = 0.5 * (fwhm_left + fwhm_right)
     area = 0.5 * (

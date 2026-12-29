@@ -459,6 +459,185 @@ def _unidentifiable_reason(
     return "the measured orientations do not constrain every requested component."
 
 
+def _require_stress_inputs(
+    peaks: Sequence[StressPeak],
+    *,
+    stress_state: StressState,
+    wavelength_angstrom: float,
+    d0_angstrom: float,
+    d0_uncertainty_angstrom: float,
+    refine_d0: bool,
+) -> None:
+    """A known state, three or more peaks, positive d0 and wavelength, a refinable d0."""
+
+    if stress_state not in STRESS_STATES:
+        raise ValueError(f"stress_state must be one of {STRESS_STATES}.")
+    if len(peaks) < 3:
+        raise ValueError("At least three peak positions are needed.")
+    if d0_angstrom <= 0.0 or wavelength_angstrom <= 0.0:
+        raise ValueError("d0 and the wavelength must be positive.")
+    if d0_uncertainty_angstrom < 0.0:
+        raise ValueError("u(d0) must be non-negative.")
+    if refine_d0 and stress_state == "triaxial":
+        raise ValueError(
+            "d0 cannot be refined in a triaxial evaluation: sigma_33 and d0 enter the strain "
+            "identically at every tilt, so the data cannot separate them."
+        )
+
+
+def _included_measurements(excluded: Iterable[int], count: int) -> np.ndarray:
+    """A mask of the measurements kept after the exclusions; at least three must remain."""
+
+    included = np.ones(count, dtype=bool)
+    for index in excluded:
+        if not 0 <= int(index) < count:
+            raise ValueError(f"Excluded index {index} is outside 0..{count - 1}.")
+        included[int(index)] = False
+    if int(np.count_nonzero(included)) < 3:
+        raise ValueError(
+            f"Only {int(np.count_nonzero(included))} measurements remain after the exclusions; "
+            "at least three are needed."
+        )
+    return included
+
+
+def _tensor_unavailable_reason(
+    augmented: np.ndarray,
+    stress_state: StressState,
+    phi: np.ndarray,
+    psi: np.ndarray,
+    refine_d0: bool,
+) -> str | None:
+    """Why the tensor cannot be fitted to these measurements, or ``None`` when it can."""
+
+    if not _identifiable(augmented) or augmented.shape[0] <= augmented.shape[1]:
+        reason = _unidentifiable_reason(stress_state, phi, psi, refine_d0)
+        if augmented.shape[0] <= augmented.shape[1] and _identifiable(augmented):
+            reason = (
+                f"{augmented.shape[1]} unknowns need more than {augmented.shape[0]} measurements "
+                "to leave a degree of freedom for the uncertainty."
+            )
+        return reason
+    return None
+
+
+@dataclass(frozen=True)
+class _TensorRequest:
+    """A tensor fit's state, included measurements, elastic constants and Monte Carlo budget."""
+
+    stress_state: StressState
+    components: tuple[str, ...]
+    phi: np.ndarray
+    psi: np.ndarray
+    d: np.ndarray
+    u_d: np.ndarray
+    dec: DiffractionElasticConstants
+    monte_carlo_draws: int
+    seed: int
+    external_only: bool
+
+
+def _refined_d0_tensor(
+    request: _TensorRequest, augmented: np.ndarray
+) -> tuple[StressTensorFit, float, float]:
+    """Fit d0 with the stresses: the tensor, the refined d0 and its uncertainty.
+
+    The unknowns are d0 and d0 times each stress, so the stresses and their covariance follow
+    from the coefficients by the Jacobian of the division.
+    """
+
+    coefficients, covariance_p, chi2, dof = _weighted_least_squares(
+        augmented, request.d, request.u_d
+    )
+    d0 = float(coefficients[0])
+    values = coefficients[1:] / d0
+    jacobian = np.zeros((values.size, coefficients.size))
+    jacobian[:, 0] = -coefficients[1:] / d0**2
+    jacobian[:, 1:] = np.eye(values.size) / d0
+    covariance = jacobian @ covariance_p @ jacobian.T
+    reduced = chi2 / dof
+    u_d0 = math.sqrt(covariance_p[0, 0] * max(1.0, reduced))
+    tensor = _assemble_fit(
+        request.stress_state,
+        request.components,
+        values,
+        covariance,
+        reduced,
+        dof,
+        request.phi,
+        request.psi,
+        request.d,
+        request.u_d,
+        d0,
+        None,
+        request.dec,
+        request.monte_carlo_draws,
+        request.seed,
+        refine_d0=True,
+        external_only=request.external_only,
+    )
+    return tensor, d0, u_d0
+
+
+def _fixed_d0_tensor(
+    request: _TensorRequest, design: np.ndarray, *, d0: float, u_d0: float
+) -> StressTensorFit:
+    """Fit the stresses to the strains against the given d0."""
+
+    strain = request.d / d0 - 1.0
+    u_strain = request.u_d / d0
+    values, covariance, chi2, dof = _weighted_least_squares(design, strain, u_strain)
+    return _assemble_fit(
+        request.stress_state,
+        request.components,
+        values,
+        covariance,
+        chi2 / dof,
+        dof,
+        request.phi,
+        request.psi,
+        request.d,
+        request.u_d,
+        d0,
+        u_d0,
+        request.dec,
+        request.monte_carlo_draws,
+        request.seed,
+        refine_d0=False,
+        external_only=request.external_only,
+    )
+
+
+def _with_every_residual(
+    tensor: StressTensorFit,
+    *,
+    phi: np.ndarray,
+    psi: np.ndarray,
+    d: np.ndarray,
+    u_d: np.ndarray,
+    d0: float,
+    dec: DiffractionElasticConstants,
+    included: np.ndarray,
+) -> tuple[StressTensorFit, np.ndarray]:
+    """The tensor with the prediction and residual for every measurement, and deleted residuals.
+
+    Every measurement includes the excluded ones, so an analyst can see how far off the tensor
+    fitted without them puts them.
+    """
+
+    full_design = strain_design_matrix(
+        phi,
+        psi,
+        s1_per_tpa=dec.s1_per_tpa,
+        half_s2_per_tpa=dec.half_s2_per_tpa,
+        components=tensor.component_names,
+    )
+    fitted = full_design @ tensor.values_mpa
+    tensor = replace(tensor, fitted_strain=fitted, residual_strain=(d / d0 - 1.0) - fitted)
+    deleted = _deleted_residuals(full_design, d / d0 - 1.0, u_d / d0, included)
+    return tensor, deleted
+
+
 def determine_residual_stress(
     peaks: Sequence[StressPeak],
     *,
@@ -539,19 +718,14 @@ def determine_residual_stress(
         state.
     """
 
-    if stress_state not in STRESS_STATES:
-        raise ValueError(f"stress_state must be one of {STRESS_STATES}.")
-    if len(peaks) < 3:
-        raise ValueError("At least three peak positions are needed.")
-    if d0_angstrom <= 0.0 or wavelength_angstrom <= 0.0:
-        raise ValueError("d0 and the wavelength must be positive.")
-    if d0_uncertainty_angstrom < 0.0:
-        raise ValueError("u(d0) must be non-negative.")
-    if refine_d0 and stress_state == "triaxial":
-        raise ValueError(
-            "d0 cannot be refined in a triaxial evaluation: sigma_33 and d0 enter the strain "
-            "identically at every tilt, so the data cannot separate them."
-        )
+    _require_stress_inputs(
+        peaks,
+        stress_state=stress_state,
+        wavelength_angstrom=wavelength_angstrom,
+        d0_angstrom=d0_angstrom,
+        d0_uncertainty_angstrom=d0_uncertainty_angstrom,
+        refine_d0=refine_d0,
+    )
     peaks = tuple(peaks)
     phi = np.array([peak.phi_deg for peak in peaks])
     psi = np.array([peak.psi_deg for peak in peaks])
@@ -563,16 +737,7 @@ def determine_residual_stress(
 
     # Every array below the next line holds the included measurements only; the
     # full-length ones are kept for the result.
-    included = np.ones(len(peaks), dtype=bool)
-    for index in excluded:
-        if not 0 <= int(index) < len(peaks):
-            raise ValueError(f"Excluded index {index} is outside 0..{len(peaks) - 1}.")
-        included[int(index)] = False
-    if int(np.count_nonzero(included)) < 3:
-        raise ValueError(
-            f"Only {int(np.count_nonzero(included))} measurements remain after the exclusions; "
-            "at least three are needed."
-        )
+    included = _included_measurements(excluded, len(peaks))
     all_phi, all_psi, all_d, all_u_d = phi, psi, d, u_d
     phi, psi, d, u_d = phi[included], psi[included], d[included], u_d[included]
 
@@ -589,87 +754,41 @@ def determine_residual_stress(
         peak.uncertainty_is_nominal for peak, keep in zip(peaks, included, strict=True) if keep
     )
     tensor: StressTensorFit | None = None
-    reason: str | None = None
     d0 = float(d0_angstrom)
     u_d0 = float(d0_uncertainty_angstrom)
 
     augmented = np.column_stack((np.ones(d.size), design)) if refine_d0 else design
-    if not _identifiable(augmented) or augmented.shape[0] <= augmented.shape[1]:
-        reason = _unidentifiable_reason(stress_state, phi, psi, refine_d0)
-        if augmented.shape[0] <= augmented.shape[1] and _identifiable(augmented):
-            reason = (
-                f"{augmented.shape[1]} unknowns need more than {augmented.shape[0]} measurements "
-                "to leave a degree of freedom for the uncertainty."
-            )
-    elif refine_d0:
-        coefficients, covariance_p, chi2, dof = _weighted_least_squares(augmented, d, u_d)
-        d0 = float(coefficients[0])
-        values = coefficients[1:] / d0
-        jacobian = np.zeros((values.size, coefficients.size))
-        jacobian[:, 0] = -coefficients[1:] / d0**2
-        jacobian[:, 1:] = np.eye(values.size) / d0
-        covariance = jacobian @ covariance_p @ jacobian.T
-        reduced = chi2 / dof
-        u_d0 = math.sqrt(covariance_p[0, 0] * max(1.0, reduced))
-        tensor = _assemble_fit(
-            stress_state,
-            components,
-            values,
-            covariance,
-            reduced,
-            dof,
-            phi,
-            psi,
-            d,
-            u_d,
-            d0,
-            None,
-            dec,
-            monte_carlo_draws,
-            seed,
-            refine_d0=True,
+    reason = _tensor_unavailable_reason(augmented, stress_state, phi, psi, refine_d0)
+    if reason is None:
+        request = _TensorRequest(
+            stress_state=stress_state,
+            components=components,
+            phi=phi,
+            psi=psi,
+            d=d,
+            u_d=u_d,
+            dec=dec,
+            monte_carlo_draws=monte_carlo_draws,
+            seed=seed,
             external_only=nominal,
         )
-    else:
-        strain = d / d0 - 1.0
-        u_strain = u_d / d0
-        values, covariance, chi2, dof = _weighted_least_squares(design, strain, u_strain)
-        tensor = _assemble_fit(
-            stress_state,
-            components,
-            values,
-            covariance,
-            chi2 / dof,
-            dof,
-            phi,
-            psi,
-            d,
-            u_d,
-            d0,
-            u_d0,
-            dec,
-            monte_carlo_draws,
-            seed,
-            refine_d0=False,
-            external_only=nominal,
-        )
+        if refine_d0:
+            tensor, d0, u_d0 = _refined_d0_tensor(request, augmented)
+        else:
+            tensor = _fixed_d0_tensor(request, design, d0=d0, u_d0=u_d0)
 
+    deleted: np.ndarray | None = None
     if tensor is not None:
-        # The prediction, and so the residual, for every measurement -- the
-        # excluded ones too, so an analyst can see how far off the tensor
-        # fitted without them puts them.
-        full_design = strain_design_matrix(
-            all_phi,
-            all_psi,
-            s1_per_tpa=dec.s1_per_tpa,
-            half_s2_per_tpa=dec.half_s2_per_tpa,
-            components=tensor.component_names,
+        tensor, deleted = _with_every_residual(
+            tensor,
+            phi=all_phi,
+            psi=all_psi,
+            d=all_d,
+            u_d=all_u_d,
+            d0=d0,
+            dec=dec,
+            included=included,
         )
-        fitted = full_design @ tensor.values_mpa
-        tensor = replace(tensor, fitted_strain=fitted, residual_strain=(all_d / d0 - 1.0) - fitted)
-        deleted = _deleted_residuals(full_design, all_d / d0 - 1.0, all_u_d / d0, included)
-    else:
-        deleted = None
     regressions = fit_sin2psi_lines(phi, psi, d, u_d, d0_angstrom=d0, dec=dec)
     return ResidualStressResult(
         wavelength_angstrom=float(wavelength_angstrom),
