@@ -14,6 +14,7 @@ import math
 import numpy as np
 import pytest
 
+from pytex.diffraction._residual_stress_peaks import _window_centroid_weights
 from pytex.diffraction.xrd import RadiationSpec
 from pytex.diffraction.xrd_residual_stress import (
     RESIDUAL_STRESS_SCHEMA,
@@ -22,7 +23,6 @@ from pytex.diffraction.xrd_residual_stress import (
     Sin2PsiMeasurement,
     StressPeak,
     StressScan,
-    _window_centroid_weights,
     determine_residual_stress,
     fit_sin2psi_lines,
     kroener_shear_modulus_cubic,
@@ -193,7 +193,7 @@ def test_voigt_constants_are_reflection_independent_and_hill_is_the_mean() -> No
 
 
 def test_kroener_iteration_reaches_the_root_of_kroeners_cubic() -> None:
-    from pytex.diffraction.xrd_residual_stress import _kroener_grain_compliance, _to_mandel
+    from pytex.diffraction._residual_stress_elasticity import _kroener_grain_compliance, _to_mandel
 
     for c11, c12, c44 in ((231.4, 134.7, 116.4), (168.4, 121.4, 75.4), (107.3, 60.9, 28.3)):
         stiffness = StiffnessTensor.cubic(c11, c12, c44)

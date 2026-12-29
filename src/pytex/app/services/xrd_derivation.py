@@ -863,13 +863,13 @@ def lattice_derivation(
     determination, which measures no individual peak.
     """
 
-    from pytex.diffraction.xrd_lattice_parameter import (
+    from pytex.diffraction._lattice_parameter_model import (
         _cell_from_reciprocal_tensor,
         _constraint_matrix,
         _quadratic_rows,
         _reciprocal_tensor,
-        extrapolation_values,
     )
+    from pytex.diffraction.xrd_lattice_parameter import extrapolation_values
 
     if indexing is None or result.method not in {"cohen", "average"}:
         return ()

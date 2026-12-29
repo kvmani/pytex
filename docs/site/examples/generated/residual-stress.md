@@ -93,9 +93,10 @@ For cubic crystals Kroener's self-consistent shear modulus is the positive root 
 
 ```python
 import numpy as np
-from pytex.diffraction.xrd_residual_stress import (
-    _kroener_grain_compliance, _to_mandel, single_crystal_stiffness,
+from pytex.diffraction._residual_stress_elasticity import (
+    _kroener_grain_compliance, _to_mandel,
 )
+from pytex.diffraction.xrd_residual_stress import single_crystal_stiffness
 ```
 
 :::

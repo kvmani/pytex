@@ -449,6 +449,13 @@ Module layout, no effect on results:
   none above 830 lines). The workbench manifest is byte-identical and every
   example gives the same result. `xrd.PATTERN_FILE_SUFFIXES` keeps its import
   path.
+- `pytex.diffraction.xrd_residual_stress` and
+  `pytex.diffraction.xrd_lattice_parameter` (3,062 and 2,048 lines) are now
+  facades over private parts (`diffraction/_residual_stress_*`, six parts, and
+  `diffraction/_lattice_parameter_*`, five; none above 950 lines). Both keep
+  their `__all__`, so every public name keeps its import path. The private
+  helpers live in the parts; the residual-stress worked example that checks
+  Kroener's shear modulus now imports them from `_residual_stress_elasticity`.
 - The class-model atlas places a class defined in a private module under the
   public module that exports it. This also adds `ParentReconstructionResult`,
   which it had left out (359 public classes, was 358).

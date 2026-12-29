@@ -45,6 +45,58 @@ Baseline (2026-12-29; `python scripts/quality_metrics.py`, coverage at `0415246`
 - Done when no module under `src/` exceeds 2,000 lines and the module-size ratchet's limit holds
   without a single per-module exception.
 
+### Q4.7 split `diffraction/xrd_residual_stress.py` and `xrd_lattice_parameter.py` (2026-12-29, Claude; done)
+
+- Layout: `xrd_residual_stress.py` goes from 3,062 lines to a 214-line facade (its 155-line
+  docstring is the method note) over six private parts, and `xrd_lattice_parameter.py` from
+  2,048 to a 177-line facade over five:
+
+  | Part | Lines | Holds |
+  | --- | ---: | --- |
+  | `_residual_stress_geometry` | 219 | stress states, elastic models, components, citations; `measurement_direction`, `strain_design_matrix` |
+  | `_residual_stress_elasticity` | 500 | `single_crystal_stiffness`, Kroener's scheme, `DiffractionElasticConstants` |
+  | `_residual_stress_peaks` | 728 | `StressScan`, `Sin2PsiMeasurement`, `lpa_factor`, `StressPeak`, `locate_stress_peak` |
+  | `_residual_stress_regression` | 322 | `Sin2PsiRegression`, `fit_sin2psi_lines` |
+  | `_residual_stress_tensor` | 941 | `StressTensorFit`, `ResidualStressResult`, `determine_residual_stress` |
+  | `_residual_stress_pipeline` | 363 | `residual_stress_pipeline`, the simulated measurement, scan parsing |
+  | `_lattice_parameter_model` | 321 | methods, extrapolation functions, crystal-system constraints, the reciprocal metric |
+  | `_lattice_parameter_result` | 503 | `LatticeParameterResult` and its propagated uncertainty |
+  | `_lattice_parameter_fit` | 377 | `determine_lattice_parameters`, `nelson_riley_extrapolation` |
+  | `_lattice_parameter_le_bail` | 510 | `determine_lattice_parameters_le_bail` |
+  | `_lattice_parameter_pipeline` | 311 | `determine_lattice_parameters_from_pattern`, `lattice_parameter_pipeline` |
+
+- Code moved verbatim: 67 and 25 statements, each found verbatim in exactly one part; all 70 and
+  106 comment lines survive. No part uses a later one. Both facades keep their `__all__` (31 and
+  15 names) unchanged.
+- Moved with the code (library rule, protocol section 9): `app/services/xrd_derivation.py` imports
+  four helpers of the lattice-parameter fit from `_lattice_parameter_model`;
+  `test_xrd_residual_stress.py` imports three helpers from their parts; the worked example
+  `stress-kroener-shear-modulus-ferrite` imports `_kroener_grain_compliance` and `_to_mandel` from
+  `_residual_stress_elasticity`, so its generated page changes in those import lines only. Three
+  complexity-baseline keys follow their functions (`locate_stress_peak`,
+  `determine_lattice_parameters_le_bail`, `LatticeParameterResult.__post_init__`), at the same
+  ceilings. No test patches either module with `setattr`.
+- Found while checking: my importer scan read Python files only, so it missed the worked example,
+  whose code is a string; the worked-example run caught it (`ImportError`). Every
+  `worked_examples/` and `docs/` file is now scanned for private imports from the modules still
+  to split; none remain.
+- Evidence:
+  - worked examples regenerated: every computed value identical; the only change is the import
+    lines above;
+  - lane on a frozen copy of the tree, one pytest per file, four at a time: every `test_xrd_*.py`
+    and `test_app_xrd*.py`, the integration tests, derivations, residual-stress figures,
+    notebooks, worked examples, domain models, class atlas, documentation policy, ratchets,
+    integrity, refactoring tool and release metadata (28 files): 1,112 passed, 0 failed, no
+    warnings;
+  - Sphinx with `--max-warnings 0` passes on the same copy. A first run failed in notebook 13:
+    its Jupyter kernel is a separate process, which imported `pytex` from the live tree through
+    the editable install while a later split was half done there. With `PYTHONPATH` set to the
+    copy, notebook 13 runs and the build passes;
+  - `ruff`, `mypy src` (275 files), the integrity check, the API snapshot (no change) and the
+    class atlas (no change) pass; `module_lines` loses both entries.
+- Metrics: modules above 2,000 lines 9 to 7, above 3,000 lines 1 to 0; the largest is now
+  `texture/models.py` (2,727).
+
 ### Q4.4 split `app/services/xrd.py` and `xrd_stress.py` (2026-12-29, Claude; done)
 
 - Layout: `xrd.py` goes from 3,603 lines to a 28-line facade over eight new private parts

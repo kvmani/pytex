@@ -135,9 +135,10 @@ KROENER_SHEAR_MODULUS = WorkedExample(
     ),
     setup=(
         "import numpy as np\n"
-        "from pytex.diffraction.xrd_residual_stress import (\n"
-        "    _kroener_grain_compliance, _to_mandel, single_crystal_stiffness,\n"
+        "from pytex.diffraction._residual_stress_elasticity import (\n"
+        "    _kroener_grain_compliance, _to_mandel,\n"
         ")\n"
+        "from pytex.diffraction.xrd_residual_stress import single_crystal_stiffness\n"
     ),
     code=(
         "stiffness = np.asarray(single_crystal_stiffness('fe_bcc').tensor)\n"

@@ -4,9 +4,9 @@
   "complexity": {
     "src/pytex/adapters/scan_files.py::read_oh5": 29,
     "src/pytex/diffraction/models.py::DiffractionGeometry.__post_init__": 29,
-    "src/pytex/diffraction/xrd_residual_stress.py::locate_stress_peak": 24,
+    "src/pytex/diffraction/_residual_stress_peaks.py::locate_stress_peak": 24,
     "src/pytex/adapters/scan_files.py::read_ctf": 23,
-    "src/pytex/diffraction/xrd_lattice_parameter.py::determine_lattice_parameters_le_bail": 22,
+    "src/pytex/diffraction/_lattice_parameter_le_bail.py::determine_lattice_parameters_le_bail": 22,
     "src/pytex/core/_orientation_inputs.py::_coerce_plane_direction_vectors": 20,
     "src/pytex/diffraction/models.py::KinematicSimulation.simulate_spots": 20,
     "src/pytex/diffraction/xrd_peaks.py::detect_peaks": 19,
@@ -19,22 +19,20 @@
     "src/pytex/diffraction/xrd_corrections.py::profile_view": 17,
     "src/pytex/ebsd/_map_segmentation.py::GrainSegmentation.merge_small_grains": 17,
     "src/pytex/texture/harmonics.py::HarmonicODFReconstructionReport.__post_init__": 17,
+    "src/pytex/diffraction/_lattice_parameter_result.py::LatticeParameterResult.__post_init__": 16,
     "src/pytex/diffraction/cbed.py::ConvergentBeamConfig.__post_init__": 16,
-    "src/pytex/diffraction/lattice_fit.py::fit_planar_lattice": 16,
-    "src/pytex/diffraction/xrd_lattice_parameter.py::LatticeParameterResult.__post_init__": 16
+    "src/pytex/diffraction/lattice_fit.py::fit_planar_lattice": 16
   },
   "module_line_limit": 2000,
   "module_growth_allowance": 50,
   "module_lines": {
-    "src/pytex/diffraction/xrd_residual_stress.py": 3112,
     "src/pytex/texture/models.py": 2755,
     "src/pytex/app/services/calculator.py": 2524,
     "src/pytex/diffraction/models.py": 2481,
     "src/pytex/app/services/crystal.py": 2384,
     "src/pytex/app/services/ebsd.py": 2360,
     "src/pytex/contracts.py": 2140,
-    "src/pytex/plotting/crystal3d.py": 2130,
-    "src/pytex/diffraction/xrd_lattice_parameter.py": 2098
+    "src/pytex/plotting/crystal3d.py": 2130
   },
   "docstring_gaps": {},
   "type_ignores": 22,
