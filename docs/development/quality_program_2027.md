@@ -116,7 +116,7 @@ may take any open WP.
 | Q4.3 | Split `ebsd/models.py` (4,033; 3,754 after Q3.1 moved the topology helpers to `ebsd/_map_topology.py`) | `ebsd/models*`, `ebsd/_*` | Q3.1 | Claude | done (commit tagged `[Q4.1][Q4.2][Q4.3]`; facade over `ebsd/_map_*` and `ebsd/_crystal_map.py`, largest 1,768) |
 | Q4.4 | Split `app/services/xrd.py` (4,614; 3,603 after Q3.4 moved the result-stage builders to `app/services/_xrd_stages.py`) and `xrd_stress.py` | `app/services/xrd*`, `app/services/_xrd*` | Q3.4 | Codex | open |
 | Q4.5 | Split `app/services/tem.py` (4,139) and `tem_hrem.py` | `app/services/tem*` | Q0 | Codex | open |
-| Q4.6 | Split `app/services/variants.py` (3,570) | `app/services/variants*` | Q0 | either (released by Claude 2026-12-29) | open |
+| Q4.6 | Split `app/services/variants.py` (3,570) | `app/services/variants*` | Q0 | either (released by Claude 2026-12-29) | claimed by Claude 2026-12-29 |
 | Q4.7 | Split `diffraction/xrd_residual_stress.py` (3,062) and `xrd_lattice_parameter.py` | those modules | Q3.2 | Codex | open |
 | Q4.8 | The remaining modules above 2,000 lines (`texture/models.py`, `diffraction/models.py`, `contracts.py`, `plotting/crystal3d.py` (2,080 after Q3.3), `app/services/{calculator,ebsd,crystal}.py` (`ebsd.py` 2,310 after Q3.4)) | those modules | Q4.1–Q4.7 | either | open |
 | Q5.1 | Docstrings: the 122 undocumented public definitions (baseline list), then ruff `D1` enforced | docstrings only | Q0 | Claude | done (commit tagged `[Q5.1]`; D100-D104 enforced, D105/D107 left to class docstrings) |

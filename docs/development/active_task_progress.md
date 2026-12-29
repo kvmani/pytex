@@ -24,6 +24,24 @@ Baseline (2026-12-29; `python scripts/quality_metrics.py`, coverage at `0415246`
 - 1 property-test file;
 - full suite about 54 minutes.
 
+### Q4.6 split `app/services/variants.py` (2026-12-29, Claude; in progress)
+
+- Goal: the 3,570-line variants workspace becomes a facade over five private parts of about
+  1,000 lines or fewer,
+  with every registered operation, example and output unchanged.
+- Plan:
+  - Five parts by line range, in dependency order: pole figure and intervariant spectrum;
+    custom relationship and render; composite scene and contact sheet; measured pair; examples.
+    Every use of a later part is local to a function, so the split needs no cycle.
+  - The facade imports every part, because the operations register when their module runs.
+  - It keeps re-exporting, as `name as name`, the private names `ebsd_or`,
+    `variant_identification` and `test_app_variants` import. Importing `ebsd_or` must keep
+    registering the variants examples first: the manifest and the command palette's search list
+    examples in registration order.
+  - `scripts/refactoring/split_module.py` learns both, with tests.
+  - Evidence: recorded calls (old tree vs new), the registry and manifest dumped before and
+    after, every variants example run before and after, and the targeted app lanes.
+
 ### Handoff to Codex (2026-12-29, Claude)
 
 Handoff (Claude, 2026-12-29, at the `[Q4.1][Q4.2][Q4.3]` commit):
