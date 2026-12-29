@@ -28,7 +28,7 @@ from pytex.diffraction.solving import (
 
 
 def _matplotlib() -> Any:
-    """pyplot, imported on demand. See `pytex.plotting.crystal3d._to_hex`."""
+    """pyplot, imported on demand. See `pytex.plotting._crystal_mesh._to_hex`."""
 
     import matplotlib.pyplot as plt
 

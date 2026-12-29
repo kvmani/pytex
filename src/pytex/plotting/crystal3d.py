@@ -26,7 +26,6 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from functools import lru_cache
 from itertools import product
 from typing import Any
 
@@ -40,6 +39,11 @@ from pytex.core._chemistry import (
 )
 from pytex.core.lattice import AtomicSite, CrystalDirection, CrystalPlane, MillerIndex, Phase
 from pytex.core.notation import format_direction_indices, format_plane_indices
+from pytex.plotting._crystal_mesh import (
+    _accumulate_crystal_mesh,
+    _to_hex,
+    _to_rgb,
+)
 from pytex.plotting.frames import add_frame_indicator
 from pytex.plotting.primitives import (
     CellRegion,
@@ -48,29 +52,6 @@ from pytex.plotting.primitives import (
     lattice_plane_polygon,
 )
 from pytex.plotting.styles import _deep_merge, resolve_style
-
-
-def _to_hex(color: Any) -> str:
-    """``matplotlib.colors.to_hex``, imported on demand.
-
-    matplotlib is a required dependency, but a heavy one, and the repository
-    forbids import-time coupling to heavy scientific stacks: a module-level
-    ``from matplotlib.colors import to_hex`` would make every ``import pytex``
-    pay for it. Importing inside the call costs one cached dict lookup.
-    """
-
-    from matplotlib.colors import to_hex
-
-    return str(to_hex(color))
-
-
-def _to_rgb(color: Any) -> tuple[float, float, float]:
-    """``matplotlib.colors.to_rgb``, imported on demand. See :func:`_to_hex`."""
-
-    from matplotlib.colors import to_rgb
-    red, green, blue = to_rgb(color)
-    return (float(red), float(green), float(blue))
-
 
 # VESTA-style render presets: each maps to style overrides (and build behavior)
 # so one keyword switches the whole visual system. User style_overrides win.
@@ -1330,6 +1311,74 @@ def build_crystal_scene(
     # different volume from the rhombic block: three cells rather than one, so
     # its atoms are filtered out of a larger block rather than tiled.
     as_prism = bool(hexagonal_prism) and has_hexagonal_axes(phase)
+    atom_data = _scene_atom_data(
+        phase,
+        repeats,
+        as_prism=as_prism,
+        include_boundary_atoms=include_boundary_atoms,
+        slab_hkl=slab_hkl,
+        slab_thickness_angstrom=slab_thickness_angstrom,
+    )
+    atoms = _atom_glyphs_from_sites(atom_data, crystal_style, atom_label_mode=atom_label_mode)
+    bonds = _scene_bonds(atoms, crystal_style, bond_tolerance_angstrom) if show_bonds else []
+    cells = _scene_cells(
+        phase,
+        repeats,
+        as_prism=as_prism,
+        show_unit_cells=show_unit_cells,
+        cell_overlays=cell_overlays,
+        crystal_style=crystal_style,
+    )
+    planes = _scene_planes(
+        phase,
+        repeats,
+        as_prism=as_prism,
+        plane_hkls=plane_hkls,
+        plane_overlays=plane_overlays,
+        crystal_style=crystal_style,
+    )
+    directions = _scene_directions(phase, repeats, direction_overlays, crystal_style)
+    if site_vectors:
+        directions.extend(_scene_site_vectors(atom_data, site_vectors, crystal_style))
+    effective_polyhedra_species = polyhedra_species
+    if render_style == "polyhedral" and not effective_polyhedra_species:
+        # VESTA polyhedral style: every species that achieves >= 4-coordination
+        # gets its coordination polyhedron unless the caller narrows the set.
+        effective_polyhedra_species = tuple(
+            dict.fromkeys(site.species for site, _ in atom_data)
+        )
+    return CrystalScene(
+        phase=phase,
+        atoms=atoms,
+        bonds=tuple(bonds),
+        cells=tuple(cells),
+        planes=tuple(planes),
+        directions=tuple(directions),
+        # In prism mode the prism *is* the cell being shown, so the rhombic
+        # supercell box is not drawn around it: two outlines would say the
+        # crystal has boundaries in two different places.
+        lattice_edges=() if as_prism else _supercell_box_edges(phase, repeats),
+        repeats=repeats,
+        polyhedra=_coordination_polyhedra(
+            atoms,
+            species=effective_polyhedra_species,
+            bond_tolerance_angstrom=bond_tolerance_angstrom,
+            crystal_style=crystal_style,
+        ),
+    )
+
+
+def _scene_atom_data(
+    phase: Phase,
+    repeats: tuple[int, int, int],
+    *,
+    as_prism: bool,
+    include_boundary_atoms: bool,
+    slab_hkl: tuple[int, int, int] | None,
+    slab_thickness_angstrom: float | None,
+) -> list[tuple[AtomicSite, np.ndarray]]:
+    """The displayed sites and their crystal-Cartesian positions, slab-filtered."""
+
     atom_data = (
         _hexagonal_prism_atom_positions(
             phase, repeats, include_boundary_atoms=include_boundary_atoms
@@ -1339,44 +1388,73 @@ def build_crystal_scene(
             phase, repeats, include_boundary_atoms=include_boundary_atoms
         )
     )
-    if slab_hkl is not None and slab_thickness_angstrom is not None:
-        normal = phase.lattice.reciprocal_basis().matrix @ np.array(slab_hkl, dtype=np.float64)
-        normal = normal / np.linalg.norm(normal)
-        filtered: list[tuple[AtomicSite, np.ndarray]] = []
-        for site, position in atom_data:
-            distance = abs(float(np.dot(position, normal)) - 1.0 / np.linalg.norm(normal))
-            if distance <= slab_thickness_angstrom:
-                filtered.append((site, position))
-        atom_data = filtered
-    atoms = _atom_glyphs_from_sites(atom_data, crystal_style, atom_label_mode=atom_label_mode)
+    if slab_hkl is None or slab_thickness_angstrom is None:
+        return list(atom_data)
+    normal = phase.lattice.reciprocal_basis().matrix @ np.array(slab_hkl, dtype=np.float64)
+    normal = normal / np.linalg.norm(normal)
+    filtered: list[tuple[AtomicSite, np.ndarray]] = []
+    for site, position in atom_data:
+        distance = abs(float(np.dot(position, normal)) - 1.0 / np.linalg.norm(normal))
+        if distance <= slab_thickness_angstrom:
+            filtered.append((site, position))
+    return filtered
+
+
+def _scene_bonds(
+    atoms: Sequence[CrystalAtomGlyph],
+    crystal_style: Mapping[str, Any],
+    bond_tolerance_angstrom: float,
+) -> list[CrystalBondGlyph]:
+    """Bonds between atom pairs closer than their covalent radii plus the tolerance."""
+
+    two_tone = str(crystal_style.get("bond_color_mode", "two_tone")).lower() == "two_tone"
     bonds: list[CrystalBondGlyph] = []
-    if show_bonds:
-        two_tone = str(crystal_style.get("bond_color_mode", "two_tone")).lower() == "two_tone"
-        for i, atom_i in enumerate(atoms):
-            for atom_j in atoms[i + 1 :]:
-                cutoff = (
-                    covalent_radius_angstrom(atom_i.species)
-                    + covalent_radius_angstrom(atom_j.species)
-                    + bond_tolerance_angstrom
+    for i, atom_i in enumerate(atoms):
+        for atom_j in atoms[i + 1 :]:
+            cutoff = (
+                covalent_radius_angstrom(atom_i.species)
+                + covalent_radius_angstrom(atom_j.species)
+                + bond_tolerance_angstrom
+            )
+            pair_distance = float(
+                np.linalg.norm(atom_i.position_angstrom - atom_j.position_angstrom)
+            )
+            if not 1e-6 < pair_distance <= cutoff:
+                continue
+            bonds.append(
+                CrystalBondGlyph(
+                    start_angstrom=atom_i.position_angstrom,
+                    end_angstrom=atom_j.position_angstrom,
+                    color=crystal_style["bond_color"],
+                    alpha=float(crystal_style["bond_alpha"]),
+                    radius_angstrom=float(crystal_style["bond_radius_scale"])
+                    * min(atom_i.radius_angstrom, atom_j.radius_angstrom),
+                    start_color=atom_i.color if two_tone else None,
+                    end_color=atom_j.color if two_tone else None,
+                    start_species=atom_i.species,
+                    end_species=atom_j.species,
                 )
-                pair_distance = float(
-                    np.linalg.norm(atom_i.position_angstrom - atom_j.position_angstrom)
-                )
-                if 1e-6 < pair_distance <= cutoff:
-                    bonds.append(
-                        CrystalBondGlyph(
-                            start_angstrom=atom_i.position_angstrom,
-                            end_angstrom=atom_j.position_angstrom,
-                            color=crystal_style["bond_color"],
-                            alpha=float(crystal_style["bond_alpha"]),
-                            radius_angstrom=float(crystal_style["bond_radius_scale"])
-                            * min(atom_i.radius_angstrom, atom_j.radius_angstrom),
-                            start_color=atom_i.color if two_tone else None,
-                            end_color=atom_j.color if two_tone else None,
-                            start_species=atom_i.species,
-                            end_species=atom_j.species,
-                        )
-                    )
+            )
+    return bonds
+
+
+def _styled(override: Any, crystal_style: Mapping[str, Any], key: str) -> float:
+    """An overlay's own value, or the theme's when the overlay leaves it unset."""
+
+    return float(crystal_style[key] if override is None else override)
+
+
+def _scene_cells(
+    phase: Phase,
+    repeats: tuple[int, int, int],
+    *,
+    as_prism: bool,
+    show_unit_cells: bool,
+    cell_overlays: tuple[CrystalCellOverlay, ...],
+    crystal_style: Mapping[str, Any],
+) -> list[CrystalCellGlyph]:
+    """The default cell outlines, if asked for, followed by the caller's overlays."""
+
     if not show_unit_cells:
         default_cells: tuple[CrystalCellOverlay, ...] = ()
     elif as_prism:
@@ -1410,23 +1488,25 @@ def build_crystal_scene(
                 edges_angstrom=edges,
                 faces_angstrom=faces if cell_overlay.show_faces else (),
                 color=cell_overlay.color or crystal_style["cell_color"],
-                alpha=float(
-                    crystal_style["cell_alpha"]
-                    if cell_overlay.alpha is None
-                    else cell_overlay.alpha
-                ),
-                face_alpha=float(
-                    crystal_style["cell_face_alpha"]
-                    if cell_overlay.face_alpha is None
-                    else cell_overlay.face_alpha
-                ),
-                linewidth=float(
-                    crystal_style["cell_linewidth"]
-                    if cell_overlay.linewidth is None
-                    else cell_overlay.linewidth
-                ),
+                alpha=_styled(cell_overlay.alpha, crystal_style, "cell_alpha"),
+                face_alpha=_styled(cell_overlay.face_alpha, crystal_style, "cell_face_alpha"),
+                linewidth=_styled(cell_overlay.linewidth, crystal_style, "cell_linewidth"),
             )
         )
+    return cells
+
+
+def _scene_planes(
+    phase: Phase,
+    repeats: tuple[int, int, int],
+    *,
+    as_prism: bool,
+    plane_hkls: tuple[tuple[int, int, int], ...],
+    plane_overlays: tuple[CrystalPlane | CrystalPlaneOverlay, ...],
+    crystal_style: Mapping[str, Any],
+) -> list[CrystalPlaneGlyph]:
+    """Plane polygons clipped to the displayed volume; planes missing it are dropped."""
+
     merged_plane_overlays = tuple(
         CrystalPlaneOverlay(
             plane=CrystalPlane(MillerIndex(np.array(hkl), phase=phase), phase=phase),
@@ -1456,11 +1536,7 @@ def build_crystal_scene(
                 vertices_angstrom=polygon,
                 normal_angstrom=plane_overlay.plane.normal,
                 color=plane_overlay.color or crystal_style["plane_color"],
-                alpha=float(
-                    crystal_style["plane_alpha"]
-                    if plane_overlay.alpha is None
-                    else plane_overlay.alpha
-                ),
+                alpha=_styled(plane_overlay.alpha, crystal_style, "plane_alpha"),
                 label=plane_overlay.label or format_plane_indices(display_indices),
                 annotation_style=plane_overlay.annotation_style
                 or PlaneAnnotationStyle(
@@ -1470,12 +1546,23 @@ def build_crystal_scene(
                 ),
             )
         )
+    return planes
+
+
+def _scene_directions(
+    phase: Phase,
+    repeats: tuple[int, int, int],
+    direction_overlays: tuple[CrystalDirection | CrystalDirectionOverlay, ...],
+    crystal_style: Mapping[str, Any],
+) -> list[CrystalDirectionGlyph]:
+    """Direction arrows from anchors inside the repeated cell volume."""
+
     directions: list[CrystalDirectionGlyph] = []
     direct_basis = phase.lattice.direct_basis().matrix
+    max_repeats = np.array(repeats, dtype=np.float64)
     for direction_overlay in tuple(
         _coerce_direction_overlay(item, phase=phase) for item in direction_overlays
     ):
-        max_repeats = np.array(repeats, dtype=np.float64)
         if np.any(direction_overlay.anchor_fractional < -1e-9) or np.any(
             direction_overlay.anchor_fractional > max_repeats + 1e-9
         ):
@@ -1498,11 +1585,7 @@ def build_crystal_scene(
                 start_angstrom=direct_basis @ direction_overlay.anchor_fractional,
                 end_angstrom=direct_basis @ endpoint_fractional,
                 color=direction_overlay.color or crystal_style["direction_color"],
-                alpha=float(
-                    crystal_style["direction_alpha"]
-                    if direction_overlay.alpha is None
-                    else direction_overlay.alpha
-                ),
+                alpha=_styled(direction_overlay.alpha, crystal_style, "direction_alpha"),
                 label=direction_overlay.label
                 or (
                     format_direction_indices(direction_display_indices)
@@ -1517,66 +1600,51 @@ def build_crystal_scene(
                 ),
             )
         )
-    if site_vectors:
-        # VESTA vector convention: every periodic copy of a labelled site
-        # carries the same arrow (magnetic moment, displacement, force),
-        # drawn from the atom center in crystal Cartesian angstrom.
-        vector_color = str(crystal_style.get("site_vector_color", "#b91c1c"))
-        vector_style = DirectionAnnotationStyle(
-            color=vector_color,
-            fontsize=float(crystal_style["direction_label_fontsize"]),
-            offset_fraction=float(crystal_style["direction_label_offset_fraction"]),
-        )
-        vectors_by_label = {
-            str(label): as_float_array(vector, shape=(3,))
-            for label, vector in site_vectors.items()
-        }
-        unknown_labels = set(vectors_by_label) - {site.label for site, _ in atom_data}
-        if unknown_labels:
-            raise ValueError(
-                f"site_vectors labels not present in the displayed cell: {sorted(unknown_labels)!r}"
-            )
-        for site, position in atom_data:
-            vector = vectors_by_label.get(site.label)
-            if vector is None:
-                continue
-            directions.append(
-                CrystalDirectionGlyph(
-                    start_angstrom=position,
-                    end_angstrom=position + vector,
-                    color=vector_color,
-                    alpha=float(crystal_style["direction_alpha"]),
-                    label="",
-                    annotation_style=vector_style,
-                )
-            )
-    effective_polyhedra_species = polyhedra_species
-    if render_style == "polyhedral" and not effective_polyhedra_species:
-        # VESTA polyhedral style: every species that achieves >= 4-coordination
-        # gets its coordination polyhedron unless the caller narrows the set.
-        effective_polyhedra_species = tuple(
-            dict.fromkeys(site.species for site, _ in atom_data)
-        )
-    return CrystalScene(
-        phase=phase,
-        atoms=atoms,
-        bonds=tuple(bonds),
-        cells=tuple(cells),
-        planes=tuple(planes),
-        directions=tuple(directions),
-        # In prism mode the prism *is* the cell being shown, so the rhombic
-        # supercell box is not drawn around it: two outlines would say the
-        # crystal has boundaries in two different places.
-        lattice_edges=() if as_prism else _supercell_box_edges(phase, repeats),
-        repeats=repeats,
-        polyhedra=_coordination_polyhedra(
-            atoms,
-            species=effective_polyhedra_species,
-            bond_tolerance_angstrom=bond_tolerance_angstrom,
-            crystal_style=crystal_style,
-        ),
-    )
+    return directions
 
+
+def _scene_site_vectors(
+    atom_data: list[tuple[AtomicSite, np.ndarray]],
+    site_vectors: Mapping[str, Any],
+    crystal_style: Mapping[str, Any],
+) -> list[CrystalDirectionGlyph]:
+    """One arrow per periodic copy of each labelled site.
+
+    VESTA vector convention: every copy carries the same arrow (magnetic moment,
+    displacement, force), drawn from the atom centre in crystal Cartesian
+    angstrom.
+    """
+
+    vector_color = str(crystal_style.get("site_vector_color", "#b91c1c"))
+    vector_style = DirectionAnnotationStyle(
+        color=vector_color,
+        fontsize=float(crystal_style["direction_label_fontsize"]),
+        offset_fraction=float(crystal_style["direction_label_offset_fraction"]),
+    )
+    vectors_by_label = {
+        str(label): as_float_array(vector, shape=(3,)) for label, vector in site_vectors.items()
+    }
+    unknown_labels = set(vectors_by_label) - {site.label for site, _ in atom_data}
+    if unknown_labels:
+        raise ValueError(
+            f"site_vectors labels not present in the displayed cell: {sorted(unknown_labels)!r}"
+        )
+    arrows: list[CrystalDirectionGlyph] = []
+    for site, position in atom_data:
+        vector = vectors_by_label.get(site.label)
+        if vector is None:
+            continue
+        arrows.append(
+            CrystalDirectionGlyph(
+                start_angstrom=position,
+                end_angstrom=position + vector,
+                color=vector_color,
+                alpha=float(crystal_style["direction_alpha"]),
+                label="",
+                annotation_style=vector_style,
+            )
+        )
+    return arrows
 
 def _view_angles_from_direction(direction: np.ndarray) -> tuple[float, float]:
     vector = np.asarray(direction, dtype=np.float64)
@@ -1603,59 +1671,6 @@ def _view_vector_from_angles(elev_deg: float, azim_deg: float) -> np.ndarray:
         [np.cos(elev) * np.cos(azim), np.cos(elev) * np.sin(azim), np.sin(elev)],
         dtype=np.float64,
     )
-
-
-@lru_cache(maxsize=8)
-def _unit_sphere_quads(resolution: int) -> tuple[np.ndarray, np.ndarray]:
-    """Quad faces and outward face normals of a unit sphere at the origin.
-
-    Cached per resolution: every atom reuses the same unit mesh, scaled and
-    translated by the renderer. Faces have shape ``(n_faces, 4, 3)``, normals
-    ``(n_faces, 3)``.
-    """
-
-    if resolution < 4:
-        raise ValueError("sphere mesh resolution must be at least 4.")
-    u = np.linspace(0.0, 2.0 * np.pi, resolution)
-    v = np.linspace(0.0, np.pi, resolution)
-    uu, vv = np.meshgrid(u, v, indexing="xy")
-    vertices = np.stack(
-        [np.cos(uu) * np.sin(vv), np.sin(uu) * np.sin(vv), np.cos(vv)], axis=-1
-    )
-    quads = np.stack(
-        [vertices[:-1, :-1], vertices[:-1, 1:], vertices[1:, 1:], vertices[1:, :-1]],
-        axis=2,
-    ).reshape(-1, 4, 3)
-    centers = quads.mean(axis=1)
-    lengths = np.linalg.norm(centers, axis=1, keepdims=True)
-    normals = centers / np.where(lengths == 0.0, 1.0, lengths)
-    quads.setflags(write=False)
-    normals.setflags(write=False)
-    return quads, normals
-
-
-def _sector_quad_mask(
-    quads: np.ndarray,
-    start_fraction: float,
-    span_fraction: float,
-) -> np.ndarray:
-    """Boolean mask of unit-sphere quads inside an azimuthal occupancy sector.
-
-    The sector covers ``[start, start + span)`` as fractions of one full turn
-    about +z (VESTA's pie-slice convention for partially occupied sites), with
-    wrap-around handled. Quads are selected by their center azimuth.
-    """
-
-    if span_fraction <= 0.0:
-        return np.zeros(quads.shape[0], dtype=bool)
-    if span_fraction >= 1.0 - 1e-12:
-        return np.ones(quads.shape[0], dtype=bool)
-    centers = quads.mean(axis=1)
-    azimuth_fraction = np.mod(np.arctan2(centers[:, 1], centers[:, 0]), 2.0 * np.pi) / (
-        2.0 * np.pi
-    )
-    offset = np.mod(azimuth_fraction - float(start_fraction), 1.0)
-    return np.asarray(offset < float(span_fraction))
 
 
 def _apply_depth_cue(
@@ -1688,69 +1703,6 @@ def _apply_depth_cue(
     faded = colors.copy()
     faded[:, :3] = colors[:, :3] * (1.0 - fade[:, None]) + background_rgb[None, :] * fade[:, None]
     return faded
-
-
-def _cylinder_quads(
-    start: np.ndarray,
-    end: np.ndarray,
-    radius: float,
-    *,
-    resolution: int,
-) -> tuple[np.ndarray, np.ndarray]:
-    """Quad faces and outward face normals of an open cylinder start -> end."""
-
-    axis = end - start
-    length = np.linalg.norm(axis)
-    if np.isclose(length, 0.0):
-        raise ValueError("Bond cylinder requires distinct start and end points.")
-    direction = axis / length
-    trial = np.array([0.0, 0.0, 1.0], dtype=np.float64)
-    if np.isclose(abs(float(np.dot(trial, direction))), 1.0, atol=1e-8):
-        trial = np.array([0.0, 1.0, 0.0], dtype=np.float64)
-    u_axis = np.cross(direction, trial)
-    u_axis /= np.linalg.norm(u_axis)
-    v_axis = np.cross(direction, u_axis)
-    theta = np.linspace(0.0, 2.0 * np.pi, resolution)
-    ring = np.cos(theta)[:, None] * u_axis[None, :] + np.sin(theta)[:, None] * v_axis[None, :]
-    bottom = start[None, :] + radius * ring
-    top = end[None, :] + radius * ring
-    faces = np.stack([bottom[:-1], bottom[1:], top[1:], top[:-1]], axis=1)
-    normals = ring[:-1] + ring[1:]
-    lengths = np.linalg.norm(normals, axis=1, keepdims=True)
-    normals = normals / np.where(lengths == 0.0, 1.0, lengths)
-    return faces, normals
-
-
-def _lit_face_colors(
-    color: str,
-    normals: np.ndarray,
-    *,
-    alpha: float,
-    light_direction: np.ndarray,
-    view_direction: np.ndarray,
-    ambient: float,
-    diffuse: float,
-    specular: float,
-    shininess: float,
-) -> np.ndarray:
-    """Blinn-Phong-style RGBA per face for ``(n, 3)`` outward unit normals.
-
-    Lambert diffuse plus a camera-aware specular highlight, matching the
-    ball-and-stick look of dedicated crystal viewers. Returns ``(n, 4)``
-    facecolors.
-    """
-
-    base_rgb = np.asarray(_to_rgb(color), dtype=np.float64)
-    lambert = np.clip(normals @ light_direction, 0.0, 1.0)
-    reflected = 2.0 * lambert[:, None] * normals - light_direction
-    reflected_norm = np.linalg.norm(reflected, axis=-1, keepdims=True)
-    reflected = np.divide(reflected, np.where(reflected_norm == 0.0, 1.0, reflected_norm))
-    specular_term = np.clip(reflected @ view_direction, 0.0, 1.0) ** shininess
-    intensity = np.clip(ambient + diffuse * lambert, 0.0, 1.35)
-    rgb = np.clip(base_rgb[None, :] * intensity[:, None], 0.0, 1.0)
-    rgb = np.clip(rgb + specular * specular_term[:, None], 0.0, 1.0)
-    alpha_column = np.full((normals.shape[0], 1), alpha, dtype=np.float64)
-    return np.concatenate([rgb, alpha_column], axis=-1)
 
 
 def _zoom_to_fit(
@@ -1829,179 +1781,6 @@ def _draw_crystal_frame(axes: Any, scene: CrystalScene, crystal_style: dict[str,
                 alpha=cell.alpha,
                 linewidth=cell.linewidth,
             )
-
-
-def _accumulate_crystal_mesh(
-    axes: Any,
-    scene: CrystalScene,
-    crystal_style: dict[str, Any],
-    *,
-    light_direction: np.ndarray,
-    view_direction: np.ndarray,
-) -> tuple[list[np.ndarray], list[np.ndarray]]:
-    """Accumulate lit atom/bond/polyhedron faces for one scene.
-
-    Returns ``(mesh_faces, mesh_colors)`` lists that the caller concatenates into
-    a single depth-sorted `Poly3DCollection`; sharing one collection across every
-    scene in a composite figure is what keeps global occlusion correct. Line-mode
-    bonds, scatter-mode atoms, and polyhedron edges are per-scene artists and are
-    drawn directly onto ``axes`` here.
-    """
-
-    mesh_faces: list[np.ndarray] = []
-    mesh_colors: list[np.ndarray] = []
-    ambient = float(crystal_style["light_ambient"])
-    diffuse = float(crystal_style["light_diffuse"])
-    specular = float(crystal_style["light_specular"])
-    bond_render_mode = str(crystal_style.get("bond_render_mode", "cylinder")).lower()
-    if bond_render_mode == "line":
-        for bond in scene.bonds:
-            for segment_start, segment_end, segment_color in bond.half_segments():
-                axes.plot(
-                    [segment_start[0], segment_end[0]],
-                    [segment_start[1], segment_end[1]],
-                    [segment_start[2], segment_end[2]],
-                    color=segment_color,
-                    alpha=bond.alpha,
-                    linewidth=float(crystal_style["bond_radius"]),
-                )
-    else:
-        bond_resolution = int(crystal_style["bond_surface_resolution"])
-        bond_shininess = float(crystal_style["bond_shininess"])
-        bond_specular = float(crystal_style["bond_specular_strength"]) * specular
-        for bond in scene.bonds:
-            for segment_start, segment_end, segment_color in bond.half_segments():
-                faces, normals = _cylinder_quads(
-                    segment_start,
-                    segment_end,
-                    bond.radius_angstrom,
-                    resolution=bond_resolution,
-                )
-                mesh_faces.append(faces)
-                mesh_colors.append(
-                    _lit_face_colors(
-                        segment_color,
-                        normals,
-                        alpha=bond.alpha,
-                        light_direction=light_direction,
-                        view_direction=view_direction,
-                        ambient=ambient,
-                        diffuse=diffuse,
-                        specular=bond_specular,
-                        shininess=bond_shininess,
-                    )
-                )
-    if scene.atoms:
-        atom_render_mode = str(crystal_style.get("atom_render_mode", "sphere")).lower()
-        if atom_render_mode == "none":
-            pass  # wireframe convention: bond network only, no atom bodies
-        elif atom_render_mode == "scatter":
-            positions = np.vstack([atom.position_angstrom for atom in scene.atoms])
-            sizes = np.array(
-                [(atom.radius_angstrom * 175.0) ** 2 for atom in scene.atoms], dtype=np.float64
-            )
-            colors = [atom.color for atom in scene.atoms]
-            axes.scatter(
-                positions[:, 0],
-                positions[:, 1],
-                positions[:, 2],
-                s=sizes,
-                c=colors,
-                alpha=float(crystal_style["atom_alpha"]),
-                edgecolors=crystal_style["atom_edgecolor"],
-                linewidths=float(crystal_style["atom_edgewidth"]),
-            )
-        else:
-            resolution = int(crystal_style["atom_surface_resolution"])
-            shininess = float(crystal_style["atom_shininess"])
-            atom_specular = float(crystal_style["atom_specular_strength"]) * specular
-            vacancy_color = str(crystal_style.get("vacancy_color", "#ffffff"))
-            unit_quads, unit_normals = _unit_sphere_quads(resolution)
-
-            def _append_atom_sector(
-                atom: CrystalAtomGlyph, quads: np.ndarray, normals: np.ndarray, color: str
-            ) -> None:
-                mesh_faces.append(
-                    atom.position_angstrom[None, None, :] + atom.radius_angstrom * quads
-                )
-                mesh_colors.append(
-                    _lit_face_colors(
-                        color,
-                        normals,
-                        alpha=float(crystal_style["atom_alpha"]),
-                        light_direction=light_direction,
-                        view_direction=view_direction,
-                        ambient=ambient,
-                        diffuse=diffuse,
-                        specular=atom_specular,
-                        shininess=shininess,
-                    )
-                )
-
-            for atom in scene.atoms:
-                if atom.is_full_sphere:
-                    _append_atom_sector(atom, unit_quads, unit_normals, atom.color)
-                    continue
-                # VESTA occupancy pie: this glyph's species sector, plus the
-                # vacancy remainder when this glyph closes an underfilled site
-                occupied = _sector_quad_mask(unit_quads, atom.sector_start, atom.occupancy)
-                if np.any(occupied):
-                    _append_atom_sector(
-                        atom, unit_quads[occupied], unit_normals[occupied], atom.color
-                    )
-                if atom.vacancy_fraction > 1e-9:
-                    vacant = _sector_quad_mask(
-                        unit_quads,
-                        atom.sector_start + atom.occupancy,
-                        atom.vacancy_fraction,
-                    )
-                    if np.any(vacant):
-                        _append_atom_sector(
-                            atom, unit_quads[vacant], unit_normals[vacant], vacancy_color
-                        )
-        label_fontsize = float(crystal_style.get("atom_label_fontsize", 10.0))
-        label_color = str(crystal_style.get("atom_label_color", "#111111"))
-        for atom in scene.atoms:
-            if atom.label:
-                axes.text(
-                    atom.position_angstrom[0],
-                    atom.position_angstrom[1],
-                    atom.position_angstrom[2] + 1.15 * atom.radius_angstrom,
-                    atom.label,
-                    color=label_color,
-                    fontsize=label_fontsize,
-                    ha="center",
-                )
-    for polyhedron in scene.polyhedra:
-        # triangles ride in the same depth-sorted mesh as degenerate quads
-        triangles = polyhedron.triangles_angstrom
-        quads = np.concatenate([triangles, triangles[:, 2:3, :]], axis=1)
-        mesh_faces.append(quads)
-        mesh_colors.append(
-            _lit_face_colors(
-                polyhedron.color,
-                polyhedron.face_normals,
-                alpha=polyhedron.alpha,
-                light_direction=light_direction,
-                view_direction=view_direction,
-                ambient=ambient,
-                diffuse=diffuse,
-                specular=0.0,
-                shininess=1.0,
-            )
-        )
-        for triangle in triangles:
-            closed = np.vstack([triangle, triangle[0]])
-            axes.plot(
-                closed[:, 0],
-                closed[:, 1],
-                closed[:, 2],
-                color=polyhedron.edge_color,
-                linewidth=polyhedron.edge_width,
-                alpha=min(1.0, polyhedron.alpha + 0.25),
-            )
-    return mesh_faces, mesh_colors
-
 
 def _draw_crystal_planes_and_directions(
     axes: Any,

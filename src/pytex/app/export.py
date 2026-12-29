@@ -261,12 +261,27 @@ def result_to_markdown(
     """
 
     link = figure_link or _embedded_figure
+    highlights = list(result.get("highlights") or ())
+    lines = _markdown_opening(result, highlights)
+    for figure in result.get("figures") or ():
+        lines += _figure_block(figure, link)
+    lines += _markdown_stages(
+        list(result.get("stages") or ()),
+        _data_table(result),
+        link,
+        has_highlights=bool(highlights),
+    )
+    lines += _markdown_closing(result)
+    return "\n".join(lines).encode("utf-8")
+
+
+def _markdown_opening(result: Mapping[str, Any], highlights: list[Any]) -> list[str]:
+    """Title, summary, the headline metrics with their reliability, and the warnings."""
+
     lines: list[str] = [f"# {result.get('title', 'PyTex result')}", ""]
     summary = str(result.get("summary") or "").strip()
     if summary:
         lines += [summary, ""]
-
-    highlights = list(result.get("highlights") or ())
     if highlights:
         lines += ["## Result and reliability", ""]
         lines += _metric_table(highlights)
@@ -275,49 +290,71 @@ def result_to_markdown(
         lines += ["## Warnings", ""]
         lines += [f"- **Warning.** {warning}" for warning in warnings]
         lines.append("")
+    return lines
 
-    for figure in result.get("figures") or ():
-        lines += _figure_block(figure, link)
 
-    stages = list(result.get("stages") or ())
-    sectioned = any(stage.get("section") for stage in stages)
-    table_lines = _data_table(result)
+def _markdown_stages(
+    stages: list[Mapping[str, Any]],
+    table_lines: list[str],
+    link: Callable[[Mapping[str, Any]], str],
+    *,
+    has_highlights: bool,
+) -> list[str]:
+    """The stages and the data table, grouped by report section when the stages carry one."""
 
-    if sectioned:
-        for section, heading in REPORT_SECTIONS.items():
-            members = [stage for stage in stages if stage.get("section") == section]
-            if section == "audit" and table_lines:
-                members_lines = table_lines
-                table_lines = []
-            else:
-                members_lines = []
-            if not members and not members_lines:
-                continue
-            if section == "result" and highlights:
-                heading = "Result in detail"
-            lines += [f"## {heading}", ""]
-            for stage in members:
-                lines += _stage_block(stage, link)
-            lines += members_lines
-        loose = [stage for stage in stages if not stage.get("section")]
-        if loose:
-            lines += ["## Further stages", ""]
-            for stage in loose:
-                lines += _stage_block(stage, link)
-        lines += table_lines
-    else:
-        lines += table_lines
-        if stages:
-            lines += ["## How the result was reached", ""]
-            for stage in stages:
-                lines += _stage_block(stage, link)
+    if any(stage.get("section") for stage in stages):
+        return _markdown_sections(stages, table_lines, link, has_highlights=has_highlights)
+    lines = list(table_lines)
+    if stages:
+        lines += ["## How the result was reached", ""]
+        for stage in stages:
+            lines += _stage_block(stage, link)
+    return lines
 
+
+def _markdown_sections(
+    stages: list[Mapping[str, Any]],
+    table_lines: list[str],
+    link: Callable[[Mapping[str, Any]], str],
+    *,
+    has_highlights: bool,
+) -> list[str]:
+    """One heading per report section in its fixed order; the data table joins the audit."""
+
+    lines: list[str] = []
+    for section, heading in REPORT_SECTIONS.items():
+        members = [stage for stage in stages if stage.get("section") == section]
+        if section == "audit" and table_lines:
+            members_lines = table_lines
+            table_lines = []
+        else:
+            members_lines = []
+        if not members and not members_lines:
+            continue
+        if section == "result" and has_highlights:
+            heading = "Result in detail"
+        lines += [f"## {heading}", ""]
+        for stage in members:
+            lines += _stage_block(stage, link)
+        lines += members_lines
+    loose = [stage for stage in stages if not stage.get("section")]
+    if loose:
+        lines += ["## Further stages", ""]
+        for stage in loose:
+            lines += _stage_block(stage, link)
+    lines += table_lines
+    return lines
+
+
+def _markdown_closing(result: Mapping[str, Any]) -> list[str]:
+    """Notes, the exact inputs, the sources and the export stamp."""
+
+    lines: list[str] = []
     notes = [str(note) for note in (result.get("notes") or ())]
     if notes:
         lines += ["## Notes", ""]
         lines += [f"- {note}" for note in notes]
         lines.append("")
-
     inputs = result.get("inputs") or {}
     if inputs:
         lines += ["## Inputs", "", "| Field | Value |", "| --- | --- |"]
@@ -325,20 +362,18 @@ def result_to_markdown(
             rendered = value if isinstance(value, str | int | float | bool) else json.dumps(value)
             lines.append(f"| {key} | {_markdown_cell(rendered)} |")
         lines.append("")
-
     citations = [str(item) for item in (result.get("citations") or ())]
     if citations:
         lines += ["## Sources", ""]
         lines += [f"- {citation}" for citation in citations]
         lines.append("")
-
     lines += [
         "---",
         "",
         f"Produced by PyTex, exported {datetime.now(UTC).isoformat(timespec='seconds')}.",
         "",
     ]
-    return "\n".join(lines).encode("utf-8")
+    return lines
 
 
 _HTML_STYLE = """

@@ -332,6 +332,20 @@ def lattice_warnings(
             )
         return tuple(warnings)
 
+    warnings.extend(_fit_statistics_warnings(result, chi))
+    if normalized is not None:
+        warnings.extend(_outlier_warnings(normalized, labels))
+    warnings.extend(_correlation_warnings(result))
+    warnings.extend(_peak_fit_warnings(peaks_used))
+    warnings.extend(_indexing_warnings(result, figure_of_merit, unindexed_count))
+    return tuple(warnings)
+
+
+
+def _fit_statistics_warnings(result: LatticeParameterResult, chi: float) -> list[str]:
+    """Redundancy, the systematic model, and the lattice-fit reduced chi-squared."""
+
+    warnings: list[str] = []
     degrees = _degrees_of_freedom(result)
     if degrees <= 0:
         warnings.append(
@@ -370,19 +384,32 @@ def lattice_warnings(
             f"Reduced χ² = {chi:.2f} is well below 1: the peak-position uncertainties are "
             "probably overstated. The quoted cell uncertainties have been scaled down with it."
         )
-    if normalized is not None:
-        outliers = [
-            (label, float(value))
-            for label, value in zip(labels, normalized, strict=False)
-            if np.isfinite(value) and abs(value) > 3.0
-        ]
-        if outliers:
-            listed = ", ".join(f"{label} ({value:+.1f}σ)" for label, value in outliers)
-            warnings.append(
-                f"Reflection{'s' if len(outliers) != 1 else ''} beyond ±3σ after the fit: "
-                f"{listed}. Check each for misindexing or an overlapped peak, and consider "
-                "excluding it."
-            )
+    return warnings
+
+
+def _outlier_warnings(normalized: np.ndarray, labels: Sequence[str]) -> list[str]:
+    """Reflections whose normalized residual lies beyond three standard uncertainties."""
+
+    warnings: list[str] = []
+    outliers = [
+        (label, float(value))
+        for label, value in zip(labels, normalized, strict=False)
+        if np.isfinite(value) and abs(value) > 3.0
+    ]
+    if outliers:
+        listed = ", ".join(f"{label} ({value:+.1f}σ)" for label, value in outliers)
+        warnings.append(
+            f"Reflection{'s' if len(outliers) != 1 else ''} beyond ±3σ after the fit: "
+            f"{listed}. Check each for misindexing or an overlapped peak, and consider "
+            "excluding it."
+        )
+    return warnings
+
+
+def _correlation_warnings(result: LatticeParameterResult) -> list[str]:
+    """A near-degenerate parameter pair, and a systematic term that is not significant."""
+
+    warnings: list[str] = []
     strongest = strongest_correlation(result)
     if strongest is not None and abs(strongest[0]) > CORRELATION_LIMIT:
         value, first, second = strongest
@@ -401,6 +428,13 @@ def lattice_warnings(
                     "still costs precision; refitting without it may give a smaller "
                     "uncertainty if the instrument is known to be well aligned."
                 )
+    return warnings
+
+
+def _peak_fit_warnings(peaks_used: Sequence[Any]) -> list[str]:
+    """Peaks whose profile fit did not converge or fits poorly."""
+
+    warnings: list[str] = []
     unconverged = [peak for peak in peaks_used if not bool(getattr(peak, "converged", True))]
     if unconverged:
         warnings.append(
@@ -415,6 +449,15 @@ def lattice_warnings(
             f"(peak-fit χ²ν > 10 at {angles}). Their positions may be biased by overlap, "
             "asymmetry or a curved background."
         )
+    return warnings
+
+
+def _indexing_warnings(
+    result: LatticeParameterResult, figure_of_merit: float | None, unindexed_count: int
+) -> list[str]:
+    """A weak indexing, unindexed peaks, and a cell far from the reference."""
+
+    warnings: list[str] = []
     if figure_of_merit is not None and figure_of_merit < 10.0:
         warnings.append(
             f"The indexing figure of merit is low (M = {figure_of_merit:.1f}; above 10 is "
@@ -431,7 +474,7 @@ def lattice_warnings(
             f"The cell differs from the reference cell by {100.0 * change:+.2f} %. That is far "
             "more than any elastic strain; check the phase, the radiation and the wavelength."
         )
-    return tuple(warnings)
+    return warnings
 
 
 # ---------------------------------------------------------------------------

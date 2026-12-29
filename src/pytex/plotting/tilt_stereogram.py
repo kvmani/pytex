@@ -485,17 +485,7 @@ def build_tilt_stereogram_figure_spec(
     which is what happens as the beta-axis pole is approached.
     """
 
-    if solution is None and report.solutions:
-        solution = report.best()
-    if solution is None:
-        solution = report.nearest_approach
-    if solution is None:
-        raise ValueError(
-            "The report contains neither a reachable solution nor a nearest approach, "
-            "so there is no trajectory to draw. That happens only when the holder "
-            "envelope is empty; check the stage model."
-        )
-
+    solution = _solution_to_draw(report, solution)
     phase = report.current.phase
     crystal_to_holder = report.current.matrix @ solution.family.operator
     radius = projection_boundary_radius(method)
@@ -524,18 +514,7 @@ def build_tilt_stereogram_figure_spec(
         xlim = (-radius - 0.14, radius + 0.14)
         ylim = (-radius - 0.14, radius + 0.14)
         boundary_radius = radius
-
-    def in_view(points: np.ndarray) -> np.ndarray:
-        """Mask of projected points inside the panel limits."""
-
-        if points.shape[0] == 0:
-            return np.zeros(0, dtype=bool)
-        return np.asarray(
-            (points[:, 0] >= xlim[0])
-            & (points[:, 0] <= xlim[1])
-            & (points[:, 1] >= ylim[0])
-            & (points[:, 1] <= ylim[1])
-        )
+    limits = (xlim, ylim)
 
     base = (
         build_wulff_net_figure_spec(
@@ -554,174 +533,29 @@ def build_tilt_stereogram_figure_spec(
                 stage, crystal_to_holder, method, TILT_STEREOGRAM_COLORS["region"]
             )
         )
-
     if show_poles:
-        poles, labels = _pole_directions(phase, pole_families, max_poles)
-        if poles.shape[0]:
-            projected = project_directions(poles, method=method)
-            visible = in_view(projected)
-            projected = projected[visible]
-            labels = tuple(
-                label for label, keep in zip(labels, visible, strict=True) if keep
-            )
-        if poles.shape[0] and projected.shape[0]:
-            marker_layers.append(
-                MarkerLayer2D(
-                    points=projected,
-                    marker="+",
-                    label="low-index zone axes",
-                    facecolors=TILT_STEREOGRAM_COLORS["poles"],
-                    edgecolors=None,
-                    sizes=30.0,
-                    alpha=0.8,
-                    linewidths=1.0,
-                )
-            )
-            placed: list[np.ndarray] = []
-            for point, label in zip(projected, labels, strict=True):
-                anchor = point + _radial_offset(point, 0.045)
-                if any(
-                    float(np.linalg.norm(anchor - other)) < _LABEL_SEPARATION
-                    for other in placed
-                ):
-                    continue
-                placed.append(anchor)
-                text_layers.append(
-                    TextLayer2D(
-                        position=anchor,
-                        text=label,
-                        color=TILT_STEREOGRAM_COLORS["poles"],
-                        fontsize=8.5 if is_detail else 8.0,
-                        zorder=5.0,
-                    )
-                )
-
+        pole_markers, pole_texts = _pole_layers(
+            phase, pole_families, max_poles, method=method, limits=limits, is_detail=is_detail
+        )
+        marker_layers.extend(pole_markers)
+        text_layers.extend(pole_texts)
     if show_equivalents:
-        reachable, unreachable = _equivalent_points(
-            report, stage, crystal_to_holder, method
+        marker_layers.extend(
+            _equivalent_layers(report, stage, crystal_to_holder, method=method, limits=limits)
         )
-        unreachable = unreachable[in_view(unreachable)]
-        reachable = reachable[in_view(reachable)]
-        if unreachable.shape[0]:
-            marker_layers.append(
-                MarkerLayer2D(
-                    points=unreachable,
-                    marker="o",
-                    label="equivalent target, out of range",
-                    facecolors="none",
-                    edgecolors=TILT_STEREOGRAM_COLORS["unreachable"],
-                    sizes=54.0,
-                    alpha=0.85,
-                    linewidths=1.1,
-                )
-            )
-        if reachable.shape[0]:
-            marker_layers.append(
-                MarkerLayer2D(
-                    points=reachable,
-                    marker="o",
-                    label="equivalent target, reachable",
-                    facecolors="none",
-                    edgecolors=TILT_STEREOGRAM_COLORS["target"],
-                    # Larger than the target star so it reads as a halo around
-                    # the selected one rather than disappearing beneath it.
-                    sizes=430.0,
-                    alpha=0.95,
-                    linewidths=1.8,
-                )
-            )
-
     if path is not None and trajectory is not None:
-        sizes = (
-            np.linspace(10.0, 60.0, trajectory.shape[0])
-            if is_detail
-            else np.full(trajectory.shape[0], 12.0)
-        )
-        marker_layers.append(
-            MarkerLayer2D(
-                points=trajectory,
-                marker="o",
-                label="beam direction during the tilt (dots grow toward the target)",
-                facecolors=TILT_STEREOGRAM_COLORS["trajectory"],
-                edgecolors="#ffffff",
-                sizes=sizes,
-                alpha=0.95,
-                linewidths=0.6,
-            )
-        )
+        marker_layers.append(_trajectory_layer(trajectory, is_detail=is_detail))
         if is_detail:
             text_layers.extend(_trajectory_annotations(path, trajectory, count=1))
 
-    separation = float(np.linalg.norm(target_point[0] - current_point[0]))
-    start_offset, target_offset = _separated_offsets(
-        current_point[0], target_point[0], max(0.35 * separation, 0.06)
-    )
     reached = solution.verdict.value in ("exact", "within_tolerance")
     target_color = (
         TILT_STEREOGRAM_COLORS["target"] if reached else TILT_STEREOGRAM_COLORS["unreachable"]
     )
-
-    marker_layers.append(
-        MarkerLayer2D(
-            points=current_point,
-            marker="o",
-            label="current beam direction",
-            facecolors=TILT_STEREOGRAM_COLORS["current"],
-            edgecolors=TILT_STEREOGRAM_COLORS["ink"],
-            sizes=130.0,
-            alpha=1.0,
-            linewidths=1.3,
-        )
-    )
-    marker_layers.append(
-        MarkerLayer2D(
-            points=target_point,
-            marker="*",
-            label="selected target",
-            facecolors=target_color,
-            edgecolors=TILT_STEREOGRAM_COLORS["ink"],
-            sizes=300.0,
-            alpha=1.0,
-            linewidths=1.2,
-        )
-    )
-
+    marker_layers.extend(_endpoint_markers(current_point, target_point, target_color))
     if is_detail:
-        current_label = (
-            format_direction_indices(
-                [int(value) for value in report.current.current_zone_axis.indices]
-            )
-            if report.current.current_zone_axis is not None
-            else "current"
-        )
-        target_label = (
-            format_direction_indices([int(v) for v in solution.orbit_member_indices])
-            if solution.orbit_member_indices is not None
-            else format_direction_indices([int(v) for v in report.target.indices])
-        )
-        text_layers.append(
-            TextLayer2D(
-                position=current_point[0] + start_offset,
-                text=f"start {current_label}",
-                color=TILT_STEREOGRAM_COLORS["current"],
-                fontsize=10.5,
-                bbox_facecolor="#ffffff",
-                bbox_edgecolor=TILT_STEREOGRAM_COLORS["current"],
-                bbox_alpha=0.95,
-                zorder=9.0,
-            )
-        )
-        text_layers.append(
-            TextLayer2D(
-                position=target_point[0] + target_offset,
-                text=f"target {target_label}",
-                color=target_color,
-                fontsize=10.5,
-                bbox_facecolor="#ffffff",
-                bbox_edgecolor=target_color,
-                bbox_alpha=0.95,
-                zorder=9.0,
-            )
+        text_layers.extend(
+            _endpoint_labels(report, solution, current_point, target_point, target_color)
         )
         if show_tilt_axes:
             axis_lines, axis_texts = _tilt_axis_layers(
@@ -753,6 +587,228 @@ def build_tilt_stereogram_figure_spec(
         text_layers=tuple(text_layers),
     )
 
+
+_Limits = tuple[tuple[float, float], tuple[float, float]]
+
+
+def _solution_to_draw(report: TiltPlanReport, solution: TiltSolution | None) -> TiltSolution:
+    """The requested solution, else the best, else the nearest approach."""
+
+    if solution is None and report.solutions:
+        solution = report.best()
+    if solution is None:
+        solution = report.nearest_approach
+    if solution is None:
+        raise ValueError(
+            "The report contains neither a reachable solution nor a nearest approach, "
+            "so there is no trajectory to draw. That happens only when the holder "
+            "envelope is empty; check the stage model."
+        )
+    return solution
+
+
+def _in_view(points: np.ndarray, limits: _Limits) -> np.ndarray:
+    """Mask of projected points inside the panel limits."""
+
+    (x_low, x_high), (y_low, y_high) = limits
+    if points.shape[0] == 0:
+        return np.zeros(0, dtype=bool)
+    return np.asarray(
+        (points[:, 0] >= x_low)
+        & (points[:, 0] <= x_high)
+        & (points[:, 1] >= y_low)
+        & (points[:, 1] <= y_high)
+    )
+
+
+def _pole_layers(
+    phase: Phase,
+    pole_families: Sequence[tuple[int, int, int]],
+    max_poles: int,
+    *,
+    method: str,
+    limits: _Limits,
+    is_detail: bool,
+) -> tuple[list[MarkerLayer2D], list[TextLayer2D]]:
+    """Low-index zone axes in view, labelled where the labels do not collide."""
+
+    poles, labels = _pole_directions(phase, pole_families, max_poles)
+    if not poles.shape[0]:
+        return [], []
+    projected = project_directions(poles, method=method)
+    visible = _in_view(projected, limits)
+    projected = projected[visible]
+    labels = tuple(label for label, keep in zip(labels, visible, strict=True) if keep)
+    if not projected.shape[0]:
+        return [], []
+    markers = [
+        MarkerLayer2D(
+            points=projected,
+            marker="+",
+            label="low-index zone axes",
+            facecolors=TILT_STEREOGRAM_COLORS["poles"],
+            edgecolors=None,
+            sizes=30.0,
+            alpha=0.8,
+            linewidths=1.0,
+        )
+    ]
+    texts: list[TextLayer2D] = []
+    placed: list[np.ndarray] = []
+    for point, label in zip(projected, labels, strict=True):
+        anchor = point + _radial_offset(point, 0.045)
+        if any(float(np.linalg.norm(anchor - other)) < _LABEL_SEPARATION for other in placed):
+            continue
+        placed.append(anchor)
+        texts.append(
+            TextLayer2D(
+                position=anchor,
+                text=label,
+                color=TILT_STEREOGRAM_COLORS["poles"],
+                fontsize=8.5 if is_detail else 8.0,
+                zorder=5.0,
+            )
+        )
+    return markers, texts
+
+
+def _equivalent_layers(
+    report: TiltPlanReport,
+    stage: StageModel,
+    crystal_to_holder: np.ndarray,
+    *,
+    method: str,
+    limits: _Limits,
+) -> list[MarkerLayer2D]:
+    """Symmetry-equivalent targets in view: rejected ones first, then reachable halos."""
+
+    reachable, unreachable = _equivalent_points(report, stage, crystal_to_holder, method)
+    unreachable = unreachable[_in_view(unreachable, limits)]
+    reachable = reachable[_in_view(reachable, limits)]
+    markers: list[MarkerLayer2D] = []
+    if unreachable.shape[0]:
+        markers.append(
+            MarkerLayer2D(
+                points=unreachable,
+                marker="o",
+                label="equivalent target, out of range",
+                facecolors="none",
+                edgecolors=TILT_STEREOGRAM_COLORS["unreachable"],
+                sizes=54.0,
+                alpha=0.85,
+                linewidths=1.1,
+            )
+        )
+    if reachable.shape[0]:
+        markers.append(
+            MarkerLayer2D(
+                points=reachable,
+                marker="o",
+                label="equivalent target, reachable",
+                facecolors="none",
+                edgecolors=TILT_STEREOGRAM_COLORS["target"],
+                # Larger than the target star so it reads as a halo around
+                # the selected one rather than disappearing beneath it.
+                sizes=430.0,
+                alpha=0.95,
+                linewidths=1.8,
+            )
+        )
+    return markers
+
+
+def _trajectory_layer(trajectory: np.ndarray, *, is_detail: bool) -> MarkerLayer2D:
+    sizes = (
+        np.linspace(10.0, 60.0, trajectory.shape[0])
+        if is_detail
+        else np.full(trajectory.shape[0], 12.0)
+    )
+    return MarkerLayer2D(
+        points=trajectory,
+        marker="o",
+        label="beam direction during the tilt (dots grow toward the target)",
+        facecolors=TILT_STEREOGRAM_COLORS["trajectory"],
+        edgecolors="#ffffff",
+        sizes=sizes,
+        alpha=0.95,
+        linewidths=0.6,
+    )
+
+
+def _endpoint_markers(
+    current_point: np.ndarray, target_point: np.ndarray, target_color: str
+) -> list[MarkerLayer2D]:
+    return [
+        MarkerLayer2D(
+            points=current_point,
+            marker="o",
+            label="current beam direction",
+            facecolors=TILT_STEREOGRAM_COLORS["current"],
+            edgecolors=TILT_STEREOGRAM_COLORS["ink"],
+            sizes=130.0,
+            alpha=1.0,
+            linewidths=1.3,
+        ),
+        MarkerLayer2D(
+            points=target_point,
+            marker="*",
+            label="selected target",
+            facecolors=target_color,
+            edgecolors=TILT_STEREOGRAM_COLORS["ink"],
+            sizes=300.0,
+            alpha=1.0,
+            linewidths=1.2,
+        ),
+    ]
+
+
+def _endpoint_labels(
+    report: TiltPlanReport,
+    solution: TiltSolution,
+    current_point: np.ndarray,
+    target_point: np.ndarray,
+    target_color: str,
+) -> list[TextLayer2D]:
+    """``start [uvw]`` and ``target [uvw]`` boxes, pushed apart when the two are close."""
+
+    separation = float(np.linalg.norm(target_point[0] - current_point[0]))
+    start_offset, target_offset = _separated_offsets(
+        current_point[0], target_point[0], max(0.35 * separation, 0.06)
+    )
+    current_label = (
+        format_direction_indices(
+            [int(value) for value in report.current.current_zone_axis.indices]
+        )
+        if report.current.current_zone_axis is not None
+        else "current"
+    )
+    target_label = (
+        format_direction_indices([int(v) for v in solution.orbit_member_indices])
+        if solution.orbit_member_indices is not None
+        else format_direction_indices([int(v) for v in report.target.indices])
+    )
+    return [
+        TextLayer2D(
+            position=current_point[0] + start_offset,
+            text=f"start {current_label}",
+            color=TILT_STEREOGRAM_COLORS["current"],
+            fontsize=10.5,
+            bbox_facecolor="#ffffff",
+            bbox_edgecolor=TILT_STEREOGRAM_COLORS["current"],
+            bbox_alpha=0.95,
+            zorder=9.0,
+        ),
+        TextLayer2D(
+            position=target_point[0] + target_offset,
+            text=f"target {target_label}",
+            color=target_color,
+            fontsize=10.5,
+            bbox_facecolor="#ffffff",
+            bbox_edgecolor=target_color,
+            bbox_alpha=0.95,
+            zorder=9.0,
+        ),
+    ]
 
 def _detail_limits(
     stage: StageModel,

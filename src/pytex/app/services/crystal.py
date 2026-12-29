@@ -150,38 +150,58 @@ def _appearance(request_value: Any) -> dict[str, Any]:
             "appearance.surface_finish must be 'flat', 'matte', or 'glossy'.",
             field="appearance",
         )
-    bounds = {
-        "atom_scale": (0.2, 2.5),
-        "atom_opacity": (0.1, 1.0),
-        "light_ambient": (0.05, 1.0),
-        "light_diffuse": (0.0, 1.25),
-        "light_specular": (0.0, 1.0),
-        "atom_shininess": (2.0, 96.0),
-        "depth_cue_strength": (0.0, 0.75),
-        "bond_width": (0.2, 3.0),
-        "bond_opacity": (0.05, 1.0),
-        "cell_width": (0.2, 3.0),
-        "cell_opacity": (0.05, 1.0),
-        "plane_opacity": (0.02, 0.85),
-        "direction_width": (0.2, 3.0),
-        "direction_opacity": (0.05, 1.0),
-        "annotation_scale": (0.5, 2.5),
-    }
-    for key, (minimum, maximum) in bounds.items():
-        try:
-            value = float(result[key])
-        except (TypeError, ValueError) as error:
+    for key, (minimum, maximum) in _APPEARANCE_BOUNDS.items():
+        result[key] = _bounded_appearance_number(key, result[key], minimum, maximum)
+    result["light_direction"] = _appearance_light_direction(result["light_direction"])
+    for key in ("bond_color", "cell_color", "plane_color", "direction_color"):
+        if not isinstance(result[key], str) or not _HEX_COLOR.fullmatch(result[key]):
             raise InvalidInputError(
-                f"appearance.{key} must be a number.", field="appearance"
-            ) from error
-        if not np.isfinite(value) or not minimum <= value <= maximum:
-            raise InvalidInputError(
-                f"appearance.{key} must be between {minimum:g} and {maximum:g}.",
-                field="appearance",
+                f"appearance.{key} must be a #RRGGBB colour.", field="appearance"
             )
-        result[key] = value
+        result[key] = result[key].lower()
+    result["species_colors"] = _appearance_species_colors(result["species_colors"])
+    return result
+
+
+_APPEARANCE_BOUNDS: dict[str, tuple[float, float]] = {
+    "atom_scale": (0.2, 2.5),
+    "atom_opacity": (0.1, 1.0),
+    "light_ambient": (0.05, 1.0),
+    "light_diffuse": (0.0, 1.25),
+    "light_specular": (0.0, 1.0),
+    "atom_shininess": (2.0, 96.0),
+    "depth_cue_strength": (0.0, 0.75),
+    "bond_width": (0.2, 3.0),
+    "bond_opacity": (0.05, 1.0),
+    "cell_width": (0.2, 3.0),
+    "cell_opacity": (0.05, 1.0),
+    "plane_opacity": (0.02, 0.85),
+    "direction_width": (0.2, 3.0),
+    "direction_opacity": (0.05, 1.0),
+    "annotation_scale": (0.5, 2.5),
+}
+
+
+def _bounded_appearance_number(key: str, raw: Any, minimum: float, maximum: float) -> float:
     try:
-        light_direction = np.asarray(result["light_direction"], dtype=np.float64)
+        value = float(raw)
+    except (TypeError, ValueError) as error:
+        raise InvalidInputError(
+            f"appearance.{key} must be a number.", field="appearance"
+        ) from error
+    if not np.isfinite(value) or not minimum <= value <= maximum:
+        raise InvalidInputError(
+            f"appearance.{key} must be between {minimum:g} and {maximum:g}.",
+            field="appearance",
+        )
+    return value
+
+
+def _appearance_light_direction(raw: Any) -> list[float]:
+    """The light direction as a unit three-vector."""
+
+    try:
+        light_direction = np.asarray(raw, dtype=np.float64)
     except (TypeError, ValueError) as error:
         raise InvalidInputError(
             "appearance.light_direction must contain three numbers.", field="appearance"
@@ -195,14 +215,13 @@ def _appearance(request_value: Any) -> dict[str, Any]:
             "appearance.light_direction must be a finite, non-zero three-vector.",
             field="appearance",
         )
-    result["light_direction"] = (light_direction / np.linalg.norm(light_direction)).tolist()
-    for key in ("bond_color", "cell_color", "plane_color", "direction_color"):
-        if not isinstance(result[key], str) or not _HEX_COLOR.fullmatch(result[key]):
-            raise InvalidInputError(
-                f"appearance.{key} must be a #RRGGBB colour.", field="appearance"
-            )
-        result[key] = result[key].lower()
-    species_colors = result["species_colors"]
+    unit: list[float] = (light_direction / np.linalg.norm(light_direction)).tolist()
+    return unit
+
+
+def _appearance_species_colors(species_colors: Any) -> dict[str, str]:
+    """Per-species colour overrides, with names checked and colours lower-cased."""
+
     if not isinstance(species_colors, dict) or len(species_colors) > 64:
         raise InvalidInputError(
             "appearance.species_colors must be an object with at most 64 entries.",
@@ -219,8 +238,7 @@ def _appearance(request_value: Any) -> dict[str, Any]:
                 f"The appearance colour for {species!r} must be #RRGGBB.", field="appearance"
             )
         clean_species[species] = color.lower()
-    result["species_colors"] = clean_species
-    return result
+    return clean_species
 
 
 def _appearance_style(appearance: dict[str, Any], render_style: str) -> dict[str, Any]:

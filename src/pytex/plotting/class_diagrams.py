@@ -347,6 +347,30 @@ def _place(
     """
 
     indices = sorted(layers)
+    _pack_layers(layers, indices)
+    linked: dict[str, list[str]] = {key: [] for key in nodes}
+    for edge in edges:
+        if edge.source in nodes and edge.target in nodes:
+            linked[edge.source].append(edge.target)
+            linked[edge.target].append(edge.source)
+    for step in range(passes):
+        sequence = indices if step % 2 == 0 else list(reversed(indices))
+        for index in sequence:
+            _pull_toward_kin(layers[index], linked, nodes)
+            _separate(layers[index])
+
+    _pack_components(layers, edges, nodes)
+
+    left = min(node.x for row in layers.values() for node in row)
+    for row in layers.values():
+        for node in row:
+            node.x += _MARGIN - left
+
+
+
+def _pack_layers(layers: Mapping[int, list[_Placed]], indices: list[int]) -> None:
+    """Pack each layer left to right, stack the layers, and centre each on the widest."""
+
     y = _BODY_TOP
     for index in indices:
         row = layers[index]
@@ -356,52 +380,43 @@ def _place(
             node.y = y
             cursor += node.width + _NODE_GAP
         y += max(node.height for node in row) + _LAYER_GAP
-
-    widest = max(
-        sum(node.width for node in row) + _NODE_GAP * (len(row) - 1) for row in layers.values()
-    )
-    for row in layers.values():
-        span = sum(node.width for node in row) + _NODE_GAP * (len(row) - 1)
-        shift = (widest - span) / 2.0
+    spans = {
+        index: sum(node.width for node in row) + _NODE_GAP * (len(row) - 1)
+        for index, row in layers.items()
+    }
+    widest = max(spans.values())
+    for index, row in layers.items():
+        shift = (widest - spans[index]) / 2.0
         for node in row:
             node.x += shift
 
-    linked: dict[str, list[str]] = {key: [] for key in nodes}
-    for edge in edges:
-        if edge.source in nodes and edge.target in nodes:
-            linked[edge.source].append(edge.target)
-            linked[edge.target].append(edge.source)
 
-    for step in range(passes):
-        sequence = indices if step % 2 == 0 else list(reversed(indices))
-        for index in sequence:
-            row = layers[index]
-            for node in row:
-                partners = [
-                    nodes[other]
-                    for other in linked[node.box.key]
-                    if nodes[other].layer != node.layer
-                ]
-                if partners:
-                    target = sum(p.centre for p in partners) / len(partners)
-                    node.x = target - node.width / 2.0
-            row.sort(key=lambda node: (node.x, node.box.key))
-            for position, node in enumerate(row):
-                node.order = position
-            for position in range(1, len(row)):
-                minimum = row[position - 1].x + row[position - 1].width + _NODE_GAP
-                row[position].x = max(row[position].x, minimum)
-            for position in range(len(row) - 2, -1, -1):
-                maximum = row[position + 1].x - _NODE_GAP - row[position].width
-                row[position].x = min(row[position].x, maximum)
+def _pull_toward_kin(
+    row: list[_Placed], linked: Mapping[str, list[str]], nodes: Mapping[str, _Placed]
+) -> None:
+    """Centre each node on the mean centre of its neighbours in other layers."""
 
-    _pack_components(layers, edges, nodes)
+    for node in row:
+        partners = [
+            nodes[other] for other in linked[node.box.key] if nodes[other].layer != node.layer
+        ]
+        if partners:
+            target = sum(p.centre for p in partners) / len(partners)
+            node.x = target - node.width / 2.0
 
-    left = min(node.x for row in layers.values() for node in row)
-    for row in layers.values():
-        for node in row:
-            node.x += _MARGIN - left
 
+def _separate(row: list[_Placed]) -> None:
+    """Re-sort a layer and restore the minimum gap in both directions."""
+
+    row.sort(key=lambda node: (node.x, node.box.key))
+    for position, node in enumerate(row):
+        node.order = position
+    for position in range(1, len(row)):
+        minimum = row[position - 1].x + row[position - 1].width + _NODE_GAP
+        row[position].x = max(row[position].x, minimum)
+    for position in range(len(row) - 2, -1, -1):
+        maximum = row[position + 1].x - _NODE_GAP - row[position].width
+        row[position].x = min(row[position].x, maximum)
 
 def _pack_components(
     layers: Mapping[int, list[_Placed]],

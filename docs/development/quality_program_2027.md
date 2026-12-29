@@ -107,18 +107,18 @@ may take any open WP.
 | Q2.8 | Mutation testing of core rotation and symmetry (mutmut or cosmic-ray), run on request and not in CI; close the surviving mutants with tests | none | Q2.1, Q2.2 | either | open |
 | Q3.1 | Complexity: `CrystalMap.__post_init__` (46), `result_to_html` (37) | `ebsd/models.py`, `app/export.py` | Q0 | Claude | done (commit tagged `[Q3.1]`) |
 | Q3.2 | Complexity: `diffraction` (12 functions above 15) | `src/pytex/diffraction/*` | Q0 | Codex | open |
-| Q3.3 | Complexity: `plotting` (9 functions) | `src/pytex/plotting/*` | Q0 | Claude | claimed by Claude 2026-12-29 |
-| Q3.4 | Complexity: `app/services` (7 functions) | `src/pytex/app/services/*` | Q0 | Claude | claimed by Claude 2026-12-29 |
+| Q3.3 | Complexity: `plotting` (9 functions) | `src/pytex/plotting/*` | Q0 | Claude | done (commit tagged `[Q3.3][Q3.4]`; all 9 below 15, drawn SVG identical; the mesh renderer moved to `plotting/_crystal_mesh.py`) |
+| Q3.4 | Complexity: `app/services` (7 functions) | `src/pytex/app/services/*` | Q0 | Claude | done (commit tagged `[Q3.3][Q3.4]`; the 4 service functions plus `app/mathml.to_latex` and `app/export.result_to_markdown`, so nothing in `app/` is above 15; the XRD stage builders moved to `app/services/_xrd_stages.py`, the scan-summary rows to `app/services/_ebsd_summary_rows.py`) |
 | Q3.5 | Complexity: `adapters` (`read_oh5`, `read_ctf` and others) | `src/pytex/adapters/*` | Q0 | Codex | open |
 | Q3.6 | Complexity: the rest (`core`, `texture`), then the McCabe 10–15 band | as listed in the baseline | Q3.1–Q3.5 | either | open |
 | Q4.1 | Split `core/transformation.py` (4,938 lines) | `core/transformation*` | Q0 | Claude | open |
 | Q4.2 | Split `core/orientation.py` (4,194; 3,867 after Q5.1 moved the quaternion algebra to `core/quaternions.py`) | `core/orientation*`, `core/quaternions.py` | Q0 | Claude | open |
 | Q4.3 | Split `ebsd/models.py` (4,033; 3,754 after Q3.1 moved the topology helpers to `ebsd/_map_topology.py`) | `ebsd/models*`, `ebsd/_*` | Q3.1 | Claude | open |
-| Q4.4 | Split `app/services/xrd.py` (4,614) and `xrd_stress.py` | `app/services/xrd*` | Q3.4 | Codex | open |
+| Q4.4 | Split `app/services/xrd.py` (4,614; 3,603 after Q3.4 moved the result-stage builders to `app/services/_xrd_stages.py`) and `xrd_stress.py` | `app/services/xrd*`, `app/services/_xrd*` | Q3.4 | Codex | open |
 | Q4.5 | Split `app/services/tem.py` (4,139) and `tem_hrem.py` | `app/services/tem*` | Q0 | Codex | open |
 | Q4.6 | Split `app/services/variants.py` (3,570) | `app/services/variants*` | Q0 | Claude | open |
 | Q4.7 | Split `diffraction/xrd_residual_stress.py` (3,062) and `xrd_lattice_parameter.py` | those modules | Q3.2 | Codex | open |
-| Q4.8 | The remaining modules above 2,000 lines (`texture/models.py`, `diffraction/models.py`, `contracts.py`, `plotting/crystal3d.py`, `app/services/{calculator,ebsd,crystal}.py`) | those modules | Q4.1–Q4.7 | either | open |
+| Q4.8 | The remaining modules above 2,000 lines (`texture/models.py`, `diffraction/models.py`, `contracts.py`, `plotting/crystal3d.py` (2,080 after Q3.3), `app/services/{calculator,ebsd,crystal}.py` (`ebsd.py` 2,310 after Q3.4)) | those modules | Q4.1–Q4.7 | either | open |
 | Q5.1 | Docstrings: the 122 undocumented public definitions (baseline list), then ruff `D1` enforced | docstrings only | Q0 | Claude | done (commit tagged `[Q5.1]`; D100-D104 enforced, D105/D107 left to class docstrings) |
 | Q5.2 | Docstring contract: purpose, when to use, inputs, outputs and an example on every stable surface; numpydoc validation | docstrings only | Q5.1 | either | open |
 | Q6.1 | Typing: audit the 22 `type: ignore` (code and reason each), shrink `Any` in public signatures | as needed | Q0 | Codex | open |
@@ -163,6 +163,7 @@ Update after each finished WP with the script's output.
 | 2026-12-29 | Q6.3 | 35 | 93 | 17 | 100.0% | 22 | 3 | broad `except` 12 to 4 |
 | 2026-12-29 | Q2.6 | 35 | 93 | 17 | 100.0% | 22 | 4 | (property tests; found the half-turn hemisphere defect) |
 | 2026-12-29 | Q2.5 | 35 | 93 | 17 | 100.0% | 22 | 5 | (property tests; found the von Mises-Fisher pole-figure defect) |
+| 2026-12-29 | Q3.3, Q3.4 | 20 | 79 | 17 | 100.0% | 22 | 5 | (refactor; 15 functions below McCabe 15, outputs identical) |
 
 ## Owner decisions and actions
 

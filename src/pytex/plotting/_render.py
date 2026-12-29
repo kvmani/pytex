@@ -411,12 +411,23 @@ def _draw_figure_spec_2d(spec: FigureSpec2D, axes: Any) -> Any | None:
 
     Separated from :func:`render_figure_spec_2d` so a grid of panels can attach
     a single shared colour bar to the mappable of the last one drawn; a panel
-    rendered on its own attaches its own bar as before.
+    rendered on its own attaches its own bar as before. Layers are drawn in a
+    fixed order (images, contours, scatter, markers, lines, text), and the last
+    layer that carries a colour scale provides the mappable.
     """
 
-    fig = axes.figure
-    mappable: Any | None = None
-    image_artist: Any | None = None
+    mappable = _draw_image_layers(spec, axes, None)
+    mappable = _draw_contour_layers(spec, axes, mappable)
+    mappable = _draw_scatter_layers(spec, axes, mappable)
+    _draw_marker_layers(spec, axes)
+    _draw_line_layers(spec, axes)
+    _draw_text_layers(spec, axes)
+    _draw_boundary_circle(spec, axes)
+    _decorate_axes(spec, axes)
+    return mappable
+
+
+def _draw_image_layers(spec: FigureSpec2D, axes: Any, mappable: Any | None) -> Any | None:
     for image_layer in spec.image_layers:
         image_artist = axes.imshow(
             image_layer.image,
@@ -428,8 +439,14 @@ def _draw_figure_spec_2d(spec: FigureSpec2D, axes: Any) -> Any | None:
         )
         mappable = image_artist
         if image_layer.colorbar_label is not None:
-            colorbar = fig.colorbar(image_artist, ax=axes)
+            colorbar = axes.figure.colorbar(image_artist, ax=axes)
             colorbar.set_label(image_layer.colorbar_label)
+    return mappable
+
+
+def _draw_contour_layers(spec: FigureSpec2D, axes: Any, mappable: Any | None) -> Any | None:
+    # A colour bar belongs to the most recent filled set, or failing that to the
+    # first line set, carried across layers.
     contour_artist: Any | None = None
     for contour_layer in spec.contour_layers:
         xx, yy = np.meshgrid(contour_layer.x, contour_layer.y)
@@ -458,17 +475,20 @@ def _draw_figure_spec_2d(spec: FigureSpec2D, axes: Any) -> Any | None:
             if contour_artist is None:
                 contour_artist = lines
         if contour_layer.colorbar_label is not None and contour_artist is not None:
-            colorbar = fig.colorbar(contour_artist, ax=axes)
+            colorbar = axes.figure.colorbar(contour_artist, ax=axes)
             colorbar.set_label(contour_layer.colorbar_label)
-    scatter_artist: Any | None = None
+    return mappable
+
+
+def _draw_scatter_layers(spec: FigureSpec2D, axes: Any, mappable: Any | None) -> Any | None:
     for scatter_layer in spec.scatter_layers:
-        color_input = scatter_layer.colors if scatter_layer.values is None else scatter_layer.values
+        valued = scatter_layer.values is not None
         scatter_artist = axes.scatter(
             scatter_layer.points[:, 0],
             scatter_layer.points[:, 1],
-            c=color_input,
+            c=scatter_layer.values if valued else scatter_layer.colors,
             s=scatter_layer.sizes,
-            cmap=scatter_layer.cmap if scatter_layer.values is not None else None,
+            cmap=scatter_layer.cmap if valued else None,
             vmin=scatter_layer.vmin,
             vmax=scatter_layer.vmax,
             alpha=scatter_layer.alpha,
@@ -476,11 +496,15 @@ def _draw_figure_spec_2d(spec: FigureSpec2D, axes: Any) -> Any | None:
             linewidths=scatter_layer.linewidths,
             label=scatter_layer.label,
         )
-        if scatter_layer.values is not None:
+        if valued:
             mappable = scatter_artist
-        if scatter_layer.values is not None and scatter_layer.colorbar_label is not None:
-            colorbar = fig.colorbar(scatter_artist, ax=axes)
-            colorbar.set_label(scatter_layer.colorbar_label)
+            if scatter_layer.colorbar_label is not None:
+                colorbar = axes.figure.colorbar(scatter_artist, ax=axes)
+                colorbar.set_label(scatter_layer.colorbar_label)
+    return mappable
+
+
+def _draw_marker_layers(spec: FigureSpec2D, axes: Any) -> None:
     for marker_layer in spec.marker_layers:
         axes.scatter(
             marker_layer.points[:, 0],
@@ -493,6 +517,9 @@ def _draw_figure_spec_2d(spec: FigureSpec2D, axes: Any) -> Any | None:
             alpha=marker_layer.alpha,
             label=marker_layer.label,
         )
+
+
+def _draw_line_layers(spec: FigureSpec2D, axes: Any) -> None:
     for line_layer in spec.line_layers:
         points = line_layer.points
         if line_layer.closed:
@@ -506,6 +533,9 @@ def _draw_figure_spec_2d(spec: FigureSpec2D, axes: Any) -> Any | None:
             alpha=line_layer.alpha,
             label=line_layer.label,
         )
+
+
+def _draw_text_layers(spec: FigureSpec2D, axes: Any) -> None:
     for text_layer in spec.text_layers:
         bbox: dict[str, Any] | None = None
         if text_layer.bbox_facecolor is not None:
@@ -527,19 +557,28 @@ def _draw_figure_spec_2d(spec: FigureSpec2D, axes: Any) -> Any | None:
             bbox=bbox,
             zorder=text_layer.zorder,
         )
-    if spec.boundary_circle_radius is not None:
-        from matplotlib.patches import Circle
 
-        axes.add_patch(
-            Circle(
-                (0.0, 0.0),
-                radius=spec.boundary_circle_radius,
-                fill=False,
-                linewidth=spec.boundary_circle_linewidth,
-                linestyle=spec.boundary_circle_linestyle,
-                color=spec.boundary_circle_color,
-            )
+
+def _draw_boundary_circle(spec: FigureSpec2D, axes: Any) -> None:
+    if spec.boundary_circle_radius is None:
+        return
+    from matplotlib.patches import Circle
+
+    axes.add_patch(
+        Circle(
+            (0.0, 0.0),
+            radius=spec.boundary_circle_radius,
+            fill=False,
+            linewidth=spec.boundary_circle_linewidth,
+            linestyle=spec.boundary_circle_linestyle,
+            color=spec.boundary_circle_color,
         )
+    )
+
+
+def _decorate_axes(spec: FigureSpec2D, axes: Any) -> None:
+    """Labels, title, aspect, limits, grid and legend, after every layer is drawn."""
+
     if spec.show_axes:
         axes.set_xlabel(spec.xlabel)
         axes.set_ylabel(spec.ylabel)
@@ -569,8 +608,6 @@ def _draw_figure_spec_2d(spec: FigureSpec2D, axes: Any) -> Any | None:
         or any(layer.label is not None for layer in spec.line_layers)
     ):
         axes.legend(loc="best")
-    return mappable
-
 
 def render_multi_figure_spec_2d(spec: MultiFigureSpec2D) -> Any:
     """Render a grid of 2-D panels to one matplotlib figure.

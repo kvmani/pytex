@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
 import numpy as np
@@ -449,9 +450,62 @@ def plot_kikuchi_pattern(
     bands = pattern.bands if max_bands is None else pattern.bands[:max_bands]
     # Names are written after the limits are set, because where a name belongs
     # depends on which stretch of the band is on the picture.
+    named = _draw_kikuchi_bands(
+        axes,
+        bands,
+        place=_place,
+        projection=projection,
+        samples=samples,
+        show_edges=show_edges,
+        label_bands=label_bands,
+        saed_style=saed_style,
+    )
+    if show_zone_axes:
+        _draw_kikuchi_zone_axes(
+            axes,
+            pattern,
+            place=_place,
+            label=label_zone_axes,
+            saed_style=saed_style,
+            fontsize=float(common["font"]["size"]) - 1.5,
+        )
+    _set_kikuchi_frame(axes, pattern, projection, in_detector=in_detector)
+    axes.set_aspect("equal", adjustable="box")
+    if named:
+        left, right = sorted(axes.get_xlim())
+        bottom, top = sorted(axes.get_ylim())
+        for trace, label in named:
+            _label_along_band(
+                axes,
+                trace,
+                label,
+                bounds=(left, right, bottom, top),
+                color=saed_style["label_color"],
+                fontsize=float(common["font"]["size"]) - 1.5,
+            )
+    if bool(saed_style.get("show_title", True)):
+        axes.set_title(f"Kikuchi pattern ({pattern.phase.name}, {coordinates} coordinates)")
+    axes.grid(alpha=float(common["figure"]["grid_alpha"]))
+    fig.tight_layout()
+    return fig
+
+
+def _draw_kikuchi_bands(
+    axes: Any,
+    bands: Sequence[Any],
+    *,
+    place: Callable[[np.ndarray], np.ndarray],
+    projection: GnomonicProjection,
+    samples: int,
+    show_edges: bool,
+    label_bands: bool,
+    saed_style: Mapping[str, Any],
+) -> list[tuple[np.ndarray, str]]:
+    """Centre lines and Kossel edges; returns the traces still to be named."""
+
     named: list[tuple[np.ndarray, str]] = []
     for band in bands:
-        centre = _place(band.center_trace(projection, samples=samples))
+        centre = place(band.center_trace(projection, samples=samples))
         if centre.shape[0] > 1:
             axes.plot(
                 centre[:, 0],
@@ -472,7 +526,7 @@ def plot_kikuchi_pattern(
         if not show_edges:
             continue
         for edge in band.edge_traces(projection, samples=samples):
-            placed = _place(edge)
+            placed = place(edge)
             if placed.shape[0] > 1:
                 axes.plot(
                     placed[:, 0],
@@ -481,29 +535,47 @@ def plot_kikuchi_pattern(
                     linewidth=0.7,
                     alpha=0.55,
                 )
+    return named
 
-    if show_zone_axes:
-        visible = [axis for axis in pattern.zone_axes if axis.on_detector]
-        if visible:
-            points = _place(np.vstack([axis.coordinates for axis in visible]))
-            axes.scatter(
-                points[:, 0],
-                points[:, 1],
-                s=float(saed_style["spot_scale"]) * 0.25,
-                color=saed_style["label_color"],
-                zorder=5,
-            )
-            if label_zone_axes:
-                for axis, point in zip(visible, points, strict=True):
-                    indices = tuple(int(value) for value in axis.indices)
-                    axes.annotate(
-                        format_direction_indices(indices, style="mathtext"),
-                        (float(point[0]), float(point[1])),
-                        textcoords="offset points",
-                        xytext=(4, 4),
-                        fontsize=float(common["font"]["size"]) - 1.5,
-                        color=saed_style["label_color"],
-                    )
+
+def _draw_kikuchi_zone_axes(
+    axes: Any,
+    pattern: KikuchiPattern,
+    *,
+    place: Callable[[np.ndarray], np.ndarray],
+    label: bool,
+    saed_style: Mapping[str, Any],
+    fontsize: float,
+) -> None:
+    visible = [axis for axis in pattern.zone_axes if axis.on_detector]
+    if not visible:
+        return
+    points = place(np.vstack([axis.coordinates for axis in visible]))
+    axes.scatter(
+        points[:, 0],
+        points[:, 1],
+        s=float(saed_style["spot_scale"]) * 0.25,
+        color=saed_style["label_color"],
+        zorder=5,
+    )
+    if not label:
+        return
+    for axis, point in zip(visible, points, strict=True):
+        indices = tuple(int(value) for value in axis.indices)
+        axes.annotate(
+            format_direction_indices(indices, style="mathtext"),
+            (float(point[0]), float(point[1])),
+            textcoords="offset points",
+            xytext=(4, 4),
+            fontsize=fontsize,
+            color=saed_style["label_color"],
+        )
+
+
+def _set_kikuchi_frame(
+    axes: Any, pattern: KikuchiPattern, projection: GnomonicProjection, *, in_detector: bool
+) -> None:
+    """Limits and axis labels: the whole detector, in pixels or gnomonic units."""
 
     if in_detector:
         height, width = pattern.geometry.detector_shape
@@ -518,21 +590,3 @@ def plot_kikuchi_pattern(
         axes.set_ylim(float(corners[:, 1].min()), float(corners[:, 1].max()))
         axes.set_xlabel("gnomonic x (detector distances)")
         axes.set_ylabel("gnomonic y (detector distances)")
-    axes.set_aspect("equal", adjustable="box")
-    if named:
-        left, right = sorted(axes.get_xlim())
-        bottom, top = sorted(axes.get_ylim())
-        for trace, label in named:
-            _label_along_band(
-                axes,
-                trace,
-                label,
-                bounds=(left, right, bottom, top),
-                color=saed_style["label_color"],
-                fontsize=float(common["font"]["size"]) - 1.5,
-            )
-    if bool(saed_style.get("show_title", True)):
-        axes.set_title(f"Kikuchi pattern ({pattern.phase.name}, {coordinates} coordinates)")
-    axes.grid(alpha=float(common["figure"]["grid_alpha"]))
-    fig.tight_layout()
-    return fig

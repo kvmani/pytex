@@ -35,9 +35,9 @@ import numpy as np
 from pytex.core.lattice import Phase
 from pytex.core.miller import canonicalize_sign
 from pytex.core.notation import format_miller_indices
+from pytex.plotting._crystal_mesh import _accumulate_crystal_mesh
 from pytex.plotting.crystal3d import (
     CrystalScene,
-    _accumulate_crystal_mesh,
     _apply_depth_cue,
     _draw_crystal_frame,
     _draw_crystal_planes_and_directions,

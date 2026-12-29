@@ -33,7 +33,8 @@ from pytex.core._chemistry import (
 )
 from pytex.core.conventions import FrameDomain
 from pytex.core.lattice import AtomicSite, UnitCell
-from pytex.plotting.crystal3d import _apply_depth_cue, _sector_quad_mask, _unit_sphere_quads
+from pytex.plotting._crystal_mesh import _sector_quad_mask, _unit_sphere_quads
+from pytex.plotting.crystal3d import _apply_depth_cue
 
 
 def _crystal_frame() -> ReferenceFrame:

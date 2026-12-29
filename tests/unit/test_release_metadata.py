@@ -123,7 +123,7 @@ def test_module_level_imports_are_declared_dependencies(source_path: Path) -> No
         f"{source_path.relative_to(REPO_ROOT)} imports {sorted(undeclared)} at module level, "
         "but they are not declared runtime dependencies in pyproject.toml. Either declare "
         "them, or import them lazily inside the functions that need them (see "
-        "pytex.plotting.crystal3d._to_hex for the pattern)."
+        "pytex.plotting._crystal_mesh._to_hex for the pattern)."
     )
 
 

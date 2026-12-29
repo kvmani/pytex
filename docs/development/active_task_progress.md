@@ -24,6 +24,56 @@ Baseline (2026-12-29; `python scripts/quality_metrics.py`, coverage at `0415246`
 - 1 property-test file;
 - full suite about 54 minutes.
 
+### Q3.3 and Q3.4 plotting and app complexity (2026-12-29, Claude; done)
+
+- Fifteen functions above McCabe 15 are now sequences of named steps, each below 15:
+  - plotting (Q3.3, 9): `_draw_figure_spec_2d` (26), `build_crystal_scene` (22),
+    `plot_kikuchi_pattern` (21), `plot_kikuchi_map` (21), `build_tilt_stereogram_figure_spec` (20),
+    `render_composite_saed` (19), `_accumulate_crystal_mesh` (19), `_annotate_composite` (18),
+    `class_diagrams._place` (16);
+  - app (Q3.4, 6): `xrd._lattice_stages` (23; 925 lines, now an orchestrator over ten stage
+    builders), `lattice_warnings` (20), `mathml.to_latex` (21), `export.result_to_markdown` (19),
+    `ebsd._scan_summary` (17), `crystal._appearance` (16). Nothing in `app/` is above 15 now.
+- The XRD lattice stages were cut out verbatim by script. The others were split by hand,
+  keeping each expression and the order of side effects. A frozen `_MeshLighting` carries the
+  lighting state between the mesh steps; `_Box` and `_Limits` name the tuple types passed
+  between the label-placement and view-limit steps.
+- The module-size ratchet refused the in-place splits of `xrd.py` (+103 lines over its ceiling),
+  `plotting/crystal3d.py` (+77) and `app/services/ebsd.py` (+26), as designed. Each extracted
+  family moved to a private sibling, with the leaf helpers it shares, so the import runs one way
+  and needs no local import:
+  - `app/services/_xrd_stages.py` (1,209 lines): the lattice audit-trail stages, the scan and
+    peak stages, and the powder reflection labels. `xrd.py` 4,767 to 3,603 lines; Q4.4 (Codex)
+    continues from here.
+  - `plotting/_crystal_mesh.py` (370): the lit-mesh renderer and `_to_hex`/`_to_rgb`.
+    `crystal3d.py` 2,428 to 2,080.
+  - `app/services/_ebsd_summary_rows.py` (262): the scan-summary row builders. The registered
+    operation stays in `ebsd.py`, 2,548 to 2,310.
+- Evidence that outputs are unchanged:
+  - Recorded every call to the 13 refactored functions across 51 test files (2,574 tests), once
+    on the pre-refactor tree (`git archive HEAD src`) and once on the refactored one. Digests
+    cover the return value and the SVG of every axes or figure drawn on. Of 836 shared records,
+    all matched except two explained artefacts, both re-checked: (a) 7 tests where the returned
+    matplotlib artist's state carries per-process callback ids; drawing the captured figure
+    specs with both versions in one process gives byte-identical SVG; (b) one crystal scene that
+    embeds its CIF path, which differed between the two checkouts; the scenes are identical in
+    one process. 26 tests could not run on the archive (no `fixtures/` or schemas beside it);
+    re-run with those linked, 44 of 45 records match and the 45th is case (b).
+  - `to_latex` and `result_to_markdown`: each call in the 13 export, MathML and report test files
+    also ran the old function (timestamp frozen): 21 Markdown reports and 11,981 LaTeX
+    conversions, all identical.
+    The Markdown of all 108 workbench example results is identical too.
+  - Worked examples regenerated: all 34 files byte-identical (`git status` clean).
+- Tests: every `test_app_*` file, the 51 plotting and service files above, and the
+  policy, ratchet, atlas and release tests: 3,462 passed, 12 skipped, no warnings (before the
+  `mathml`/`export` step); after it, export, MathML, ratchets, documentation policy, integrity,
+  worked examples and release metadata: 546 passed.
+- `ruff`, `mypy src` (218 files), integrity check and quality ratchets pass.
+- Metrics: above McCabe 15 went from 35 to 20 and above 10 from 93 to 79. The baseline is
+  lowered, including the three module ceilings (`xrd.py` 3,653, `crystal3d.py` 2,130,
+  `ebsd.py` 2,360).
+- Next (Claude): Q4.1-Q4.3.
+
 ### Q2.5 texture laws, and the von Mises-Fisher pole-figure defect (2026-12-29, Claude; done)
 
 - `tests/unit/test_texture_properties.py`, 9 laws over six Laue classes (`m-3m`, `6/mmm`, `-3m`,

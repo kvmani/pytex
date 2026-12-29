@@ -504,24 +504,44 @@ def _cluster_label_spots(
     return list(clusters.values())
 
 
-def _annotate_composite(
-    fig: Any,
-    axes: Any,
+def _empty_annotation_result() -> AnnotationResult:
+    return AnnotationResult(
+        texts=(),
+        positions_data=np.zeros((0, 2)),
+        cluster_count=0,
+        placed_count=0,
+        skipped_count=0,
+        merged_cluster_count=0,
+    )
+
+
+_Box = tuple[float, float, float, float]
+
+# Candidate label offsets: the four diagonals first, then the axes; tried on a
+# near ring and then a far one, which earns a leader line.
+_LABEL_DIRECTIONS = np.array(
+    [(1, 1), (-1, 1), (1, -1), (-1, -1), (0, 1), (0, -1), (1, 0), (-1, 0)],
+    dtype=np.float64,
+)
+_LABEL_DIRECTIONS /= np.linalg.norm(_LABEL_DIRECTIONS, axis=1)[:, None]
+_LABEL_DIRECTIONS.setflags(write=False)
+_LABEL_RINGS = (1.0, 2.4)
+
+
+def _boxes_overlap(left: _Box, right: _Box) -> bool:
+    return not (
+        left[2] <= right[0] or right[2] <= left[0] or left[3] <= right[1] or right[3] <= left[1]
+    )
+
+
+def _ranked_clusters(
+    spots: list[_LabelSpot],
     rendered: CompositeSAEDPattern,
     plot_config: CompositeSAEDPlotConfig,
-) -> AnnotationResult:
-    annotation = plot_config.annotation
-    spots = _collect_label_spots(rendered, plot_config)
-    if not spots:
-        return AnnotationResult(
-            texts=(),
-            positions_data=np.zeros((0, 2)),
-            cluster_count=0,
-            placed_count=0,
-            skipped_count=0,
-            merged_cluster_count=0,
-        )
+) -> list[tuple[float, float, float, float, list[int]]]:
+    """Coincident-spot clusters worth a label, strongest and most central first."""
 
+    annotation = plot_config.annotation
     tolerance_units = annotation.coincidence_tolerance_mm
     if plot_config.axes_units == "inv_angstrom":
         tolerance_units /= rendered.config.camera_constant_mm_angstrom
@@ -529,7 +549,6 @@ def _annotate_composite(
         clusters = _cluster_label_spots(spots, tolerance_units)
     else:
         clusters = [[index] for index in range(len(spots))]
-
     ranked: list[tuple[float, float, float, float, list[int]]] = []
     for members in clusters:
         max_intensity = max(spots[index].intensity for index in members)
@@ -541,53 +560,116 @@ def _annotate_composite(
         radius = float(np.linalg.norm(anchor))
         ranked.append((-max_intensity, radius, float(anchor[0]), float(anchor[1]), members))
     ranked.sort(key=lambda item: item[:4])
-    ranked = ranked[: annotation.max_labels]
+    return ranked[: annotation.max_labels]
+
+
+def _place_label(
+    artist: Any,
+    *,
+    own_spots: list[int],
+    placed_boxes: list[_Box],
+    spot_display: np.ndarray,
+    renderer: Any,
+    offset_pt: float,
+) -> tuple[float, _Box] | None:
+    """Move ``artist`` to the first offset clear of other labels and other spots.
+
+    Returns the ring used and the label's padded display box, or ``None`` when
+    every candidate collides; the artist is then left at the last one tried.
+    """
+
+    for ring in _LABEL_RINGS:
+        for direction in _LABEL_DIRECTIONS:
+            offset = direction * offset_pt * ring
+            artist.set_position((float(offset[0]), float(offset[1])))
+            artist.set_horizontalalignment(
+                "left" if direction[0] > 0 else "right" if direction[0] < 0 else "center"
+            )
+            artist.set_verticalalignment(
+                "bottom" if direction[1] > 0 else "top" if direction[1] < 0 else "center"
+            )
+            extent = artist.get_window_extent(renderer=renderer)
+            box = (
+                float(extent.x0) - 1.0,
+                float(extent.y0) - 1.0,
+                float(extent.x1) + 1.0,
+                float(extent.y1) + 1.0,
+            )
+            if any(_boxes_overlap(box, other) for other in placed_boxes):
+                continue
+            inside = (
+                (spot_display[:, 0] > box[0])
+                & (spot_display[:, 0] < box[2])
+                & (spot_display[:, 1] > box[1])
+                & (spot_display[:, 1] < box[3])
+            )
+            inside[own_spots] = False
+            if bool(np.any(inside)):
+                continue
+            return ring, box
+    return None
+
+
+def _cluster_label(
+    spots: list[_LabelSpot], members: list[int], annotation: SpotAnnotationConfig
+) -> tuple[str, np.ndarray, str, list[int]]:
+    """Text, anchor, colour and member order for one cluster's label."""
+
+    ordered = sorted(
+        members,
+        key=lambda index: (spots[index].sub_pattern_order, -spots[index].intensity),
+    )
+    text_value = "\n".join(spots[index].line for index in ordered)
+    anchor = np.mean(np.vstack([spots[index].coordinates for index in ordered]), axis=0)
+    single = len({spots[index].sub_pattern_order for index in ordered}) == 1
+    color = (
+        spots[ordered[0]].color
+        if annotation.label_color_follows_spot and single
+        else annotation.text_color
+    )
+    return text_value, anchor, color, ordered
+
+
+def _draw_leader(axes: Any, artist: Any, anchor: np.ndarray, gid: str) -> None:
+    leader = axes.annotate(
+        "",
+        xy=(float(anchor[0]), float(anchor[1])),
+        xytext=artist.get_position(),
+        textcoords="offset points",
+        arrowprops={
+            "arrowstyle": "-",
+            "color": "#888888",
+            "linewidth": 0.6,
+            "shrinkA": 0.0,
+            "shrinkB": 2.0,
+        },
+        zorder=6.5,
+    )
+    leader.set_gid(gid)
+
+
+def _annotate_composite(
+    fig: Any,
+    axes: Any,
+    rendered: CompositeSAEDPattern,
+    plot_config: CompositeSAEDPlotConfig,
+) -> AnnotationResult:
+    annotation = plot_config.annotation
+    spots = _collect_label_spots(rendered, plot_config)
+    if not spots:
+        return _empty_annotation_result()
+    ranked = _ranked_clusters(spots, rendered, plot_config)
 
     fig.canvas.draw()
     renderer = fig.canvas.get_renderer()
-    display_transform = axes.transData
-
-    spot_display = display_transform.transform(
-        np.vstack([spot.coordinates for spot in spots])
-    )
-    placed_boxes: list[tuple[float, float, float, float]] = []
+    spot_display = axes.transData.transform(np.vstack([spot.coordinates for spot in spots]))
+    placed_boxes: list[_Box] = []
     texts: list[str] = []
     positions: list[np.ndarray] = []
     skipped = 0
     merged_count = 0
-    directions = np.array(
-        [(1, 1), (-1, 1), (1, -1), (-1, -1), (0, 1), (0, -1), (1, 0), (-1, 0)],
-        dtype=np.float64,
-    )
-    directions /= np.linalg.norm(directions, axis=1)[:, None]
-    rings = (1.0, 2.4)
-
-    def boxes_overlap(
-        left: tuple[float, float, float, float],
-        right: tuple[float, float, float, float],
-    ) -> bool:
-        return not (
-            left[2] <= right[0]
-            or right[2] <= left[0]
-            or left[3] <= right[1]
-            or right[3] <= left[1]
-        )
-
     for _, _, _, _, members in ranked:
-        ordered = sorted(
-            members,
-            key=lambda index: (spots[index].sub_pattern_order, -spots[index].intensity),
-        )
-        lines = [spots[index].line for index in ordered]
-        text_value = "\n".join(lines)
-        anchor = np.mean(np.vstack([spots[index].coordinates for index in ordered]), axis=0)
-        single = len({spots[index].sub_pattern_order for index in ordered}) == 1
-        color = (
-            spots[ordered[0]].color
-            if annotation.label_color_follows_spot and single
-            else annotation.text_color
-        )
-
+        text_value, anchor, color, ordered = _cluster_label(spots, members, annotation)
         artist = axes.annotate(
             text_value,
             xy=(float(anchor[0]), float(anchor[1])),
@@ -603,47 +685,23 @@ def _annotate_composite(
                 "edgecolor": "none",
             },
         )
-        placed = False
-        used_ring = 0.0
-        for ring in rings:
-            for direction in directions:
-                offset = direction * annotation.offset_pt * ring
-                artist.set_position((float(offset[0]), float(offset[1])))
-                artist.set_horizontalalignment("left" if direction[0] > 0 else
-                                               "right" if direction[0] < 0 else "center")
-                artist.set_verticalalignment("bottom" if direction[1] > 0 else
-                                             "top" if direction[1] < 0 else "center")
-                extent = artist.get_window_extent(renderer=renderer)
-                box = (
-                    float(extent.x0) - 1.0,
-                    float(extent.y0) - 1.0,
-                    float(extent.x1) + 1.0,
-                    float(extent.y1) + 1.0,
-                )
-                if any(boxes_overlap(box, other) for other in placed_boxes):
-                    continue
-                inside = (
-                    (spot_display[:, 0] > box[0])
-                    & (spot_display[:, 0] < box[2])
-                    & (spot_display[:, 1] > box[1])
-                    & (spot_display[:, 1] < box[3])
-                )
-                for index in ordered:
-                    inside[index] = False
-                if bool(np.any(inside)):
-                    continue
-                placed = True
-                used_ring = ring
-                placed_boxes.append(box)
-                break
-            if placed:
-                break
-        if not placed:
-            if annotation.avoid_overlap:
-                artist.remove()
-                skipped += 1
-                continue
-            used_ring = rings[0]
+        placement = _place_label(
+            artist,
+            own_spots=ordered,
+            placed_boxes=placed_boxes,
+            spot_display=spot_display,
+            renderer=renderer,
+            offset_pt=annotation.offset_pt,
+        )
+        if placement is not None:
+            used_ring, box = placement
+            placed_boxes.append(box)
+        elif annotation.avoid_overlap:
+            artist.remove()
+            skipped += 1
+            continue
+        else:
+            used_ring = _LABEL_RINGS[0]
             extent = artist.get_window_extent(renderer=renderer)
             placed_boxes.append(
                 (float(extent.x0), float(extent.y0), float(extent.x1), float(extent.y1))
@@ -652,22 +710,7 @@ def _annotate_composite(
         if len(members) > 1:
             merged_count += 1
         if annotation.leader_lines and used_ring > 1.0:
-            offset_now = artist.get_position()
-            leader = axes.annotate(
-                "",
-                xy=(float(anchor[0]), float(anchor[1])),
-                xytext=offset_now,
-                textcoords="offset points",
-                arrowprops={
-                    "arrowstyle": "-",
-                    "color": "#888888",
-                    "linewidth": 0.6,
-                    "shrinkA": 0.0,
-                    "shrinkB": 2.0,
-                },
-                zorder=6.5,
-            )
-            leader.set_gid(f"{GID_PREFIX}:leader:{len(texts)}")
+            _draw_leader(axes, artist, anchor, f"{GID_PREFIX}:leader:{len(texts)}")
         texts.append(text_value)
         positions.append(anchor)
 
@@ -679,7 +722,6 @@ def _annotate_composite(
         skipped_count=skipped,
         merged_cluster_count=merged_count,
     )
-
 
 def render_composite_saed(
     pattern: CompositeSAEDPattern,
@@ -729,90 +771,17 @@ def render_composite_saed(
         fig = axes.figure
     axes.set_facecolor(plot_config.background)
 
-    child_phase_name = rendered.relationship.child_phase.name
-    variant_patterns: tuple[VariantZonePattern, ...] = rendered.variant_patterns
-    for position, variant_pattern in enumerate(variant_patterns):
-        style = plot_config.style_for_variant(variant_pattern.variant_index, position)
-        label = f"{child_phase_name} {variant_pattern.label()}"
-        _scatter_sub_pattern(
-            axes,
-            variant_pattern.spots,
-            style,
-            label=label,
-            gid=f"{GID_PREFIX}:variant:{variant_pattern.variant_index}",
-            axes_units=plot_config.axes_units,
-        )
-
-    parent_table = rendered.parent_spots
-    if plot_config.show_parent and parent_table is not None:
-        parent_zone = rendered.parent_zone_axis_label()
-        parent_label = f"{rendered.relationship.parent_phase.name} {parent_zone}"
-        _scatter_sub_pattern(
-            axes,
-            parent_table,
-            plot_config.parent_style,
-            label=parent_label,
-            gid=f"{GID_PREFIX}:parent",
-            axes_units=plot_config.axes_units,
-        )
-
-    if plot_config.show_transmitted_beam:
-        beam = axes.scatter(
-            [0.0],
-            [0.0],
-            s=plot_config.transmitted_beam_size_pt2,
-            marker="o",
-            facecolors=plot_config.transmitted_beam_color,
-            edgecolors="none",
-            zorder=6.0,
-            label="transmitted beam",
-        )
-        beam.set_gid(f"{GID_PREFIX}:transmitted-beam")
-
-    coordinates = rendered.all_detector_coordinates()
-    if plot_config.axes_units == "inv_angstrom":
-        coordinates = (
-            coordinates / rendered.config.camera_constant_mm_angstrom
-            if coordinates.size
-            else coordinates
-        )
-    if coordinates.size:
-        extent = float(np.max(np.abs(coordinates)))
-    else:
-        extent = 1.0
-    extent = extent * (1.0 + plot_config.limit_padding_fraction) or 1.0
-    axes.set_xlim(-extent, extent)
-    axes.set_ylim(-extent, extent)
-    axes.set_aspect("equal", adjustable="box")
-
-    if plot_config.axes_units == "mm":
-        axes.set_xlabel("detector u (mm)")
-        axes.set_ylabel("detector v (mm)")
-    else:
-        # Reciprocal-space axes: g is the reciprocal-lattice vector, bolded per
-        # IUCr vector convention, and the unit is inverse angstrom.
-        axes.set_xlabel(r"$\mathbf{g}\cdot\hat{u}$ ($\mathrm{\AA}^{-1}$)")
-        axes.set_ylabel(r"$\mathbf{g}\cdot\hat{v}$ ($\mathrm{\AA}^{-1}$)")
-
+    _scatter_composite(axes, rendered, plot_config)
+    _set_composite_frame(axes, rendered, plot_config)
     if plot_config.show_title:
-        if plot_config.title is not None:
-            axes.set_title(plot_config.title)
-        else:
-            parent_zone = rendered.parent_zone_axis_label()
-            axes.set_title(
-                f"{rendered.relationship.name}: composite SAED, parent {parent_zone} zone"
-            )
-
+        axes.set_title(
+            plot_config.title
+            if plot_config.title is not None
+            else f"{rendered.relationship.name}: composite SAED, "
+            f"parent {rendered.parent_zone_axis_label()} zone"
+        )
     if plot_config.show_legend:
-        handles, labels = axes.get_legend_handles_labels()
-        if len(handles) > plot_config.legend_max_entries:
-            handles = handles[: plot_config.legend_max_entries]
-            labels = labels[: plot_config.legend_max_entries]
-        if handles:
-            legend_kwargs: dict[str, Any] = {"fontsize": 8, "framealpha": 0.9}
-            if plot_config.legend_outside:
-                legend_kwargs.update({"loc": "upper left", "bbox_to_anchor": (1.02, 1.0)})
-            axes.legend(handles, labels, **legend_kwargs)
+        _draw_composite_legend(axes, plot_config)
 
     if plot_config.show_frame_indicator:
         # zone_basis_parent has the orthonormal detector basis (u, v, zone) as
@@ -838,16 +807,86 @@ def render_composite_saed(
 
     if return_annotations:
         if annotation_result is None:
-            annotation_result = AnnotationResult(
-                texts=(),
-                positions_data=np.zeros((0, 2)),
-                cluster_count=0,
-                placed_count=0,
-                skipped_count=0,
-                merged_cluster_count=0,
-            )
+            annotation_result = _empty_annotation_result()
         return fig, annotation_result
     return fig
+
+
+def _scatter_composite(
+    axes: Any, rendered: CompositeSAEDPattern, plot_config: CompositeSAEDPlotConfig
+) -> None:
+    """Children first, the parent on top as hollow markers, then the direct beam."""
+
+    child_phase_name = rendered.relationship.child_phase.name
+    variant_patterns: tuple[VariantZonePattern, ...] = rendered.variant_patterns
+    for position, variant_pattern in enumerate(variant_patterns):
+        style = plot_config.style_for_variant(variant_pattern.variant_index, position)
+        _scatter_sub_pattern(
+            axes,
+            variant_pattern.spots,
+            style,
+            label=f"{child_phase_name} {variant_pattern.label()}",
+            gid=f"{GID_PREFIX}:variant:{variant_pattern.variant_index}",
+            axes_units=plot_config.axes_units,
+        )
+    parent_table = rendered.parent_spots
+    if plot_config.show_parent and parent_table is not None:
+        parent_zone = rendered.parent_zone_axis_label()
+        _scatter_sub_pattern(
+            axes,
+            parent_table,
+            plot_config.parent_style,
+            label=f"{rendered.relationship.parent_phase.name} {parent_zone}",
+            gid=f"{GID_PREFIX}:parent",
+            axes_units=plot_config.axes_units,
+        )
+    if plot_config.show_transmitted_beam:
+        beam = axes.scatter(
+            [0.0],
+            [0.0],
+            s=plot_config.transmitted_beam_size_pt2,
+            marker="o",
+            facecolors=plot_config.transmitted_beam_color,
+            edgecolors="none",
+            zorder=6.0,
+            label="transmitted beam",
+        )
+        beam.set_gid(f"{GID_PREFIX}:transmitted-beam")
+
+
+def _set_composite_frame(
+    axes: Any, rendered: CompositeSAEDPattern, plot_config: CompositeSAEDPlotConfig
+) -> None:
+    """Square limits padded around the farthest spot, and unit-bearing axis labels."""
+
+    coordinates = rendered.all_detector_coordinates()
+    if plot_config.axes_units == "inv_angstrom" and coordinates.size:
+        coordinates = coordinates / rendered.config.camera_constant_mm_angstrom
+    extent = float(np.max(np.abs(coordinates))) if coordinates.size else 1.0
+    extent = extent * (1.0 + plot_config.limit_padding_fraction) or 1.0
+    axes.set_xlim(-extent, extent)
+    axes.set_ylim(-extent, extent)
+    axes.set_aspect("equal", adjustable="box")
+    if plot_config.axes_units == "mm":
+        axes.set_xlabel("detector u (mm)")
+        axes.set_ylabel("detector v (mm)")
+    else:
+        # Reciprocal-space axes: g is the reciprocal-lattice vector, bolded per
+        # IUCr vector convention, and the unit is inverse angstrom.
+        axes.set_xlabel(r"$\mathbf{g}\cdot\hat{u}$ ($\mathrm{\AA}^{-1}$)")
+        axes.set_ylabel(r"$\mathbf{g}\cdot\hat{v}$ ($\mathrm{\AA}^{-1}$)")
+
+
+def _draw_composite_legend(axes: Any, plot_config: CompositeSAEDPlotConfig) -> None:
+    handles, labels = axes.get_legend_handles_labels()
+    handles = handles[: plot_config.legend_max_entries]
+    labels = labels[: plot_config.legend_max_entries]
+    if not handles:
+        return
+    legend_kwargs: dict[str, Any] = {"fontsize": 8, "framealpha": 0.9}
+    if plot_config.legend_outside:
+        legend_kwargs.update({"loc": "upper left", "bbox_to_anchor": (1.02, 1.0)})
+    axes.legend(handles, labels, **legend_kwargs)
 
 
 __all__ = [

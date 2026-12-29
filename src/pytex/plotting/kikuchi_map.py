@@ -33,6 +33,7 @@ pytex.plotting.tilt_stereogram : The complementary picture — the same
 
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 import numpy as np
@@ -207,19 +208,14 @@ def plot_kikuchi_map(
         ``max_bands``, or a non-positive ``width_scale``.
     """
 
-    if method not in {"stereographic", "equal_area"}:
-        raise ValueError("method must be either 'stereographic' or 'equal_area'.")
-    if samples < 2:
-        raise ValueError("samples must be at least two.")
-    if max_bands is not None and max_bands <= 0:
-        raise ValueError("max_bands must be strictly positive when provided.")
-    if not np.isfinite(width_scale) or width_scale <= 0.0:
-        raise ValueError("width_scale must be finite and strictly positive.")
-    if min_label_order < 2:
-        raise ValueError("min_label_order must be at least 2: a crossing needs two bands.")
-    if max_labels is not None and max_labels <= 0:
-        raise ValueError("max_labels must be strictly positive when provided.")
-
+    _check_map_arguments(
+        method=method,
+        samples=samples,
+        max_bands=max_bands,
+        width_scale=width_scale,
+        min_label_order=min_label_order,
+        max_labels=max_labels,
+    )
     plt = _matplotlib()
     style = resolve_style(theme=theme, style_path=style_path, overrides=style_overrides)
     common = style["common"]
@@ -236,33 +232,7 @@ def plot_kikuchi_map(
 
     radius = projection_boundary_radius(method)
     if include_net:
-        net = generate_stereonet_grid(
-            method=method,
-            major_step_deg=float(spherical["major_step_deg"]),
-            minor_step_deg=(
-                float(spherical["minor_step_deg"])
-                if include_minor_net and bool(spherical["show_minor_grid"])
-                else None
-            ),
-        )
-        for line in net.minor_lines:
-            axes.plot(
-                line[:, 0],
-                line[:, 1],
-                color=spherical["net_minor_color"],
-                linewidth=float(spherical["net_minor_linewidth"]),
-                alpha=float(spherical["net_alpha"]),
-                zorder=1,
-            )
-        for line in net.major_lines:
-            axes.plot(
-                line[:, 0],
-                line[:, 1],
-                color=spherical["net_major_color"],
-                linewidth=float(spherical["net_major_linewidth"]),
-                alpha=float(spherical["net_alpha"]),
-                zorder=1,
-            )
+        _draw_net(axes, method=method, spherical=spherical, minor=include_minor_net)
     axes.add_patch(
         plt.Circle(
             (0.0, 0.0),
@@ -275,6 +245,100 @@ def plot_kikuchi_map(
     )
 
     bands = kikuchi_map.bands if max_bands is None else kikuchi_map.bands[:max_bands]
+    _draw_map_bands(
+        axes,
+        bands,
+        method=method,
+        spherical=spherical,
+        show_edges=show_edges,
+        width_scale=width_scale,
+        samples=samples,
+    )
+    _draw_map_zone_axes(
+        axes,
+        kikuchi_map,
+        method=method,
+        spherical=spherical,
+        min_label_order=min_label_order,
+        max_labels=max_labels,
+    )
+    if route is not None:
+        _draw_route(axes, kikuchi_map, route, method=method, samples=samples, style=style)
+
+    limit = radius * 1.08
+    axes.set_xlim(-limit, limit)
+    axes.set_ylim(-limit, limit)
+    axes.set_aspect("equal", adjustable="box")
+    axes.set_axis_off()
+    if title is None:
+        centre = _axis_label(kikuchi_map.phase, kikuchi_map.centre_indices)
+        scale_note = "" if width_scale == 1.0 else f", widths x{width_scale:g}"
+        title = (
+            f"Kikuchi map of {kikuchi_map.phase.name} at "
+            f"{kikuchi_map.beam_energy_kev:.0f} kV, centred on {centre}{scale_note}"
+        )
+    axes.set_title(title)
+    figure.tight_layout()
+    return figure
+
+
+def _check_map_arguments(
+    *,
+    method: str,
+    samples: int,
+    max_bands: int | None,
+    width_scale: float,
+    min_label_order: int,
+    max_labels: int | None,
+) -> None:
+    if method not in {"stereographic", "equal_area"}:
+        raise ValueError("method must be either 'stereographic' or 'equal_area'.")
+    if samples < 2:
+        raise ValueError("samples must be at least two.")
+    if max_bands is not None and max_bands <= 0:
+        raise ValueError("max_bands must be strictly positive when provided.")
+    if not np.isfinite(width_scale) or width_scale <= 0.0:
+        raise ValueError("width_scale must be finite and strictly positive.")
+    if min_label_order < 2:
+        raise ValueError("min_label_order must be at least 2: a crossing needs two bands.")
+    if max_labels is not None and max_labels <= 0:
+        raise ValueError("max_labels must be strictly positive when provided.")
+
+
+def _draw_net(axes: Any, *, method: str, spherical: Mapping[str, Any], minor: bool) -> None:
+    """The stereonet behind the map: minor circles first, then the major ones."""
+
+    net = generate_stereonet_grid(
+        method=method,
+        major_step_deg=float(spherical["major_step_deg"]),
+        minor_step_deg=(
+            float(spherical["minor_step_deg"])
+            if minor and bool(spherical["show_minor_grid"])
+            else None
+        ),
+    )
+    for lines, kind in ((net.minor_lines, "minor"), (net.major_lines, "major")):
+        for line in lines:
+            axes.plot(
+                line[:, 0],
+                line[:, 1],
+                color=spherical[f"net_{kind}_color"],
+                linewidth=float(spherical[f"net_{kind}_linewidth"]),
+                alpha=float(spherical["net_alpha"]),
+                zorder=1,
+            )
+
+
+def _draw_map_bands(
+    axes: Any,
+    bands: Sequence[KikuchiMapBand],
+    *,
+    method: str,
+    spherical: Mapping[str, Any],
+    show_edges: bool,
+    width_scale: float,
+    samples: int,
+) -> None:
     trace_colour = spherical["plane_colors"][0]
     for band in bands:
         # Intensity spans orders of magnitude, so the cube root compresses it into
@@ -306,63 +370,57 @@ def plot_kikuchi_map(
                     zorder=3,
                 )
 
+
+def _draw_map_zone_axes(
+    axes: Any,
+    kikuchi_map: StereographicKikuchiMap,
+    *,
+    method: str,
+    spherical: Mapping[str, Any],
+    min_label_order: int,
+    max_labels: int | None,
+) -> None:
+    """Zone-axis markers sized by order, and labels on the most conspicuous ones."""
+
     axes_points = np.asarray(
         [axis.projected(method=method) for axis in kikuchi_map.zone_axes], dtype=np.float64
     )
+    if not axes_points.size:
+        return
     orders = np.asarray([axis.order for axis in kikuchi_map.zone_axes], dtype=np.float64)
-    if axes_points.size:
-        axes.scatter(
-            axes_points[:, 0],
-            axes_points[:, 1],
-            s=float(spherical["direction_size"]) * (0.10 + 0.06 * orders),
-            marker=spherical["direction_marker"],
-            color=spherical["direction_colors"][0],
-            edgecolor=spherical["direction_edgecolor"],
-            linewidth=float(spherical["direction_linewidth"]),
-            zorder=5,
+    axes.scatter(
+        axes_points[:, 0],
+        axes_points[:, 1],
+        s=float(spherical["direction_size"]) * (0.10 + 0.06 * orders),
+        marker=spherical["direction_marker"],
+        color=spherical["direction_colors"][0],
+        edgecolor=spherical["direction_edgecolor"],
+        linewidth=float(spherical["direction_linewidth"]),
+        zorder=5,
+    )
+    labelled = [
+        (axis, point)
+        for axis, point in zip(kikuchi_map.zone_axes, axes_points, strict=True)
+        if axis.order >= min_label_order
+    ]
+    # zone_axes is already ordered by decreasing band count then increasing
+    # polar angle, so truncation keeps the most conspicuous axes.
+    if max_labels is not None:
+        labelled = labelled[:max_labels]
+    for axis, point in labelled:
+        axes.annotate(
+            _axis_label(kikuchi_map.phase, axis.indices),
+            (float(point[0]), float(point[1])),
+            textcoords="offset points",
+            # label_offset in the style is a data-space fraction, which suits a
+            # pole figure of fixed radius; on a map whose limits the caller may
+            # change, a fixed offset in points keeps labels clear of markers of
+            # any size.
+            xytext=(5, 4),
+            fontsize=float(spherical["label_fontsize"]),
+            color=spherical["label_color"],
+            zorder=6,
         )
-        labelled = [
-            (axis, point)
-            for axis, point in zip(kikuchi_map.zone_axes, axes_points, strict=True)
-            if axis.order >= min_label_order
-        ]
-        # zone_axes is already ordered by decreasing band count then increasing
-        # polar angle, so truncation keeps the most conspicuous axes.
-        if max_labels is not None:
-            labelled = labelled[:max_labels]
-        for axis, point in labelled:
-            axes.annotate(
-                _axis_label(kikuchi_map.phase, axis.indices),
-                (float(point[0]), float(point[1])),
-                textcoords="offset points",
-                # label_offset in the style is a data-space fraction, which suits a
-                # pole figure of fixed radius; on a map whose limits the caller may
-                # change, a fixed offset in points keeps labels clear of markers of
-                # any size.
-                xytext=(5, 4),
-                fontsize=float(spherical["label_fontsize"]),
-                color=spherical["label_color"],
-                zorder=6,
-            )
-
-    if route is not None:
-        _draw_route(axes, kikuchi_map, route, method=method, samples=samples, style=style)
-
-    limit = radius * 1.08
-    axes.set_xlim(-limit, limit)
-    axes.set_ylim(-limit, limit)
-    axes.set_aspect("equal", adjustable="box")
-    axes.set_axis_off()
-    if title is None:
-        centre = _axis_label(kikuchi_map.phase, kikuchi_map.centre_indices)
-        scale_note = "" if width_scale == 1.0 else f", widths x{width_scale:g}"
-        title = (
-            f"Kikuchi map of {kikuchi_map.phase.name} at "
-            f"{kikuchi_map.beam_energy_kev:.0f} kV, centred on {centre}{scale_note}"
-        )
-    axes.set_title(title)
-    figure.tight_layout()
-    return figure
 
 
 def _band_centre_directions(band: KikuchiMapBand, samples: int) -> np.ndarray:

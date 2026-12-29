@@ -19,7 +19,7 @@ from pytex import (
 )
 from pytex.core._chemistry import cpk_color
 from pytex.core.lattice import AtomicSite, UnitCell
-from pytex.plotting.crystal3d import _cylinder_quads, _lit_face_colors, _unit_sphere_quads
+from pytex.plotting._crystal_mesh import _cylinder_quads, _lit_face_colors, _unit_sphere_quads
 
 
 def test_specular_highlight_tracks_the_actual_camera_direction() -> None:

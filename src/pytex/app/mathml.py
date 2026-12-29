@@ -684,16 +684,33 @@ def to_latex(node: Mapping[str, Any]) -> str:
     """LaTeX for the Markdown report (KaTeX/MathJax compatible)."""
 
     tag = node["tag"]
+    if tag in {"mi", "mn", "mo", "mtext", "mspace"}:
+        return _token_latex(node)
     children = list(node.get("children", ()))
+    if tag in {"math", "mrow"}:
+        return _latex_row(children)
+    if tag in {"msub", "msup", "msubsup", "mfrac"}:
+        return _script_latex(tag, children)
+    if tag == "mphantom":
+        return rf"\phantom{{{_latex_row(children)}}}"
+    if tag == "msqrt":
+        return rf"\sqrt{{{_latex_row(children)}}}"
+    if tag == "mover":
+        accent = _ACCENT_LATEX.get(str(children[1].get("text")), "bar")
+        return rf"\{accent}{{{to_latex(children[0])}}}"
+    if tag == "munder":
+        return _under_latex(children)
+    if tag == "mtable":
+        return _table_latex(children)
+    raise ValueError(f"No LaTeX form for <{tag}>.")
+
+
+def _token_latex(node: Mapping[str, Any]) -> str:
+    """A leaf element: identifier, number, operator, text or space."""
+
+    tag = node["tag"]
     if tag == "mi":
-        text = str(node["text"])
-        if text in _FUNCTION_LATEX:
-            return _FUNCTION_LATEX[text]
-        latex = _latex_text(text)
-        font = node.get("font")
-        if font is not None:
-            return f"{_FONT_LATEX[str(font)]}{{{latex}}}"
-        return latex if len(text) == 1 else rf"\mathrm{{{latex}}}"
+        return _identifier_latex(node)
     if tag == "mn":
         return str(node["text"]).replace(MINUS, "-")
     if tag == "mo":
@@ -705,10 +722,25 @@ def to_latex(node: Mapping[str, Any]) -> str:
         return text
     if tag == "mtext":
         return rf"\text{{{node['text']}}}"
-    if tag == "mspace":
-        return r"\;"
-    if tag in {"math", "mrow"}:
-        return _latex_row(children)
+    return r"\;"
+
+
+def _identifier_latex(node: Mapping[str, Any]) -> str:
+    """A function name, a styled symbol, a single italic letter or an upright word."""
+
+    text = str(node["text"])
+    if text in _FUNCTION_LATEX:
+        return _FUNCTION_LATEX[text]
+    latex = _latex_text(text)
+    font = node.get("font")
+    if font is not None:
+        return f"{_FONT_LATEX[str(font)]}{{{latex}}}"
+    return latex if len(text) == 1 else rf"\mathrm{{{latex}}}"
+
+
+def _script_latex(tag: str, children: list[Mapping[str, Any]]) -> str:
+    """Subscripts, superscripts and fractions: a base and one or two attached parts."""
+
     if tag == "msub":
         return f"{{{to_latex(children[0])}}}_{{{to_latex(children[1])}}}"
     if tag == "msup":
@@ -717,31 +749,30 @@ def to_latex(node: Mapping[str, Any]) -> str:
         return (
             f"{{{to_latex(children[0])}}}_{{{to_latex(children[1])}}}^{{{to_latex(children[2])}}}"
         )
-    if tag == "mfrac":
-        return rf"\frac{{{to_latex(children[0])}}}{{{to_latex(children[1])}}}"
-    if tag == "mphantom":
-        return rf"\phantom{{{_latex_row(children)}}}"
-    if tag == "msqrt":
-        return rf"\sqrt{{{_latex_row(children)}}}"
-    if tag == "mover":
-        accent = _ACCENT_LATEX.get(str(children[1].get("text")), "bar")
-        return rf"\{accent}{{{to_latex(children[0])}}}"
-    if tag == "munder":
-        base = children[0]
-        if base.get("tag") == "mo" and str(base.get("text")).isalpha():
-            name = str(base["text"])
-            head = rf"\{name}" if name in {"min", "max", "lim", "sup", "inf"} else (
-                rf"\operatorname*{{{name}}}"
-            )
-            return rf"{head}_{{{to_latex(children[1])}}}"
-        return rf"\underset{{{to_latex(children[1])}}}{{{to_latex(base)}}}"
-    if tag == "mtable":
-        rows = [
-            " & ".join(_latex_row(cell.get("children", ())) for cell in entry.get("children", ()))
-            for entry in children
-        ]
-        return r"\begin{matrix}" + r" \\ ".join(rows) + r"\end{matrix}"
-    raise ValueError(f"No LaTeX form for <{tag}>.")
+    return rf"\frac{{{to_latex(children[0])}}}{{{to_latex(children[1])}}}"
+
+
+def _under_latex(children: list[Mapping[str, Any]]) -> str:
+    """A limit under a named operator (min, argmax, ...), or any other under-script."""
+
+    base = children[0]
+    if base.get("tag") == "mo" and str(base.get("text")).isalpha():
+        name = str(base["text"])
+        head = rf"\{name}" if name in {"min", "max", "lim", "sup", "inf"} else (
+            rf"\operatorname*{{{name}}}"
+        )
+        return rf"{head}_{{{to_latex(children[1])}}}"
+    return rf"\underset{{{to_latex(children[1])}}}{{{to_latex(base)}}}"
+
+
+def _table_latex(children: list[Mapping[str, Any]]) -> str:
+    """A matrix: cells separated by ampersands, rows by LaTeX line breaks."""
+
+    rows = [
+        " & ".join(_latex_row(cell.get("children", ())) for cell in entry.get("children", ()))
+        for entry in children
+    ]
+    return r"\begin{matrix}" + r" \\ ".join(rows) + r"\end{matrix}"
 
 
 def _latex_row(children: Iterable[Mapping[str, Any]]) -> str:
