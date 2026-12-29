@@ -89,7 +89,8 @@ def random_pole_density(kernel: KernelSpec, *, antipodal: bool = False) -> float
 
     .. math:: c = \tfrac{1}{2}\int_{-1}^{1} k(\arccos u)\, \mathrm{d}u ,
 
-    evaluated by Gauss-Legendre quadrature in :math:`u = \cos\omega`.
+    For de la Vallee Poussin the integral is exactly :math:`1/(1+\kappa)`.
+    Other kernels use Gauss-Legendre quadrature in :math:`u = \cos\omega`.
 
     Parameters
     ----------
@@ -111,6 +112,8 @@ def random_pole_density(kernel: KernelSpec, *, antipodal: bool = False) -> float
         The response of a random texture; strictly positive.
     """
 
+    if kernel.name == "de_la_vallee_poussin":
+        return 1.0 / (1.0 + DeLaValleePoussinKernel(kernel.halfwidth_deg).kappa)
     nodes, weights = np.polynomial.legendre.leggauss(_KERNEL_MEAN_NODES)
     angles = np.arccos(np.clip(nodes, -1.0, 1.0))
     values = np.asarray(kernel.pole_response(angles), dtype=np.float64)
@@ -427,8 +430,8 @@ class KernelSpec:
                 "Kernel name must be one of 'de_la_vallee_poussin', 'von_mises_fisher', "
                 "'gaussian', or 'abel_poisson'."
             )
-        if self.halfwidth_deg <= 0.0:
-            raise ValueError("Kernel halfwidth must be strictly positive.")
+        if not 0.0 < self.halfwidth_deg < 180.0:
+            raise ValueError("Kernel halfwidth must lie strictly between 0 and 180 degrees.")
 
     def evaluate(self, angles_rad: ArrayLike, *, normalized: bool = False) -> np.ndarray:
         """Kernel value at misorientation angles in radians.
@@ -451,16 +454,10 @@ class KernelSpec:
         angle_array = np.asarray(angles_rad, dtype=np.float64)
         halfwidth_rad = np.deg2rad(self.halfwidth_deg)
         if self.name == "de_la_vallee_poussin":
-            denominator = np.cos(halfwidth_rad / 2.0)
-            exponent = (
-                1.0 if np.isclose(denominator, 1.0) else float(np.log(0.5) / np.log(denominator))
-            )
-            exponent = max(1.0, exponent)
-            values = np.clip(np.cos(angle_array / 2.0), 0.0, 1.0) ** exponent
+            dvp = DeLaValleePoussinKernel(self.halfwidth_deg)
+            values = dvp._profile(angle_array)
             if normalized:
-                dlvp_kernel = self.as_so3_kernel()
-                assert isinstance(dlvp_kernel, DeLaValleePoussinKernel)
-                values = values * dlvp_kernel.normalization
+                values = values * dvp.normalization
         elif self.name == "von_mises_fisher":
             kappa = float(np.log(2.0) / (1.0 - np.cos(halfwidth_rad)))
             values = np.exp(kappa * (np.cos(angle_array) - 1.0))
@@ -488,31 +485,23 @@ class KernelSpec:
         """
 
         if self.name == "de_la_vallee_poussin":
-            exponent = self._dvp_exponent()
-            scale = 1.0
-            if normalized:
-                dlvp_kernel = self.as_so3_kernel()
-                assert isinstance(dlvp_kernel, DeLaValleePoussinKernel)
-                scale = float(dlvp_kernel.normalization)
+            dvp = DeLaValleePoussinKernel(self.halfwidth_deg)
+            exponent = 2.0 * dvp.kappa
+            scale = dvp.normalization if normalized else 1.0
 
-            def dvp(c: np.ndarray) -> np.ndarray:
+            def evaluate_dvp(c: np.ndarray) -> np.ndarray:
                 # exp(e log c) is several times faster than a float power and
                 # equal to it to rounding; c = 0 gives exp(-inf) = 0 exactly.
                 with np.errstate(divide="ignore"):
                     return np.asarray(scale * np.exp(exponent * np.log(c)), dtype=np.float64)
 
-            return dvp
+            return evaluate_dvp
 
         def general(c: np.ndarray) -> np.ndarray:
             angles = 2.0 * np.arccos(np.clip(c, 0.0, 1.0))
             return np.asarray(self.evaluate(angles, normalized=normalized), dtype=np.float64)
 
         return general
-
-    def _dvp_exponent(self) -> float:
-        denominator = float(np.cos(np.deg2rad(self.halfwidth_deg) / 2.0))
-        exponent = 1.0 if np.isclose(denominator, 1.0) else float(np.log(0.5) / np.log(denominator))
-        return max(1.0, exponent)
 
     def _negligible_half_cosine(self) -> float:
         """Largest ``c = cos(omega/2)`` beyond which the kernel is negligible.
@@ -527,7 +516,8 @@ class KernelSpec:
 
         relative = 1e-10 if self.name in {"gaussian", "abel_poisson"} else 1e-16
         if self.name == "de_la_vallee_poussin":
-            return float(relative ** (1.0 / self._dvp_exponent()))
+            kappa = DeLaValleePoussinKernel(self.halfwidth_deg).kappa
+            return float(relative ** (0.5 / kappa))
         omega = np.linspace(0.0, np.pi, 4097)
         values = np.abs(np.asarray(self.evaluate(omega), dtype=np.float64))
         significant = np.flatnonzero(values >= relative * values[0])
@@ -573,7 +563,7 @@ class KernelSpec:
 
         Provides the halfwidth <-> bandwidth duality and Chebyshev coefficient
         expansion for every kernel with an SO(3) coefficient representation:
-        de la Vallee Poussin (quadrature coefficients), Gaussian
+        de la Vallee Poussin (exact coefficients), Gaussian
         (Gauss-Weierstrass spectrum), and Abel-Poisson (geometric spectrum).
         The von Mises-Fisher spec remains an S2 evaluation-only kernel.
         """

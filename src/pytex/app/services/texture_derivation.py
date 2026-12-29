@@ -22,6 +22,7 @@ import numpy as np
 from pytex.app import mathml as mm
 from pytex.app.derivation import Equations, degrees, sig, stage
 from pytex.app.results import ResultMetric, ResultStage
+from pytex.texture.kernels import DeLaValleePoussinKernel
 
 __all__ = ["odf_derivation", "pole_figure_derivation"]
 
@@ -121,8 +122,7 @@ def pole_figure_derivation(
 
     # -- Step 2: kernel density -----------------------------------------------------------
     halfwidth = float(kernel.halfwidth_deg)
-    half_cos = math.cos(math.radians(halfwidth) / 2.0)
-    exponent = max(1.0, math.log(0.5) / math.log(half_cos)) if half_cos < 1.0 else 1.0
+    exponent = 2.0 * DeLaValleePoussinKernel(halfwidth).kappa
     y_bold = mm.mi("y", font="bold")
     omega_ij = mm.sub(mm.mi("ω"), mm.row(mm.mi("i"), mm.mi("j")))
     p_tilde = {

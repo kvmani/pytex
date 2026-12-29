@@ -47,12 +47,20 @@ Starting point. `5960106f7582b89396128822ae22a8af015ef308`, independently matche
    variables that shadowed the dataclass helper, restoring the repository-wide Ruff check.
    The independent [xrdtools reader](https://xrdtools.readthedocs.io/en/latest/_modules/xrdtools/io/)
    also distinguishes these axes and recognizes pointwise exposures for preset-count scans.
+5. De la Vallée Poussin kernel. A single shape parameter now drives the direct, batched,
+   spherical, and workbench derivation paths. Use an analytic spherical mean and exact
+   harmonic coefficients instead of fixed grids that missed very narrow peaks. Verified
+   the half-height and unit Haar integral at 0.25° and 150°, the closed-form spherical mean,
+   the rational spectrum at 90° and 120°, and the narrow limit at 0.0002°. The previous code
+   failed the extreme halfwidth and spherical mean checks and returned zero for the narrow
+   kernel's zeroth coefficient. All 273 tests in the combined adapter, texture, workbench
+   derivation and parent reconstruction lane passed. Ruff, mypy and repository integrity passed.
 
 Resume. The first independent full Python run was interrupted by a concurrent push after
 1,108 passes and 14 skips. On 2026-12-29 the owner confirmed the other writer had finished.
 Saved a private copy of the pending diff and reconciled with `20db004`, preserving its class
-model regeneration. Continue with kernel normalization, parent-vote memory, basis-dependent
-centring, and fresh acceptance checks.
+model regeneration. Continue with parent-vote memory, basis-dependent centring, and fresh
+acceptance checks.
 
 ## Code review and EBSD performance program (2026-12-27, Claude; T1-T6 complete on 2026-12-28)
 

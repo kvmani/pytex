@@ -694,6 +694,61 @@ def test_every_normalized_kernel_integrates_to_one_over_so3(name: str, halfwidth
     assert total == pytest.approx(1.0, abs=1e-6)
 
 
+@pytest.mark.parametrize("halfwidth", [0.25, 150.0])
+def test_dvp_keeps_its_halfwidth_and_probability_at_both_width_extremes(
+    halfwidth: float,
+) -> None:
+    from scipy.integrate import quad
+
+    kernel = KernelSpec(halfwidth_deg=halfwidth)
+    angle = np.deg2rad(halfwidth)
+    density = kernel.evaluate([0.0, angle], normalized=True)
+    assert density[1] / density[0] == pytest.approx(0.5, abs=1e-9)
+
+    def integrand(omega: float) -> float:
+        # Haar angle density for a uniform unit quaternion, identifying q and -q.
+        return kernel.evaluate([omega], normalized=True)[0] * 2 / np.pi * np.sin(omega / 2) ** 2
+
+    total, _ = quad(integrand, 0, np.pi, points=[angle, min(10 * angle, np.pi)])
+    assert total == pytest.approx(1.0, abs=1e-8)
+
+    support = _random_support("1", 1, seed=7)
+    query = OrientationSet.from_matrices(
+        support.as_matrices() @ Rotation.from_axis_angle([0, 0, 1], angle).as_matrix(),
+        crystal_frame=support.crystal_frame,
+        specimen_frame=support.specimen_frame,
+        symmetry=support.symmetry,
+    )
+    odf = ODF.from_orientations(support, kernel=kernel)
+    assert odf.evaluate(query, normalized=True)[0] == pytest.approx(density[0] / 2, rel=1e-8)
+
+
+def test_dvp_spherical_mean_resolves_a_narrow_pole() -> None:
+    # Set cos(h/2) ** (2*k) = 1/2. The peak-normalized pole profile is
+    # ((1 + cos(theta)) / 2) ** k, whose uniform spherical mean is 1/(k+1).
+    halfwidth = 0.02
+    kappa = np.log(0.5) / (2 * np.log(np.cos(np.deg2rad(halfwidth / 2))))
+    expected = 1 / (kappa + 1)
+    assert random_pole_density(KernelSpec(halfwidth_deg=halfwidth)) == pytest.approx(
+        expected, rel=1e-8, abs=0
+    )
+
+
+def test_dvp_spectrum_covers_broad_and_extremely_narrow_kernels() -> None:
+    # At 90° the normalized kernel is 2 + 2 cos(omega) = chi_0 + chi_1.
+    # At 120° it is proportional to cos(omega/2). Integrating this times
+    # (cos(l*omega) - cos((l+1)*omega)) gives the four rational coefficients.
+    cases = [(90, [1, 1, 0, 0]), (120, [1, 3 / 5, -1 / 7, 1 / 15])]
+    for width, expected in cases:
+        kernel = KernelSpec(halfwidth_deg=width).as_so3_kernel()
+        np.testing.assert_allclose(kernel.chebyshev_coefficients(3), expected, atol=1e-12)
+
+    # A kernel far narrower than the former fixed grid approaches a unit point
+    # mass at the identity, where the characters are exactly 2*l+1.
+    kernel = KernelSpec(halfwidth_deg=0.0002).as_so3_kernel()
+    np.testing.assert_allclose(kernel.chebyshev_coefficients(3), [1, 3, 5, 7], atol=1e-8, rtol=0)
+
+
 def test_specimen_symmetry_is_imposed_on_the_density() -> None:
     """An ODF declaring orthorhombic specimen symmetry is invariant under it."""
 
