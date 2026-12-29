@@ -27,10 +27,7 @@
   "module_growth_allowance": 50,
   "module_lines": {
     "src/pytex/texture/models.py": 2755,
-    "src/pytex/app/services/calculator.py": 2524,
     "src/pytex/diffraction/models.py": 2481,
-    "src/pytex/app/services/crystal.py": 2384,
-    "src/pytex/app/services/ebsd.py": 2360,
     "src/pytex/contracts.py": 2140,
     "src/pytex/plotting/crystal3d.py": 2130
   },

@@ -118,7 +118,7 @@ may take any open WP.
 | Q4.5 | Split `app/services/tem.py` (4,139) and `tem_hrem.py` | `app/services/tem*` | Q0 | Codex | done by Claude (owner reassigned; commit tagged `[Q4.5]`; facades over `app/services/_tem_*` and `_hrem_*`, 14 parts, largest 832) |
 | Q4.6 | Split `app/services/variants.py` (3,570) | `app/services/variants*` | Q0 | either (released by Claude 2026-12-29) | done by Claude (commit tagged `[Q4.6]`; facade over `app/services/_variants_*`, five parts, largest 985) |
 | Q4.7 | Split `diffraction/xrd_residual_stress.py` (3,062) and `xrd_lattice_parameter.py` | those modules | Q3.2 | Codex | done by Claude (owner reassigned; commit tagged `[Q4.7]`; facades over `diffraction/_residual_stress_*` and `_lattice_parameter_*`, 11 parts, largest 941) |
-| Q4.8 | The remaining modules above 2,000 lines (`texture/models.py`, `diffraction/models.py`, `contracts.py`, `plotting/crystal3d.py` (2,080 after Q3.3), `app/services/{calculator,ebsd,crystal}.py` (`ebsd.py` 2,310 after Q3.4)) | those modules | Q4.1–Q4.7 | either | claimed by Claude 2026-12-29 (owner reassigned) |
+| Q4.8 | The remaining modules above 2,000 lines (`texture/models.py`, `diffraction/models.py`, `contracts.py`, `plotting/crystal3d.py` (2,080 after Q3.3), `app/services/{calculator,ebsd,crystal}.py` (`ebsd.py` 2,310 after Q3.4)) | those modules | Q4.1–Q4.7 | either | claimed by Claude 2026-12-29 (owner reassigned); services done (commit tagged `[Q4.8]`, `app/services/_calculator_*`, `_crystal_*`, `_ebsd_*`) |
 | Q5.1 | Docstrings: the 122 undocumented public definitions (baseline list), then ruff `D1` enforced | docstrings only | Q0 | Claude | done (commit tagged `[Q5.1]`; D100-D104 enforced, D105/D107 left to class docstrings) |
 | Q5.2 | Docstring contract: purpose, when to use, inputs, outputs and an example on every stable surface; numpydoc validation | docstrings only | Q5.1 | either | open |
 | Q6.1 | Typing: audit the 22 `type: ignore` (code and reason each), shrink `Any` in public signatures | as needed | Q0 | Codex | open |
@@ -169,6 +169,7 @@ Update after each finished WP with the script's output.
 | 2026-12-29 | Q4.5 | 20 | 79 | 11 | 100.0% | 22 | 5 | (refactor; manifest and example results identical) |
 | 2026-12-29 | Q4.4 | 20 | 79 | 9 | 100.0% | 22 | 5 | (refactor; manifest and example results identical) |
 | 2026-12-29 | Q4.7 | 20 | 79 | 7 | 100.0% | 22 | 5 | (refactor; worked examples identical) |
+| 2026-12-29 | Q4.8 (services) | 20 | 79 | 4 | 100.0% | 22 | 5 | (refactor; manifest and example results identical) |
 
 ## Owner decisions and actions
 

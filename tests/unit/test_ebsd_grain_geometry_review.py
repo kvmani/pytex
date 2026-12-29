@@ -165,7 +165,7 @@ def test_boundary_faces_lie_on_the_boundary_in_every_renderer(connectivity: int)
     import matplotlib.pyplot as plt
     from matplotlib.collections import LineCollection
 
-    from pytex.app.services.ebsd import _boundary_lines
+    from pytex.app.services._ebsd_inputs import _boundary_lines
     from pytex.plotting import plot_ipf_map
 
     crystal_map = _two_grain_square_map(6, 4, dx=0.5, dy=2.0)

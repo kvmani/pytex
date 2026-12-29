@@ -404,7 +404,7 @@ class TestPickingAGrainOffTheMap:
         lattice for an unknown name would compute every later number under a
         phase the measurement never claimed."""
 
-        from pytex.app.services.ebsd import _builtin_phase_ids
+        from pytex.app.services._ebsd_inputs import _builtin_phase_ids
 
         assert _builtin_phase_ids([{"phase_name": "Wolfsbane (P1)"}]) == {"Wolfsbane (P1)": None}
         # Case and punctuation are not meaning: the same phase written the way a

@@ -23,7 +23,7 @@ from pytex.adapters import read_ang
 from pytex.app import REGISTRY
 from pytex.app.errors import InvalidInputError
 from pytex.app.export import export_result
-from pytex.app.services.ebsd import _EMPTY_CELL
+from pytex.app.services._ebsd_inputs import _EMPTY_CELL
 
 # Four points, two rows, two columns. The first three share an orientation and
 # the fourth is 60 degrees about [001] away from them, so a 5 degree grain

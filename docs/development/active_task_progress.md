@@ -45,6 +45,65 @@ Baseline (2026-12-29; `python scripts/quality_metrics.py`, coverage at `0415246`
 - Done when no module under `src/` exceeds 2,000 lines and the module-size ratchet's limit holds
   without a single per-module exception.
 
+### Q4.8 (services) split `app/services/calculator.py`, `crystal.py` and `ebsd.py` (2026-12-29, Claude; done)
+
+- Layout: `calculator.py` 2,474 lines to a 63-line facade over eight parts, `crystal.py` 2,352 to
+  57 over seven, `ebsd.py` 2,310 to 51 over seven:
+
+  | Part | Lines | Holds |
+  | --- | ---: | --- |
+  | `_calculator_labels` | 406 | citations, `phase_parameter`, index labels, request helpers, the KS variant rotation |
+  | `_calculator_catalog` | 202 | `calc.catalog`, `calc.phase_summary` |
+  | `_calculator_angles` | 361 | `calc.plane_angles`, `calc.direction_angles`, `calc.plane_direction_angles` |
+  | `_calculator_indices` | 588 | `calc.symmetry_family`, `calc.hexagonal_indices`, `calc.zone_axis` |
+  | `_calculator_spacings` | 246 | `calc.d_spacings` and structure absences |
+  | `_calculator_interphase` | 198 | `calc.interphase_angles` |
+  | `_calculator_relationships` | 504 | named and custom relationships, `calc.orientation_relationship` |
+  | `_calculator_examples` | 141 | the calculator's examples |
+  | `_crystal_appearance` | 326 | render styles, appearance controls, overlays, `camera_angles_from_matrix` |
+  | `_crystal_camera` | 609 | pole families, Euler conventions, `orientation_overlay`, the camera matrix, `scene_payload` |
+  | `_crystal_scene` | 274 | `crystal.scene` |
+  | `_crystal_orientation` | 429 | `crystal.orientation` |
+  | `_crystal_kikuchi` | 356 | `crystal.kikuchi_map` |
+  | `_crystal_render` | 382 | `crystal.render` |
+  | `_crystal_examples` | 114 | the crystal viewer's examples |
+  | `_ebsd_inputs` | 615 | citations, columns, the map a request names, colours, rasters, source parameters |
+  | `_ebsd_map_rows` | 342 | colour field, grain and boundary rows, summary and notes of a map |
+  | `_ebsd_map` | 372 | `ebsd.map` |
+  | `_ebsd_summary` | 261 | `ebsd.scan_summary` |
+  | `_ebsd_distribution` | 425 | `ebsd.distribution` |
+  | `_ebsd_discrete` | 206 | `ebsd.discrete_figure` |
+  | `_ebsd_examples` | 238 | the EBSD panel's examples |
+
+- Code moved verbatim: 43, 41 and 38 statements, each found verbatim in exactly one part; all 85,
+  90 and 38 comment lines survive. No part uses a later one: `ebsd.map` calls helpers defined
+  near the end of the old file, so those form `_ebsd_map_rows`, placed before it. Each facade
+  imports every part and keeps its `__all__` (4, 5 and 0 names); `calculator`'s other public
+  names (the relationship helpers and the KS variant constants) are re-exported as
+  `name as name`.
+- Modules that act when imported (protocol section 9): the private names other services import
+  stay re-exported, `_RELATIONSHIPS` and `_four_index` from `calculator`, `_EULER_CONVENTIONS`
+  and `_euler_convention` from `crystal`, `_imported_map` and `_source_parameters` from `ebsd`;
+  none of those importers changed. Four test files import their helpers from the parts
+  (`test_app_crystal`, `test_app_ebsd`, `test_app_ebsd_import`,
+  `test_ebsd_grain_geometry_review`). `calculator`'s `RUF001` ignore now names the two parts that
+  need it (relationships, examples); `ebsd`'s file-level directive went to `_ebsd_map_rows`
+  only.
+- Evidence:
+  - registry snapshot, old tree (archive of `389f904`) against new, each in its own process: the
+    manifest's SHA-256 is identical; operations, examples and handlers in the same order; all
+    108 examples give identical results;
+  - workbench lane on a frozen copy, one pytest per file, four at a time: every `test_app_*.py`
+    plus the CLI, integration, documentation-policy, ratchet, integrity, release-metadata,
+    refactoring-tool, class-atlas, manifest, grain-geometry, variant-identification,
+    ECCI-workflow and core-dependency tests (60 files): 2,649 passed, 12 skipped, 1 failed, no
+    warnings. The failure was the module-size ratchet asking for the three resolved
+    `module_lines` entries to be removed, which the copy did not yet do; with them removed it
+    passes (10 passed);
+  - `ruff`, `mypy src`, the integrity check and the class atlas (no change) pass;
+    `module_lines` loses the three entries; the API snapshot does not change.
+- Metrics: modules above 2,000 lines 7 to 4.
+
 ### Q4.7 split `diffraction/xrd_residual_stress.py` and `xrd_lattice_parameter.py` (2026-12-29, Claude; done)
 
 - Layout: `xrd_residual_stress.py` goes from 3,062 lines to a 214-line facade (its 155-line

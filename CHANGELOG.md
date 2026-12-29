@@ -456,6 +456,12 @@ Module layout, no effect on results:
   their `__all__`, so every public name keeps its import path. The private
   helpers live in the parts; the residual-stress worked example that checks
   Kroener's shear modulus now imports them from `_residual_stress_elasticity`.
+- `pytex.app.services.calculator`, `crystal` and `ebsd` (2,474, 2,352 and
+  2,310 lines) are now facades over private parts (`app/services/_calculator_*`,
+  eight parts, `_crystal_*`, seven, and `_ebsd_*`, seven; none above 620 lines).
+  The workbench manifest is byte-identical and every example gives the same
+  result. Each keeps its `__all__`, its other public names, and the private names
+  other services import from it.
 - The class-model atlas places a class defined in a private module under the
   public module that exports it. This also adds `ParentReconstructionResult`,
   which it had left out (359 public classes, was 358).

@@ -16,9 +16,8 @@ import pytest
 from pytex.app import REGISTRY
 from pytex.app.errors import InvalidInputError
 from pytex.app.phases import builtin_phase
+from pytex.app.services._crystal_appearance import _appearance, _appearance_style
 from pytex.app.services.crystal import (
-    _appearance,
-    _appearance_style,
     camera_angles_from_matrix,
     camera_matrix_from_euler,
     euler_from_camera_matrix,
