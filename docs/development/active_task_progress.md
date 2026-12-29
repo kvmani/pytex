@@ -78,6 +78,18 @@ Starting point. `5960106f7582b89396128822ae22a8af015ef308`, independently matche
    The two centring regressions passed with pymatgen 2024.5.1, spglib 2.4.0 and their older
    numerical stack. The current-dependency lane passed 270 tests, along with Ruff, mypy and
    repository integrity. The full Python run began before this compatibility adjustment.
+9. Browser acceptance. The 85-test Chromium run with an isolated writable feedback store
+   finished with 83 passes and two timing failures. The stress refit passed unchanged on retry.
+   The Kearns test failed again while the uploaded figure was still being computed. Bind the
+   wait to the API response for that file and operation instead of counting all successful
+   messages in the console. The revised test passed twice, including the original closure and
+   coverage assertions. Production code is unchanged by this browser test checkpoint.
+10. Scientific acceptance. A separate current-source lane passed all 437 tests, including
+    frozen MTEX rotation, fundamental-region and EBSD cases, multiphase and staggered scans,
+    orientation representations, diffraction families, TEM and multislice. The public
+    Collins measured-parent maps and independent registration landmarks were absent from the
+    authorized project locations. Measured spatial twin recovery and externally reconstructed
+    parent-map parity remain open.
 
 Resume. The first independent full Python run was interrupted by a concurrent push after
 1,108 passes and 14 skips. On 2026-12-29 the owner confirmed the other writer had finished.

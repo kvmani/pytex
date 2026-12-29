@@ -3829,11 +3829,24 @@ test('the Kearns panel refuses to call a closed triad a passed check', async ({ 
   );
   await expect(page.locator('#kearns-files')).toBeVisible();
 
-  await expectNewCompletedCalculation(page, () =>
-    page.setInputFiles('#kearns-files input[type="file"]', [
-      { name: 'zr-0002.xrdml', mimeType: 'application/xml', buffer: Buffer.from(text, 'utf-8') },
-    ]),
-  );
+  await openConsole(page);
+  // A workspace can finish its starting example while the uploaded figure
+  // waits for the server. Synchronize with the calculation using this file.
+  const uploaded = page.waitForResponse((response) => {
+    const request = response.request();
+    if (request.method() !== 'POST' || !new URL(response.url()).pathname.endsWith('/api/call')) {
+      return false;
+    }
+    const { operation, params } = request.postDataJSON();
+    return operation === 'kearns.from_pole_figure'
+      && params?.files?.items?.some((item) => item.name === 'zr-0002.xrdml');
+  }, { timeout: STAGE_TIMEOUT_MS });
+  await page.setInputFiles('#kearns-files input[type="file"]', [
+    { name: 'zr-0002.xrdml', mimeType: 'application/xml', buffer: Buffer.from(text, 'utf-8') },
+  ]);
+  const reply = await uploaded;
+  expect(reply.ok()).toBe(true);
+  expect((await reply.json()).ok).toBe(true);
 
   // Closed, and reported as proving nothing.
   await expect(page.locator('.notes--info')).toContainText('Closes by construction');
@@ -3841,6 +3854,7 @@ test('the Kearns panel refuses to call a closed triad a passed check', async ({ 
   // The diagnostic that does test this route.
   await expect(page.locator('.notes--warn')).toContainText('The figure is incomplete');
   await expect(page.locator('.notes--warn')).toContainText('50% of the hemisphere');
+  await expect(page.locator('.console__entry--error')).toHaveCount(0);
 
   expect(browserErrors).toEqual([]);
 });
