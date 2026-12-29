@@ -16,7 +16,10 @@ from collections.abc import Callable
 
 import numpy as np
 import pytest
+from pymatgen.core import Lattice as PymatgenLattice
+from pymatgen.core import Structure
 
+from pytex.contracts import from_json_contract, to_json_contract
 from pytex.core.conventions import FrameDomain, Handedness
 from pytex.core.frames import ReferenceFrame
 from pytex.core.lattice import (
@@ -28,6 +31,7 @@ from pytex.core.lattice import (
     ZoneAxis,
 )
 from pytex.core.symmetry import SymmetrySpec
+from pytex.diffraction.kikuchi_map import compute_kikuchi_map
 from pytex.diffraction.kinematic import (
     KinematicSimulationConfig,
     SpotTable,
@@ -213,6 +217,54 @@ class TestStructureFactors:
 
 
 class TestSimulateZoneAxisSpots:
+    def test_fcc_primitive_and_conventional_imports_agree_on_a_physical_spot(self) -> None:
+        edge = 3.52
+        structure = Structure.from_spacegroup(
+            "Fm-3m", PymatgenLattice.cubic(edge), ["Ni"], [(0, 0, 0)]
+        )
+        primitive = Structure(
+            np.array([(0, 1, 1), (1, 0, 1), (1, 1, 0)]) * (edge / 2),
+            ["Ni"],
+            [(0, 0, 0)],
+        )
+        for cell, axis, target in (
+            (structure, [0, 1, -1], [-1, 1, 1]),
+            (primitive, [0, -1, 1], [1, 0, 0]),
+        ):
+            # Both indices represent the Cartesian vector (-1, 1, 1) / a.
+            imported = Phase.from_pymatgen_structure(cell, crystal_frame=_crystal_frame())
+            phase = from_json_contract(to_json_contract(imported))
+            assert phase.space_group_number == 225
+            zone = ZoneAxis(axis, phase=phase)
+            table = simulate_zone_axis_spots(phase, zone)
+            selected = np.all(table.hkl == target, axis=1)
+            assert np.count_nonzero(selected) == 1
+            np.testing.assert_allclose(table.d_spacing_angstrom[selected], edge / np.sqrt(3))
+            kikuchi = compute_kikuchi_map(phase, max_index=2)
+            target_indices = np.asarray(target)
+            bands = [
+                band for band in kikuchi.bands
+                if np.array_equal(band.plane.indices, target_indices)
+                or np.array_equal(band.plane.indices, -target_indices)
+            ]
+            assert len(bands) == 1
+            assert bands[0].d_spacing_angstrom == pytest.approx(edge / np.sqrt(3))
+
+    def test_rhombohedral_integral_condition_is_specific_to_hexagonal_axes(self) -> None:
+        structure = Structure.from_spacegroup(
+            "R-3m", PymatgenLattice.hexagonal(5.0, 12.0), ["Al"], [(0, 0, 0)]
+        )
+        cases = ((structure, [False, True]), (structure.get_primitive_structure(), [True, True]))
+        for cell, expected in cases:
+            phase = Phase.from_pymatgen_structure(cell, crystal_frame=_crystal_frame())
+            assert phase.space_group_number == 166
+            # In hexagonal axes, -h+k+l must be a multiple of three. In
+            # primitive rhombohedral axes both lattice reflections survive.
+            indices = np.array([[1, 0, 0], [1, 0, 1]])
+            condition = ReflectionCondition.from_phase(phase)
+            assert [condition.is_allowed(hkl) for hkl in indices] == expected
+            np.testing.assert_array_equal(centering_allowed_mask(indices, condition), expected)
+
     def test_parity_with_legacy_saed_ni_011(self) -> None:
         phase = make_nickel_phase()
         zone = ZoneAxis(np.array([0, 1, 1]), phase=phase)

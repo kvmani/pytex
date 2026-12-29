@@ -27,6 +27,18 @@ Diffraction calculations require explicit frame distinctions:
 - kinematic spot simulations must maintain explicit coordinate system provenance
 - indexing solutions must provide transparent residuals rather than unverified heuristic matches
 
+### Centring and the reflection basis
+
+Integral reflection conditions apply in the basis of the stated cell. For example, the
+conventional face-centred cubic rule requires the three indices to share parity. The same
+crystal in primitive axes has no integral centring condition. A structure import records the
+primitive setting when it detects only the identity translation. Diffraction then uses that
+setting while retaining the conventional space-group symbol for identification. Reimport a
+previously saved primitive structure if its phase record does not state that setting. Use the
+conventional cell for manually supplied space-group symbols or workbench cell forms.
+
+[IUCr integral reflection conditions](https://dictionary.iucr.org/Integral_reflection_conditions)
+
 ## Current State
 
 - detector and beam geometry are implemented

@@ -86,10 +86,9 @@ class SpaceGroupSpec:
     Purpose
     -------
     Records the space group so that centring-based reflection conditions can
-    be applied. Its leading letter drives
-    :meth:`~pytex.diffraction.ReflectionCondition.from_phase`; without it,
-    systematic absences cannot be determined and forbidden reflections will
-    be listed as present.
+    be applied. The symbol identifies the conventional space group, while the
+    setting can tell the diffraction calculation that the input axes already
+    describe a primitive cell.
 
     Attributes
     ----------
@@ -98,6 +97,9 @@ class SpaceGroupSpec:
     number : int
         International Tables number, in ``[1, 230]``.
     reference_frame : ReferenceFrame
+    setting : str, optional
+        ``"primitive"`` identifies primitive input axes when the conventional
+        symbol names a centred cell.
     provenance : ProvenanceRecord, optional
     """
 
@@ -143,10 +145,21 @@ class SpaceGroupSpec:
         """
 
         with _spglib_dict_shim_silenced():
+            symbol = str(analyzer.get_space_group_symbol())
+            setting = None
+            if symbol[0] in "ABCIFR":
+                # The operations are in the input basis. In a primitive cell
+                # the identity rotation occurs exactly once, with no extra
+                # lattice translations from a conventional centring.
+                rotations = analyzer.get_symmetry_dataset().rotations
+                pure_translations = np.all(rotations == np.eye(3, dtype=int), axis=(1, 2))
+                if np.count_nonzero(pure_translations) == 1:
+                    setting = "primitive"
             return cls(
-                symbol=str(analyzer.get_space_group_symbol()),
+                symbol=symbol,
                 number=int(analyzer.get_space_group_number()),
                 reference_frame=reference_frame,
+                setting=setting,
                 crystal_system=str(analyzer.get_crystal_system()),
                 provenance=provenance,
             )

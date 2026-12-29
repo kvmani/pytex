@@ -289,9 +289,9 @@ class ReflectionCondition:
     def from_phase(cls, phase: Phase) -> ReflectionCondition:
         """The lattice-centring reflection condition implied by a phase.
 
-        Reads the leading letter of the space-group symbol — ``P``, ``I``, ``F``,
-        ``A``, ``B``, ``C``, ``R`` — which is what determines the centring
-        absences. A phase with no space group is treated as primitive, meaning
+        An explicitly primitive setting has no centring absences. Otherwise
+        read the leading letter of the conventional space-group symbol. A
+        phase with no space group is treated as primitive, meaning
         no centring absences are applied; that is a real limitation on the
         result, not a safe default, since simulating a body-centred metal
         without it lists forbidden reflections as present.
@@ -300,7 +300,8 @@ class ReflectionCondition:
         symbol = phase.space_group_symbol
         if symbol is None:
             symbol = phase.space_group.symbol if phase.space_group else "P"
-        centering = symbol.strip()[:1].upper() if symbol.strip() else "P"
+        primitive = phase.space_group is not None and phase.space_group.setting == "primitive"
+        centering = "P" if primitive else symbol.strip()[:1].upper() or "P"
         return cls(centering=centering, provenance=phase.provenance)
 
     def is_allowed(self, hkl: ArrayLike) -> bool:
@@ -436,9 +437,9 @@ def phase_centering_is_declared(phase: Phase) -> bool:
     """Whether a phase actually states its lattice centering, or `P` was assumed.
 
     Purpose: makes a silent failure mode visible.
-    `ReflectionCondition.from_phase` reads the centering from the first letter
-    of the space-group symbol and falls back to primitive when the phase carries
-    no symbol at all. A body-centred phase supplied without that metadata is
+    `ReflectionCondition.from_phase` reads the basis setting and space-group
+    symbol and falls back to primitive when the phase carries no declaration.
+    A body-centred phase supplied without that metadata is
     therefore simulated as primitive, and its pattern shows reflections that the
     real structure forbids — with nothing in the output to say so.
 

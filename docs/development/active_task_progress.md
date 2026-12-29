@@ -63,11 +63,21 @@ Starting point. `5960106f7582b89396128822ae22a8af015ef308`, independently matche
    two-parent partition. The combined 273-test lane passed, including OR refinement. Dense
    candidate matches can still take quadratic time. This change establishes a bound on the
    retained pair table with respect to batch size, with no measured EBSD inference claimed.
+7. Diffraction in primitive axes. The conventional space-group letter previously imposed
+   integral absences on imported primitive cells. Identify the primitive setting from the
+   pure translations in the analyser's input-basis operations, retain the conventional group
+   number and symbol, and apply primitive reflection conditions in the simulation. Verified
+   the same nickel reflection in both bases through the JSON contract, zone-axis SAED and
+   Kikuchi map. The rhombohedral control preserves the hexagonal-axis centring rule and
+   removes it in primitive axes. Both tests failed before the fix. All 319 focused diffraction,
+   crystallography, JSON, app CIF and class-atlas checks passed. This increment covers primitive
+   imports. General nonstandard centred supercells and the manual workbench form remain scoped
+   to their documented settings.
 
 Resume. The first independent full Python run was interrupted by a concurrent push after
 1,108 passes and 14 skips. On 2026-12-29 the owner confirmed the other writer had finished.
 Saved a private copy of the pending diff and reconciled with `20db004`, preserving its class
-model regeneration. Continue with basis-dependent centring and fresh acceptance checks.
+model regeneration. Continue with fresh acceptance checks.
 
 ## Code review and EBSD performance program (2026-12-27, Claude; T1-T6 complete on 2026-12-28)
 
