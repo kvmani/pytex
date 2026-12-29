@@ -32,7 +32,8 @@ Facts checked directly against the working tree, not inherited from prior notes:
   parametrization. The complete base suite at the current head records two intentional skips and
   a runtime of about 12 minutes on the Windows development machine.
 - Strict mypy and Ruff lint pass; `py.typed` ships; pytest treats new runtime warnings as errors;
-  CI enforces an 87% whole-package coverage floor.
+  CI enforces an 88% whole-package floor on combined line-and-branch coverage
+  (raised from 87% line coverage on 2026-12-29; see `docs/development/quality_program_2027.md`).
 - The base CI lane covers Python 3.11–3.13 on Ubuntu, and Python 3.11 on Windows; macOS was
   removed from CI by policy on 2026-09-19 (`AGENTS.md`). Windows coverage and a Sphinx
   warning-count ratchet are part of the 2026-08-15 governance increment; the full-scientific

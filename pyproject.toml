@@ -237,6 +237,18 @@ select = ["E", "F", "I", "B", "UP", "N", "RUF"]
 # ignore the rule where it does catch something.
 "src/pytex/core/symbols.py" = ["RUF001", "RUF002"]
 
+[tool.coverage.run]
+# Branch coverage is measured as well as line coverage: a line that runs only on
+# one side of its condition is not tested on the other, and the best-in-class
+# quality program (docs/development/quality_program_2027.md) tracks the branch
+# figure separately. With branches on, coverage.py's single reported percentage
+# combines statements and branches, which is what the CI floor applies to.
+branch = true
+source = ["pytex"]
+
+[tool.coverage.report]
+skip_empty = true
+
 [tool.mypy]
 python_version = "3.11"
 strict = true

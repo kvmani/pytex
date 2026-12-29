@@ -72,6 +72,8 @@ generated figures, and the site's own README.
 
 - [Repository Review, September 2026](development/repository_review_2026_09.md) — evidence, selected improvements and validation boundaries
 - [Code Review and Performance Program, December 2026](development/code_review_program_2026_12.md) — multi-session review tranches, coverage and measured gains
+- [Best-in-Class Quality Program](development/quality_program_2027.md) — baseline, targets, milestones and the work-package register shared by all agents
+- [Agent Handoff Protocol](development/agent_handoff_protocol.md) — claiming, file scope, evidence and handoff notes for multi-agent work
 
 - [Local Development](development/local_development.md)
 - [Active Task Progress](development/active_task_progress.md) — the durable handoff record for the current task

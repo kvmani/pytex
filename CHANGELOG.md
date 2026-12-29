@@ -13,6 +13,15 @@ downstream analyses depend on them.
 
 ### Added
 
+- Best-in-class quality program for contributors and agents
+  (`docs/development/quality_program_2027.md`, with the multi-agent
+  `agent_handoff_protocol.md`). `scripts/quality_metrics.py` measures
+  complexity (ruff `C901`), module size, docstring gaps, suppressions,
+  property-test files and coverage; `tests/unit/test_quality_ratchets.py` lets
+  each number fall and never rise, and checks that every public import path in
+  `docs/development/public_api_snapshot.json` survives refactoring.
+- `SECURITY.md`, `CODE_OF_CONDUCT.md` and optional local pre-commit hooks
+  (`.pre-commit-config.yaml`, using the installed tools only).
 - Point-group settings. `SymmetrySpec.setting_rotation` states where a group's
   symmetry elements lie relative to the crystal axes, and the setting symbols of
   International Tables name them: `121`, `1m1`, `12/m1` (b unique), `211`,
@@ -351,6 +360,14 @@ Performance only; results are unchanged except where noted.
 - Neighbour misorientations are evaluated in quaternions without building and
   re-validating 3x3 matrices, and raw (symmetry-unaware) angles now keep full
   precision near zero.
+
+Tooling, no effect on results:
+
+- Coverage is measured for branches as well as lines (`[tool.coverage.run]`
+  in `pyproject.toml`), and the CI floor is 88% of combined line-and-branch
+  coverage (was 87% of lines). Property-based tests run deterministically by
+  default (Hypothesis profile in `tests/conftest.py`;
+  `HYPOTHESIS_PROFILE=explore` searches new examples).
 
 ## [0.13.0] - 2026-10-29
 

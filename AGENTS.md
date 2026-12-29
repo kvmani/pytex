@@ -174,6 +174,7 @@ python scripts/check_repo_integrity.py           # any added, moved or generated
 ruff check <paths> && mypy src                   # every commit
 python -m pytest tests/unit/test_<area>*.py      # targeted: the tests for what you changed
 python scripts/generate_worked_examples.py       # a worked example or its surface changed
+python scripts/quality_metrics.py                # quality-program metrics; ratchets: tests/unit/test_quality_ratchets.py
 python -m pytest                                 # full base lane: release or on request
 npm run test:browser                             # browser lane: workbench UI changes, release
 ```
@@ -215,3 +216,4 @@ conflict with these documents, stop and reconcile the conflict before continuing
 | Data contracts and manifests | `docs/standards/data_contracts_and_manifests.md` |
 | Reference corpus rules | `references/AGENTS.md` |
 | Current work and history | `docs/development/active_task_progress.md` |
+| Best-in-class quality program: roadmap, work-package register, multi-agent handoff protocol, quality ratchets | `docs/development/quality_program_2027.md`, `docs/development/agent_handoff_protocol.md` |

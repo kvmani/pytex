@@ -5,6 +5,54 @@ current enough that work can resume after an interrupted agent session without r
 history. Governed by the cardinal rule in `AGENTS.md`: ledger plus commit-and-push to `main`
 after every substantial increment.
 
+## Best-in-class quality program (2026-12-29, Claude and Codex; in progress)
+
+Goal (owner, 2026-12-29): act on the code-base metrics review: refactor where needed and add tests
+and sanity checks until PyTex is best in class across the board. This is a long-horizon program
+shared with Codex. Roadmap, targets and the work-package (WP) register:
+`docs/development/quality_program_2027.md`. Rules for sharing it:
+`docs/development/agent_handoff_protocol.md`. Each agent adds its own sub-entries below, newest
+first.
+
+Baseline (2026-12-29; `python scripts/quality_metrics.py`, coverage at `0415246`):
+
+- coverage: 92.8% of lines, 77.9% of branches;
+- 37 functions above McCabe 15 and 93 above 10;
+- 17 modules above 2,000 lines;
+- docstrings on 95.51% of public definitions;
+- 22 `type: ignore`, 13 broad `except`;
+- 1 property-test file;
+- full suite about 54 minutes.
+
+### Q0 program infrastructure (2026-12-29, Claude; done in this commit)
+
+- Roadmap with baseline, targets, milestones M1-M4 and 45 WPs (Q0-Q11), each with its file scope,
+  dependencies and a suggested lead (Claude or Codex).
+- Handoff protocol:
+  - claim commits, one WP in progress per agent, stale claims reclaimable after 72 h;
+  - file scopes and shared-file rules;
+  - the working loop, `[WP]` commit tags, the evidence standard and the handoff-note template;
+  - refactoring and test-writing rules, escalation to the owner.
+- `scripts/quality_metrics.py` is the single measurement of complexity (ruff `C901`, no new
+  dependency), module size, docstring gaps, suppressions, property-test files and coverage.
+- Two pinned baselines: `docs/development/quality_baseline.json` (ratchet ceilings) and
+  `public_api_snapshot.json` (165 modules, 2,618 public names).
+- `tests/unit/test_quality_ratchets.py` (10 tests):
+  - no new or worse complex function, oversized module, docstring gap or suppression;
+  - resolved entries must leave the baseline;
+  - every public import path in the snapshot still resolves.
+- Coverage now measures branches (`[tool.coverage.run] branch = true`). The CI floor is 88%
+  combined (was 87% of lines). The development guide's claim is updated.
+- Hypothesis runs deterministically by default (`tests/conftest.py` profile; `explore` profile for
+  searching new examples).
+- `SECURITY.md`, `CODE_OF_CONDUCT.md`, and local-only pre-commit hooks.
+- AGENTS.md map, `docs/README.md`, CONTRIBUTING and CHANGELOG point to the program.
+- Evidence: ratchets plus the existing property tests 20 passed; documentation policy, CI policy,
+  repository integrity and notebook lanes listed in the commit. ruff and mypy clean. Full suite
+  not run (infrastructure step).
+- Next: Claude takes Q1.1 (`cli.py` coverage) and Q1.2 (`core/batches.py`), then Q3.1.
+  Codex: see the register's suggested leads (Q1.3, Q1.4, Q2.1, Q2.7, Q7.1 are good starts).
+
 ## Independent PyTex codebase review (2026-12-28, Codex, complete on 2026-12-29)
 
 Goal. Independently audit the latest `main` after the six-tranche review for research and

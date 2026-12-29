@@ -1,0 +1,171 @@
+# Best-in-Class Quality Program (opened 2026-12-29)
+
+The owner's goal: make PyTex best in class across the board, by refactoring where needed, adding
+tests and sanity checks, and running this as a long-horizon task shared by several agents (Claude
+and Codex) and human contributors. This document is the roadmap. The rules for sharing it are in
+[agent_handoff_protocol.md](agent_handoff_protocol.md). Session-by-session progress goes in
+[active_task_progress.md](active_task_progress.md).
+
+It follows the six-tranche correctness review ([code_review_program_2026_12.md](code_review_program_2026_12.md))
+and Codex's independent audit (ledger, 2026-12-29). Those programs asked whether the results are
+right. This one asks whether the code, tests and process meet the best standard in the field, and
+it keeps them there.
+
+## How progress is measured
+
+There is one script for every number: `python scripts/quality_metrics.py` (add
+`--coverage-json <file>` for coverage). Quote its output, never a hand count.
+`tests/unit/test_quality_ratchets.py` compares the tree with
+[quality_baseline.json](quality_baseline.json) and
+[public_api_snapshot.json](public_api_snapshot.json). A debt number may fall, never rise. A fixed
+entry must leave the baseline in the same commit. Every public import path must survive a
+refactor. Coverage is gated in CI as combined line-and-branch coverage (`--cov-fail-under`, raised
+as work lands).
+
+To measure coverage locally (about 90 minutes serially):
+
+```bash
+COVERAGE_FILE=/tmp/pytex.coverage python -m pytest -q -p no:cacheprovider --cov=pytex --cov-report=
+COVERAGE_FILE=/tmp/pytex.coverage python -m coverage json -o /tmp/pytex-coverage.json
+python scripts/quality_metrics.py --coverage-json /tmp/pytex-coverage.json
+```
+
+## Baseline and targets
+
+The baseline was measured on 2026-12-29. Coverage was measured at `0415246`; the other figures at
+the commit that opened this program.
+
+| Metric | Baseline | Milestone M2 | Final target | Best-in-class reference |
+| --- | ---: | ---: | ---: | --- |
+| Line coverage | 92.8% | 95% | ≥ 96% | orix, kikuchipy: high 90s |
+| Branch coverage | 77.9% | 84% | ≥ 88% | rarely published; 85%+ is strong |
+| CI floor (combined) | 88% | 91% | 94% | |
+| Modules with > 150 statements below 85% combined | 18 (6 below 80%) | 6 | 0 | |
+| Functions above McCabe 15 (ruff `C901`) | 37 | 15 | 0 | NumPy and SciPy keep most functions under about 10 |
+| Functions above McCabe 10 | 93 | 70 | ≤ 40 | |
+| Highest McCabe complexity | 46 | 25 | ≤ 15 | |
+| Modules above 2,000 lines | 17 | 9 | 0 | |
+| Modules above 3,000 lines | 7 | 0 | 0 | |
+| Public definitions with a docstring | 95.5% | 98% | 100%, enforced by ruff `D1` | NumPy and SciPy: 100% |
+| `# type: ignore` in `src` | 22 | 15 | ≤ 8, each with a code and a reason | |
+| Broad `except Exception` in `src` | 13 | 8 | ≤ 3, each justified | |
+| Property-based test files (Hypothesis) | 1 | 8 | ≥ 12 | |
+| Mutation score, core rotation and symmetry | not measured | measured | ≥ 80% | rarely published |
+| Full suite, serial wall time | about 54 min | 40 min | ≤ 30 min, plus a slow lane | |
+| Governance files | LICENSE, CITATION, CONTRIBUTING | + SECURITY, CODE_OF_CONDUCT, pre-commit | + pinned actions, OpenSSF self-assessment | OpenSSF Best Practices "passing" |
+
+## Principles
+
+1. **Behaviour first.** Every refactor preserves behaviour. Before code moves, a test pins what it
+   computes now (a characterization test), unless existing tests already do. A refactor commit
+   changes no numerical output. Fix a bug in its own commit, with a test that fails before the fix.
+2. **Scientific invariants over line counts.** A test asserts a law, an analytic value or a cited
+   reference, never a number copied from the program's own output. Coverage is a by-product.
+3. **Ratchets, not promises.** Each target is enforced by a test, ruff rule or CI floor once it is
+   reached, so it cannot regress when attention moves elsewhere.
+4. **Public API stability.** Moving code keeps every import path in the API snapshot. Removing a
+   public name is an API change: it needs a CHANGELOG entry and a deprecation, never a quiet
+   refactor.
+5. **Small, landed increments.** One work package (WP) step is one or a few commits, pushed to
+   `main` with the ledger. Nothing waits in a worktree.
+
+## Milestones
+
+| Milestone | Content | Exit criterion |
+| --- | --- | --- |
+| M1 foundations | Q0; the coverage and complexity work packages in progress | ratchets live; `cli.py`, `core/batches.py`, `tem/stage.py`, `app/server.py`, `adapters/kikuchipy_workflows.py` and `texture/reconstruction.py` (all below 80%) at 85% or more |
+| M2 structure | module decomposition, property tests, branch coverage | the M2 column of the table above |
+| M3 polish | documentation, typing, performance, governance, frontend | the final column, except mutation testing and suite time |
+| M4 acceptance | full suite, CI on Linux and Windows, Sphinx, browser lane, independent audit by the other agent | every final target met or an owner-approved exception recorded |
+
+## Work package register
+
+The status values are `open`, `claimed <agent> <date>`, `in progress <agent>`, `done <commit>` and
+`blocked (<reason>)`. Claim a WP by editing its row and pushing that change before starting work
+(protocol §3). The suggested lead is a starting split for two agents, not an assignment. Any agent
+may take any open WP.
+
+| WP | Title | Files it may change (beyond tests, docs, ledger) | Depends on | Suggested lead | Status |
+| --- | --- | --- | --- | --- | --- |
+| Q0 | Program infrastructure: roadmap, protocol, metrics, ratchets, coverage config, governance files | `scripts/quality_metrics.py`, `pyproject.toml` (coverage), `ci.yml` (floor), root governance files | — | Claude | done 2026-12-29 (the commit tagged `[Q0]`) |
+| Q1.1 | Coverage: `cli.py` and the top-level modules | `src/pytex/cli.py` (testability seams only) | Q0 | Claude | claimed Claude 2026-12-29 |
+| Q1.2 | Coverage: `core/batches.py` | none (tests only) | Q0 | Claude | claimed Claude 2026-12-29 |
+| Q1.3 | Coverage: `tem/stage.py`, `tem/*` branches | none | Q0 | Codex | open |
+| Q1.4 | Coverage: `app/server.py` (HTTP routes, errors, limits) | none | Q0 | Codex | open |
+| Q1.5 | Coverage: `adapters/kikuchipy_workflows.py`, adapter branches | none | Q0 | Claude | open |
+| Q1.6 | Coverage: `texture/reconstruction.py`, texture branches | none | Q0 | Codex | open |
+| Q1.7 | Branch coverage: `core` (73.7%) | none | Q0 | Claude | open |
+| Q1.8 | Branch coverage: `ebsd`, `diffraction` | none | Q0 | Codex | open |
+| Q1.9 | Coverage: the 12 other modules with more than 150 statements below 85% (`core/acquisition.py`, `diffraction/xrd_instrument.py`, `plotting/builders.py`, `app/services/fib_lamella.py`, `diffraction/models.py`, `adapters/ebsd.py`, `core/lattice.py`, `diffraction/xrd_measurement.py`, `core/miller.py`, `plotting/ebsd.py`, `adapters/labotex.py`, `diffraction/xrd.py`) | none | Q0 | either, split by module | open |
+| Q2.1 | Properties: rotations, quaternions, Euler and axis-angle round trips, composition and inverse laws | none | Q0 | Codex | open |
+| Q2.2 | Properties: symmetry groups in every setting (closure, order, Laue), disorientation invariance and fundamental-zone idempotence | none | Q0 | Claude | open |
+| Q2.3 | Properties: lattice metric and reciprocal duality, Miller and Miller-Bravais transforms, notation round trips | none | Q0 | Codex | open |
+| Q2.4 | Properties: diffraction (Friedel law, origin-shift invariance of intensities, Bragg identities, centring absences) | none | Q0 | Codex | open |
+| Q2.5 | Properties: texture (ODF normalization, pole-figure integrals, kernel and harmonic agreement) | none | Q0 | Claude | open |
+| Q2.6 | Properties: EBSD (segmentation invariance under relabelling and translation, grain statistics additivity) | none | Q0 | Claude | open |
+| Q2.7 | Sanity-check audit: construction-time validation of every public dataclass (finite values, unit norms, shapes, frames); fuzzing shows that invalid input raises `ValueError` early | the dataclasses' `__post_init__` | Q0 | Codex | open |
+| Q2.8 | Mutation testing of core rotation and symmetry (mutmut or cosmic-ray), run on request and not in CI; close the surviving mutants with tests | none | Q2.1, Q2.2 | either | open |
+| Q3.1 | Complexity: `CrystalMap.__post_init__` (46), `result_to_html` (37) | `ebsd/models.py`, `app/export.py` | Q0 | Claude | open |
+| Q3.2 | Complexity: `diffraction` (12 functions above 15) | `src/pytex/diffraction/*` | Q0 | Codex | open |
+| Q3.3 | Complexity: `plotting` (9 functions) | `src/pytex/plotting/*` | Q0 | Claude | open |
+| Q3.4 | Complexity: `app/services` (7 functions) | `src/pytex/app/services/*` | Q0 | Claude | open |
+| Q3.5 | Complexity: `adapters` (`read_oh5`, `read_ctf` and others) | `src/pytex/adapters/*` | Q0 | Codex | open |
+| Q3.6 | Complexity: the rest (`core`, `texture`), then the McCabe 10–15 band | as listed in the baseline | Q3.1–Q3.5 | either | open |
+| Q4.1 | Split `core/transformation.py` (4,938 lines) | `core/transformation*` | Q0 | Claude | open |
+| Q4.2 | Split `core/orientation.py` (4,194) | `core/orientation*` | Q0 | Claude | open |
+| Q4.3 | Split `ebsd/models.py` (4,033) | `ebsd/models*` | Q3.1 | Claude | open |
+| Q4.4 | Split `app/services/xrd.py` (4,614) and `xrd_stress.py` | `app/services/xrd*` | Q3.4 | Codex | open |
+| Q4.5 | Split `app/services/tem.py` (4,139) and `tem_hrem.py` | `app/services/tem*` | Q0 | Codex | open |
+| Q4.6 | Split `app/services/variants.py` (3,570) | `app/services/variants*` | Q0 | Claude | open |
+| Q4.7 | Split `diffraction/xrd_residual_stress.py` (3,062) and `xrd_lattice_parameter.py` | those modules | Q3.2 | Codex | open |
+| Q4.8 | The remaining modules above 2,000 lines (`texture/models.py`, `diffraction/models.py`, `contracts.py`, `plotting/crystal3d.py`, `app/services/{calculator,ebsd,crystal}.py`) | those modules | Q4.1–Q4.7 | either | open |
+| Q5.1 | Docstrings: the 122 undocumented public definitions (baseline list), then ruff `D1` enforced | docstrings only | Q0 | Claude | open |
+| Q5.2 | Docstring contract: purpose, when to use, inputs, outputs and an example on every stable surface; numpydoc validation | docstrings only | Q5.1 | either | open |
+| Q6.1 | Typing: audit the 22 `type: ignore` (code and reason each), shrink `Any` in public signatures | as needed | Q0 | Codex | open |
+| Q6.2 | Typing: enable mypy `type-arg` per subpackage, starting with `core` (`NDArray[np.float64]`) | as needed | Q6.1 | Codex | open |
+| Q6.3 | Errors: replace broad `except Exception` with specific exceptions; error-message quality pass | as needed | Q0 | either | open |
+| Q7.1 | Test-suite speed: profile (`--durations=50`), add a `slow` marker lane, keep science assertions; target ≤ 30 min serial | tests, `pyproject.toml` markers | Q0 | Codex | open |
+| Q7.2 | Performance: TEM indexing tutorial, longest workbench operations, OR dossier export (Codex audit priority 3); benchmarks with recorded baselines | the profiled modules | Q7.1 | Codex | open |
+| Q8.1 | Supply chain: pin GitHub Actions to commit SHAs, dependency audit (`pip-audit`) in the release workflow, SBOM attached to releases | `.github/workflows/*` (no new triggers) | Q0 | either | open |
+| Q8.2 | OpenSSF Best Practices self-assessment recorded in `docs/development/`; owner actions listed | docs | Q8.1 | either | open |
+| Q9.1 | Science: generalized centring for nonstandard centred cells (Codex audit priority 2) | `core`, `diffraction` | Q0 | Codex | open |
+| Q9.2 | Science: measured parent-reconstruction validation (Codex audit priority 1) | `ebsd`, `core/transformation*` | data from the owner | Codex | blocked (needs authorized registered maps) |
+| Q10.1 | Workbench frontend: JS checking with `// @ts-check` and JSDoc types or ESLint, run locally; browser coverage of every module page | `src/pytex/app/static/*` | Q0 | either | open |
+| Q11 | Final acceptance (M4): full suite, CI Linux and Windows, Sphinx, browser lane, independent audit by the other agent, closing report | none | all | both | open |
+
+Where two WPs touch the same file (Q3.1 and Q4.3, Q3.4 and Q4.4, Q3.2 and Q4.7), the dependency
+column orders them, and the same agent should hold both when possible.
+
+## Definition of done for a work package
+
+- The WP's targeted tests pass, along with `ruff check`, `mypy src`, the repository integrity check
+  and `tests/unit/test_quality_ratchets.py`.
+- The before and after numbers from `scripts/quality_metrics.py`, plus coverage for Q1 WPs, are
+  recorded in the ledger.
+- The baseline is lowered (`--write-baseline`) and every resolved entry removed.
+- Docs are updated where behaviour, surface or structure changed: the API pages, the class atlas
+  (`python scripts/generate_class_model_figures.py`) and `docs/README.md`.
+- `CHANGELOG.md` is updated for anything a user can see, including a fixed bug.
+- No new warnings. Coverage has not decreased. No test was weakened, skipped or deleted.
+- The WP row reads `done <commit>`.
+
+## Scoreboard
+
+Update after each finished WP with the script's output.
+
+| Date | Commit | Above C15 | Above C10 | Modules > 2k | Docstrings | `type: ignore` | Property files | Line / branch coverage |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| 2026-12-29 | baseline | 37 | 93 | 17 | 95.51% | 22 | 1 | 92.8% / 77.9% |
+
+## Owner decisions and actions
+
+These cannot be done by an agent:
+
+1. Enable GitHub private vulnerability reporting (Settings, Code security), which `SECURITY.md`
+   relies on.
+2. Mint a Zenodo DOI for releases and add it to `CITATION.cff`.
+3. CI stays started by hand (AGENTS.md). Running it at each milestone (M1–M4) is recommended so the
+   raised floors are checked on Windows as well as Linux.
+4. Approve dependency-update automation (Dependabot) or keep manual updates. Dependabot opens
+   pull requests, which the working rules otherwise avoid.
+5. Provide the registered measured parent-reconstruction maps for Q9.2.

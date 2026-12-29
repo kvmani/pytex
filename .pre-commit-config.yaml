@@ -1,0 +1,30 @@
+# Optional local hooks: `pip install pre-commit && pre-commit install`.
+# Every hook runs the tool already installed by `pip install -e '.[dev]'`, so no hook
+# repository is downloaded and the versions are the ones the project pins. The hooks are
+# the per-commit checks of AGENTS.md ("Tests"); targeted pytest runs stay a manual step.
+repos:
+  - repo: local
+    hooks:
+      - id: ruff
+        name: ruff check
+        entry: python -m ruff check
+        language: system
+        types: [python]
+      - id: mypy
+        name: mypy src (strict)
+        entry: python -m mypy src
+        language: system
+        types: [python]
+        pass_filenames: false
+      - id: repo-integrity
+        name: repository integrity
+        entry: python scripts/check_repo_integrity.py
+        language: system
+        pass_filenames: false
+        always_run: true
+      - id: quality-ratchets
+        name: quality ratchets
+        entry: python -m pytest -q -p no:cacheprovider tests/unit/test_quality_ratchets.py
+        language: system
+        types: [python]
+        pass_filenames: false

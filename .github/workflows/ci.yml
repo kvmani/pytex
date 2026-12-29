@@ -50,11 +50,14 @@ jobs:
       # running. Every scientific dependency is required as of 0.5.0, so a test
       # that skips because a package is absent means the environment is broken,
       # not that the test was optional.
+      # The floor applies to combined line-and-branch coverage (`branch = true` in
+      # pyproject.toml): 89.5% measured on 2026-12-29 (92.8% of lines, 77.9% of
+      # branches). Raise it as the quality program lands; never lower it.
       - name: Test with coverage ratchet
         shell: bash
         run: |
           set -euo pipefail
-          python -m pytest -q -rs --cov=pytex --cov-report=term --cov-fail-under=87 | tee pytest-rs.txt
+          python -m pytest -q -rs --cov=pytex --cov-report=term --cov-fail-under=88 | tee pytest-rs.txt
           deps='diffsims|h5py|jsonschema|kikuchipy|matplotlib|orix|pymatgen'
           if grep -E '^SKIPPED' pytest-rs.txt | grep -Ei "$deps"; then
             echo "::error::A test skipped because a dependency was missing."

@@ -34,6 +34,13 @@ mypy src
 Run the tests for what you changed on every commit and the full `pytest` before a release
 (`AGENTS.md`, "Tests").
 
+Optional: `pip install pre-commit && pre-commit install` runs `ruff`, `mypy`, the integrity check
+and the quality ratchets before each commit, using the tools already installed (no downloads).
+Long-horizon work shared by several agents follows the
+[agent handoff protocol](docs/development/agent_handoff_protocol.md) and the
+[quality program](docs/development/quality_program_2027.md). Security reports follow
+[SECURITY.md](SECURITY.md); everyone follows the [code of conduct](CODE_OF_CONDUCT.md).
+
 ## Change Expectations
 
 Work lands directly on `main` as small, verified commits (see `AGENTS.md`); pull requests are used
