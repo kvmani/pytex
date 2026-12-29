@@ -687,7 +687,11 @@ class SymmetrySpec:
 
         Use it when a calculation must respect only what diffraction can
         distinguish — pole figures and inverse pole figures being the standard
-        cases. The Laue class keeps this symmetry's setting.
+        cases. The Laue class keeps the orientation of this symmetry's
+        elements. When a named setting of the Laue group has the same
+        operators, that setting and its conventional fundamental sector are
+        used: the Laue class of ``-4m2`` is ``4/mmm`` itself, with the
+        001-100-110 triangle.
         """
 
         laue = self.laue_group_symbol
@@ -1200,11 +1204,16 @@ class SymmetrySpec:
         """
 
         candidate = normalize_vector(vector)
-        # The sector lies in the upper hemisphere of the canonical setting,
-        # whose pole is turned with the setting.
-        if antipodal and float(self.setting[:, 2] @ candidate) < 0.0:
-            candidate = -candidate
-        return bool(np.all(self._sector_edge_normals() @ candidate >= -_SECTOR_TOLERANCE))
+        normals = self._sector_edge_normals()
+        inside = bool(np.all(normals @ candidate >= -_SECTOR_TOLERANCE))
+        # The sector lies in the upper hemisphere of the canonical setting. A
+        # direction and its reverse are tested alike, with the same tolerance
+        # the reduction uses, rather than folded by the exact sign of the
+        # component along the pole: a direction on the equator would otherwise
+        # be refused although the reduction returned it.
+        if antipodal and not inside:
+            inside = bool(np.all(normals @ -candidate >= -_SECTOR_TOLERANCE))
+        return inside
 
     def _sector_vertices(self) -> np.ndarray:
         vertices = np.asarray(_sector_vertices_for_group(self.proper_point_group))

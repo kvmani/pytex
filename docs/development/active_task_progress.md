@@ -24,6 +24,40 @@ Baseline (2026-12-29; `python scripts/quality_metrics.py`, coverage at `0415246`
 - 1 property-test file;
 - full suite about 54 minutes.
 
+### Q2.2 symmetry property tests in every setting (2026-12-29, Claude; done)
+
+- New `tests/unit/test_symmetry_properties.py`: Hypothesis laws over all 32 groups and every setting
+  symbol, with a random general `setting_rotation`. Expected values are group identities and ITA
+  group orders, never program output. The laws:
+  - the rotations and the full group are closed, orthogonal groups of the tabulated order;
+  - a new setting conjugates every operator;
+  - inside the sector, reduction turns with the setting, and is idempotent and within the orbit;
+  - the Laue class adds `-M` for each improper `M` and is its own Laue class;
+  - disorientation does not depend on the equivalent description or the order, and is no larger
+    than the raw angle;
+  - cubic disorientations stay within Mackenzie's bound (62.80 degrees for 432);
+  - projection to the fundamental region is idempotent and independent of the starting
+    equivalent.
+- Defect found and fixed (`core/symmetry.py`): `vector_in_fundamental_sector` refused directions
+  on the antipodal equator that the reduction had returned. It folded by the exact sign of the
+  pole component (−1e-38) and then tested; it now tests both signs with the reduction's 1e-8
+  tolerance. A pinned regression example fails on the old code and passes now. CHANGELOG Fixed.
+- Considered and kept: `laue_symmetry()` returns the conventional named setting when one has the
+  same operators (`-4m2` gives `4/mmm` and its 001–100–110 triangle). `test_point_group_settings`
+  pins this on purpose, so the docstring now says so instead of claiming the setting is always
+  kept. Also kept: on a sector boundary the tie-break is in absolute coordinates, so it does not
+  turn with the setting. Both members are correct; the test applies covariance in the interior
+  only.
+- Evidence:
+  - property file: 8 passed under the default profile; the explore profile (500 examples)
+    passed;
+  - every test file that uses sectors, IPFs or Laue classes: 903 passed;
+  - the 88 symmetry-related files plus parity: 2598 passed (the one failure was the Laue test,
+    since resolved by keeping that behaviour);
+  - worked examples and plotting: 269 passed; the worked-example generator reproduced the
+    committed outputs with no diff;
+  - ruff, mypy and integrity clean.
+
 ### Q3.1 the two most complex functions (2026-12-29, Claude; done)
 
 - `CrystalMap.__post_init__` (McCabe 46) is now a sequence of named steps:

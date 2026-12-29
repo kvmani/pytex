@@ -62,6 +62,14 @@ downstream analyses depend on them.
 - `pytex.cli.main` accepts an argument list (`main(["info"])`), so the
   command line can be driven in-process; the `pytex` console script is
   unchanged.
+- `SymmetrySpec.vector_in_fundamental_sector` accepts every direction that
+  `reduce_vector_to_fundamental_sector` returns. With antipodal equivalence it
+  folded a direction by the exact sign of its component along the pole, so a
+  direction on the equator within rounding (a component of -1e-38, say) was
+  refused although the reduction had chosen it. It now tests the direction and
+  its reverse with the reduction's tolerance. Found by the new symmetry
+  property tests. Only directions within 1e-8 of the equator change; no worked
+  example or figure moved.
 - Point-group settings. Every phase was built in one fixed setting per point
   group, so for a structure in any other setting the symmetry operators were not
   symmetries of the structure: every monoclinic CIF (`P2_1/c`, `C2/c`: two-fold

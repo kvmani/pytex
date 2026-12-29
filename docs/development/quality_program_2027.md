@@ -98,7 +98,7 @@ may take any open WP.
 | Q1.8 | Branch coverage: `ebsd`, `diffraction` | none | Q0 | Codex | open |
 | Q1.9 | Coverage: the 12 other modules with more than 150 statements below 85% (`core/acquisition.py`, `diffraction/xrd_instrument.py`, `plotting/builders.py`, `app/services/fib_lamella.py`, `diffraction/models.py`, `adapters/ebsd.py`, `core/lattice.py`, `diffraction/xrd_measurement.py`, `core/miller.py`, `plotting/ebsd.py`, `adapters/labotex.py`, `diffraction/xrd.py`) | none | Q0 | either, split by module | open |
 | Q2.1 | Properties: rotations, quaternions, Euler and axis-angle round trips, composition and inverse laws | none | Q0 | Codex | open |
-| Q2.2 | Properties: symmetry groups in every setting (closure, order, Laue), disorientation invariance and fundamental-zone idempotence | none | Q0 | Claude | open |
+| Q2.2 | Properties: symmetry groups in every setting (closure, order, Laue), disorientation invariance and fundamental-zone idempotence | none | Q0 | Claude | done (commit tagged `[Q2.2]`) |
 | Q2.3 | Properties: lattice metric and reciprocal duality, Miller and Miller-Bravais transforms, notation round trips | none | Q0 | Codex | open |
 | Q2.4 | Properties: diffraction (Friedel law, origin-shift invariance of intensities, Bragg identities, centring absences) | none | Q0 | Codex | open |
 | Q2.5 | Properties: texture (ODF normalization, pole-figure integrals, kernel and harmonic agreement) | none | Q0 | Claude | open |
@@ -158,6 +158,7 @@ Update after each finished WP with the script's output.
 | 2026-12-29 | baseline | 37 | 93 | 17 | 95.51% | 22 | 1 | 92.8% / 77.9% |
 | 2026-12-29 | Q1.1, Q1.2 | 37 | 93 | 17 | 95.62% | 22 | 2 | `cli.py` 61% to 99%, `core/batches.py` 63% to 100% (own tests) |
 | 2026-12-29 | Q3.1 | 35 | 93 | 17 | 95.62% | 22 | 2 | (refactor; highest complexity 46 to 29) |
+| 2026-12-29 | Q2.2 | 35 | 93 | 17 | 95.62% | 22 | 3 | (property tests; found one sector-membership defect) |
 
 ## Owner decisions and actions
 
