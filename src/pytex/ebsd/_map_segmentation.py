@@ -41,6 +41,109 @@ if TYPE_CHECKING:
     from pytex.ebsd._crystal_map import CrystalMap
 
 
+def _merge_limit(until_stable: bool, max_iterations: int | None) -> int | None:
+    """How many merges to make at most; None for no limit. One pass is one merge."""
+
+    merge_limit = max_iterations
+    if not until_stable:
+        merge_limit = 1 if merge_limit is None else min(1, merge_limit)
+    return merge_limit
+
+
+def _best_neighbour(neighbours: dict[int, list[float]]) -> int:
+    """The neighbour a small grain joins: most shared pairs, then lowest mean misorientation.
+
+    A remaining tie goes to the lowest grain id.
+    """
+
+    most_contacts = max(entry[0] for entry in neighbours.values())
+    candidate_labels = sorted(
+        label for label, entry in neighbours.items() if entry[0] == most_contacts
+    )
+    if len(candidate_labels) > 1:
+        mean_angles = np.array(
+            [neighbours[label][1] / most_contacts for label in candidate_labels]
+        )
+        mean_angles = np.where(np.isfinite(mean_angles), mean_angles, np.inf)
+        angle_cutoff = mean_angles.min() + _BOUNDARY_ANGLE_ROUNDOFF_DEG
+        candidate_labels = [
+            label
+            for label, mean in zip(candidate_labels, mean_angles, strict=True)
+            if mean <= angle_cutoff
+        ]
+    return candidate_labels[0]
+
+
+def _fold_contacts(contacts: list[dict[int, list[float]]], source: int, target: int) -> None:
+    """Move every contact of ``source`` onto ``target``, summing where both had one."""
+
+    neighbours = contacts[source]
+    target_contacts = contacts[target]
+    del target_contacts[source]
+    for label, (count, total) in neighbours.items():
+        if label == target:
+            continue
+        other = contacts[label]
+        del other[source]
+        merged = target_contacts.get(label)
+        if merged is None:
+            merged = [count, total]
+            target_contacts[label] = merged
+        else:
+            merged[0] += count
+            merged[1] += total
+        other[target] = merged
+    contacts[source] = {}
+
+
+def _absorb_small_grains(
+    contacts: list[dict[int, list[float]]],
+    sizes: np.ndarray,
+    *,
+    min_size: int,
+    merge_limit: int | None,
+) -> np.ndarray:
+    """Merge grains below ``min_size`` into neighbours, smallest first; each grain's parent.
+
+    ``contacts`` and ``sizes`` are updated in place. A grain that is still too small after
+    absorbing another is queued again.
+    """
+
+    label_count = sizes.size
+    parent = np.arange(label_count, dtype=np.int64)
+    heap = [
+        (int(sizes[label]), label)
+        for label in range(label_count)
+        if 0 < sizes[label] < min_size and contacts[label]
+    ]
+    heapq.heapify(heap)
+    merges = 0
+    while heap and (merge_limit is None or merges < merge_limit):
+        size, source = heapq.heappop(heap)
+        if parent[source] != source or size != sizes[source] or not contacts[source]:
+            continue  # stale entry: absorbed, grown, or no longer adjacent
+        target = _best_neighbour(contacts[source])
+        _fold_contacts(contacts, source, target)
+        parent[source] = target
+        sizes[target] += sizes[source]
+        sizes[source] = 0
+        if sizes[target] < min_size:
+            heapq.heappush(heap, (int(sizes[target]), target))
+        merges += 1
+    return parent
+
+
+def _surviving_labels(parent: np.ndarray) -> np.ndarray:
+    """Each label's final grain, following chains of absorptions (a -> b -> c)."""
+
+    while True:
+        hop = parent[parent]
+        if np.array_equal(hop, parent):
+            break
+        parent = hop
+    return parent
+
+
 @dataclass(frozen=True, slots=True)
 class GrainSegmentation:
     """A crystal map partitioned into grains, with the settings that produced it.
@@ -832,14 +935,29 @@ class GrainSegmentation:
         # this quadratic in the number of small grains.
         labels = np.asarray(self.labels, dtype=np.int64)
         label_count = int(labels.max()) + 1 if labels.size else 0
-        merge_limit = max_iterations
-        if not until_stable:
-            merge_limit = 1 if merge_limit is None else min(1, merge_limit)
+        merge_limit = _merge_limit(until_stable, max_iterations)
         if merge_limit is not None and merge_limit <= 0:
             return self._rebuilt_from_labels(labels)
         sizes = np.bincount(labels, minlength=label_count).astype(np.int64)
         if not np.any((sizes > 0) & (sizes < min_size)):
             return self._rebuilt_from_labels(labels)
+
+        parent = _absorb_small_grains(
+            self._grain_contacts(labels, label_count),
+            sizes,
+            min_size=min_size,
+            merge_limit=merge_limit,
+        )
+        return self._rebuilt_from_labels(_surviving_labels(parent)[labels])
+
+    def _grain_contacts(
+        self, labels: np.ndarray, label_count: int
+    ) -> list[dict[int, list[float]]]:
+        """For each grain, its neighbours: ``[shared neighbour pairs, summed misorientation]``.
+
+        The misorientation is in degrees, over same-phase neighbour pairs. Each grain pair has
+        one shared record, reachable from either side.
+        """
 
         neighbor_pairs = self.crystal_map.neighbor_pairs(connectivity=self.connectivity)
         neighbor_pairs = neighbor_pairs[self.crystal_map._same_phase_pair_mask(neighbor_pairs)]
@@ -852,84 +970,23 @@ class GrainSegmentation:
                 crossing_pairs, symmetry_aware=self.symmetry_aware
             )
         )
-        # contacts[a][b] = [shared neighbour pairs, summed misorientation in degrees]
         contacts: list[dict[int, list[float]]] = [{} for _ in range(label_count)]
-        if crossing_labels.size:
-            low = crossing_labels.min(axis=1)
-            high = crossing_labels.max(axis=1)
-            keys = low * label_count + high
-            unique_keys, inverse = np.unique(keys, return_inverse=True)
-            counts = np.bincount(inverse)
-            sums = np.bincount(inverse, weights=angles_deg)
-            for key, count, total in zip(
-                unique_keys.tolist(), counts.tolist(), sums.tolist(), strict=True
-            ):
-                a, b = divmod(key, label_count)
-                # One shared record per grain pair, reachable from either side.
-                record = [count, total]
-                contacts[a][b] = record
-                contacts[b][a] = record
-
-        parent = np.arange(label_count, dtype=np.int64)
-        heap = [
-            (int(sizes[label]), label)
-            for label in range(label_count)
-            if 0 < sizes[label] < min_size and contacts[label]
-        ]
-        heapq.heapify(heap)
-        merges = 0
-        while heap and (merge_limit is None or merges < merge_limit):
-            size, source = heapq.heappop(heap)
-            if parent[source] != source or size != sizes[source] or not contacts[source]:
-                continue  # stale entry: absorbed, grown, or no longer adjacent
-            neighbours = contacts[source]
-            most_contacts = max(entry[0] for entry in neighbours.values())
-            candidate_labels = sorted(
-                label for label, entry in neighbours.items() if entry[0] == most_contacts
-            )
-            if len(candidate_labels) > 1:
-                mean_angles = np.array(
-                    [neighbours[label][1] / most_contacts for label in candidate_labels]
-                )
-                mean_angles = np.where(np.isfinite(mean_angles), mean_angles, np.inf)
-                angle_cutoff = mean_angles.min() + _BOUNDARY_ANGLE_ROUNDOFF_DEG
-                candidate_labels = [
-                    label
-                    for label, mean in zip(candidate_labels, mean_angles, strict=True)
-                    if mean <= angle_cutoff
-                ]
-            target = candidate_labels[0]
-            # Fold the source's contacts into the target's.
-            target_contacts = contacts[target]
-            del target_contacts[source]
-            for label, (count, total) in neighbours.items():
-                if label == target:
-                    continue
-                other = contacts[label]
-                del other[source]
-                merged = target_contacts.get(label)
-                if merged is None:
-                    merged = [count, total]
-                    target_contacts[label] = merged
-                else:
-                    merged[0] += count
-                    merged[1] += total
-                other[target] = merged
-            contacts[source] = {}
-            parent[source] = target
-            sizes[target] += sizes[source]
-            sizes[source] = 0
-            if sizes[target] < min_size:
-                heapq.heappush(heap, (int(sizes[target]), target))
-            merges += 1
-
-        # Resolve chains of absorptions (a -> b -> c) to the surviving label.
-        while True:
-            hop = parent[parent]
-            if np.array_equal(hop, parent):
-                break
-            parent = hop
-        return self._rebuilt_from_labels(parent[labels])
+        if not crossing_labels.size:
+            return contacts
+        low = crossing_labels.min(axis=1)
+        high = crossing_labels.max(axis=1)
+        keys = low * label_count + high
+        unique_keys, inverse = np.unique(keys, return_inverse=True)
+        counts = np.bincount(inverse)
+        sums = np.bincount(inverse, weights=angles_deg)
+        for key, count, total in zip(
+            unique_keys.tolist(), counts.tolist(), sums.tolist(), strict=True
+        ):
+            a, b = divmod(key, label_count)
+            record = [count, total]
+            contacts[a][b] = record
+            contacts[b][a] = record
+        return contacts
 
     def _rebuilt_from_labels(self, labels: np.ndarray) -> GrainSegmentation:
         return self.crystal_map._segmentation_from_labels(

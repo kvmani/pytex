@@ -387,3 +387,38 @@ def test_empty_detection_is_reported_rather_than_faked() -> None:
     assert detect_peaks(flat, expected_fwhm_deg=0.12, prominence_sigma=8.0) == ()
     with pytest.raises(ValueError, match="No reflection was detected"):
         detect_and_fit_peaks(flat, expected_fwhm_deg=0.12, prominence_sigma=8.0)
+
+
+def test_a_back_reflection_peak_past_the_alpha2_limit_is_still_detected() -> None:
+    """Above 2*theta of about 172 deg (Cu) the K-alpha2 line of a reflection would need
+    sin(theta2) > 1, so it does not exist: the peak has no partner to suppress, and the
+    detector keeps it rather than failing on the missing line."""
+
+    radiation = RadiationSpec.cu_ka_doublet()
+    assert radiation.kalpha2_wavelength_angstrom is not None
+    ratio = radiation.kalpha2_wavelength_angstrom / radiation.wavelength_angstrom
+    limit_deg = float(np.rad2deg(2.0 * np.arcsin(1.0 / ratio)))
+    centre = 0.5 * (limit_deg + 180.0)
+    axis = np.arange(160.0, 179.0, 0.01)
+    counts = 150.0 + 20000.0 * np.exp(-4.0 * np.log(2.0) * ((axis - centre) / TEST_FWHM_DEG) ** 2)
+    measured = MeasuredPowderPattern(
+        name="back reflection",
+        two_theta_deg=axis,
+        intensity=counts,
+        radiation=radiation,
+        synthetic=True,
+    )
+    found = detect_peaks(measured, expected_fwhm_deg=TEST_FWHM_DEG)
+    assert any(abs(position - centre) < 0.05 for position in found)
+
+
+def test_on_a_flat_background_detection_without_subtraction_finds_the_same_reflections() -> None:
+    """The Ricker kernel has zero mean, so a constant background adds nothing to its response:
+    skipping the SNIP subtraction must still find every reflection of a flat-background scan."""
+
+    measured, truth = _synthetic_scan(background_counts=200.0)
+    raw = detect_peaks(
+        measured, expected_fwhm_deg=TEST_FWHM_DEG, subtract_background=False
+    )
+    for position in truth:
+        assert min(abs(found - position) for found in raw) < 0.05

@@ -955,6 +955,128 @@ def _small_circle_about(pole: ArrayLike, polar_deg: float, samples: int) -> Floa
     return freeze_array(np.asarray(circle @ rotation.T, dtype=np.float64))
 
 
+def _require_kikuchi_map_bounds(
+    *,
+    max_index: int,
+    zone_axis_max_index: int,
+    min_relative_intensity: float,
+    max_bands: int | None,
+    min_d_spacing_angstrom: float | None,
+    min_zone_axis_order: int,
+    max_polar_angle_deg: float,
+) -> None:
+    """Every bound :func:`compute_kikuchi_map` takes is in its range."""
+
+    if max_index <= 0:
+        raise ValueError("max_index must be strictly positive.")
+    if zone_axis_max_index <= 0:
+        raise ValueError("zone_axis_max_index must be strictly positive.")
+    if not 0.0 <= min_relative_intensity <= 1.0:
+        raise ValueError("min_relative_intensity must lie in [0, 1].")
+    if max_bands is not None and max_bands <= 0:
+        raise ValueError("max_bands must be strictly positive when provided.")
+    if min_d_spacing_angstrom is not None and min_d_spacing_angstrom <= 0.0:
+        raise ValueError("min_d_spacing_angstrom must be strictly positive when provided.")
+    if min_zone_axis_order < 2:
+        raise ValueError("min_zone_axis_order must be at least 2: a crossing needs two bands.")
+    if not 0.0 < float(max_polar_angle_deg) <= 90.0:
+        raise ValueError("max_polar_angle_deg must lie in (0, 90].")
+
+
+def _bragg_reflections(
+    phase: Phase,
+    wavelength: float,
+    *,
+    max_index: int,
+    min_d_spacing_angstrom: float | None,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Allowed reflections that diffract: indices, g, |g|, d and sin(theta_B).
+
+    One triple per antipodal pair up to ``max_index``, less those the lattice centring
+    forbids, those with no Bragg angle at this wavelength and those below the spacing bound.
+    """
+
+    candidates = _antipodal_reduced_triples(max_index)
+    allowed = centering_allowed_mask(candidates, ReflectionCondition.from_phase(phase))
+    candidates = candidates[allowed]
+    if candidates.shape[0] == 0:
+        raise ValueError("No reflections survive the lattice centring condition.")
+
+    reciprocal = np.asarray(phase.lattice.reciprocal_basis().matrix, dtype=np.float64)
+    g_crystal = candidates.astype(np.float64) @ reciprocal.T
+    g_magnitude = np.linalg.norm(g_crystal, axis=1)
+    d_spacing = 1.0 / g_magnitude
+    sine_bragg = wavelength / (2.0 * d_spacing)
+
+    keep = sine_bragg < 1.0
+    if min_d_spacing_angstrom is not None:
+        keep &= d_spacing >= float(min_d_spacing_angstrom)
+    if not np.any(keep):
+        raise ValueError("No lattice plane satisfies the Bragg condition under these bounds.")
+    return (
+        candidates[keep],
+        g_crystal[keep],
+        g_magnitude[keep],
+        d_spacing[keep],
+        sine_bragg[keep],
+    )
+
+
+def _lowest_order_per_trace(candidates: np.ndarray) -> np.ndarray:
+    """Positions of the lowest allowed order of each family of collinear triples.
+
+    A band is a plane *trace*, and every order of one reflection shares that trace: (222)
+    draws its centre line exactly where (111) does. Keeping all of them would put several
+    coincident lines on the map and would inflate every zone axis's band count, which is the
+    number an operator uses to judge how conspicuous an intersection is. So each family of
+    collinear triples is represented by its lowest allowed order -- the largest spacing, hence
+    the strongest and narrowest band of the set. Note the representative is not always
+    coprime: in an fcc lattice the {100} trace is drawn by (200), because (100) is
+    extinguished.
+    """
+
+    divisors = np.gcd.reduce(np.abs(candidates), axis=1)
+    reduced = candidates // divisors[:, None]
+    keys = [tuple(int(value) for value in row) for row in reduced]
+    first_order: dict[tuple[int, ...], int] = {}
+    for position, key in enumerate(keys):
+        best = first_order.get(key)
+        if best is None or divisors[position] < divisors[best]:
+            first_order[key] = position
+    return np.asarray(sorted(first_order.values()), dtype=np.int64)
+
+
+def _band_intensities(
+    phase: Phase, candidates: np.ndarray, beam_energy_kev: float
+) -> tuple[np.ndarray, bool]:
+    """Kinematic band intensities relative to the strongest, and whether they are modelled.
+
+    The Mott-Bethe electron structure factor, not the atomic-number proxy in
+    pytex.diffraction.kinematic. The proxy replaces f_e(s) by Z, which is s-independent, so on
+    a fixture without Debye-Waller factors every allowed reflection of a monatomic crystal comes
+    out with the *same* intensity and the band ordering carries no information at all. A map's
+    whole visual grammar is that strong bands are prominent, so the ordering has to be real.
+
+    A phase carrying only a lattice has no structure factor, and inventing one would be worse
+    than declining to order the bands: the geometry -- traces, widths, zone axes, routes -- is
+    completely determined without it, and that is most of what a map is for. So the
+    intensities fall back to uniform and ``has_intensity_model`` records that they did, which
+    describe() then states.
+    """
+
+    has_intensity_model = phase.unit_cell is not None and bool(phase.unit_cell.sites)
+    if not has_intensity_model:
+        return np.ones(candidates.shape[0], dtype=np.float64), has_intensity_model
+    structure_factors = electron_structure_factor_angstrom(
+        phase, candidates, beam_energy_kev=beam_energy_kev
+    )
+    intensities = np.abs(structure_factors) ** 2
+    peak = float(np.max(intensities))
+    if peak <= 0.0:
+        raise ValueError("All candidate reflections have zero structure factor.")
+    return intensities / peak, has_intensity_model
+
+
 def compute_kikuchi_map(
     phase: Phase,
     *,
@@ -1076,91 +1198,29 @@ def compute_kikuchi_map(
     pytex.plotting.plot_kikuchi_map : Drawing it.
     """
 
-    if max_index <= 0:
-        raise ValueError("max_index must be strictly positive.")
-    if zone_axis_max_index <= 0:
-        raise ValueError("zone_axis_max_index must be strictly positive.")
-    if not 0.0 <= min_relative_intensity <= 1.0:
-        raise ValueError("min_relative_intensity must lie in [0, 1].")
-    if max_bands is not None and max_bands <= 0:
-        raise ValueError("max_bands must be strictly positive when provided.")
-    if min_d_spacing_angstrom is not None and min_d_spacing_angstrom <= 0.0:
-        raise ValueError("min_d_spacing_angstrom must be strictly positive when provided.")
-    if min_zone_axis_order < 2:
-        raise ValueError("min_zone_axis_order must be at least 2: a crossing needs two bands.")
-    if not 0.0 < float(max_polar_angle_deg) <= 90.0:
-        raise ValueError("max_polar_angle_deg must lie in (0, 90].")
+    _require_kikuchi_map_bounds(
+        max_index=max_index,
+        zone_axis_max_index=zone_axis_max_index,
+        min_relative_intensity=min_relative_intensity,
+        max_bands=max_bands,
+        min_d_spacing_angstrom=min_d_spacing_angstrom,
+        min_zone_axis_order=min_zone_axis_order,
+        max_polar_angle_deg=max_polar_angle_deg,
+    )
 
     wavelength = electron_wavelength_angstrom(beam_energy_kev)
     view = _view_matrix(phase, centre_direction, horizontal_direction)
 
-    candidates = _antipodal_reduced_triples(max_index)
-    allowed = centering_allowed_mask(candidates, ReflectionCondition.from_phase(phase))
-    candidates = candidates[allowed]
-    if candidates.shape[0] == 0:
-        raise ValueError("No reflections survive the lattice centring condition.")
-
-    reciprocal = np.asarray(phase.lattice.reciprocal_basis().matrix, dtype=np.float64)
-    g_crystal = candidates.astype(np.float64) @ reciprocal.T
-    g_magnitude = np.linalg.norm(g_crystal, axis=1)
-    d_spacing = 1.0 / g_magnitude
-    sine_bragg = wavelength / (2.0 * d_spacing)
-
-    keep = sine_bragg < 1.0
-    if min_d_spacing_angstrom is not None:
-        keep &= d_spacing >= float(min_d_spacing_angstrom)
-    if not np.any(keep):
-        raise ValueError("No lattice plane satisfies the Bragg condition under these bounds.")
-    candidates, g_crystal = candidates[keep], g_crystal[keep]
-    g_magnitude, d_spacing, sine_bragg = g_magnitude[keep], d_spacing[keep], sine_bragg[keep]
-
+    candidates, g_crystal, g_magnitude, d_spacing, sine_bragg = _bragg_reflections(
+        phase, wavelength, max_index=max_index, min_d_spacing_angstrom=min_d_spacing_angstrom
+    )
     if not include_higher_orders:
-        # A band is a plane *trace*, and every order of one reflection shares that
-        # trace: (222) draws its centre line exactly where (111) does. Keeping all
-        # of them would put several coincident lines on the map and would inflate
-        # every zone axis's band count, which is the number an operator uses to
-        # judge how conspicuous an intersection is. So each family of collinear
-        # triples is represented by its lowest allowed order -- the largest
-        # spacing, hence the strongest and narrowest band of the set. Note the
-        # representative is not always coprime: in an fcc lattice the {100} trace
-        # is drawn by (200), because (100) is extinguished.
-        divisors = np.gcd.reduce(np.abs(candidates), axis=1)
-        reduced = candidates // divisors[:, None]
-        keys = [tuple(int(value) for value in row) for row in reduced]
-        first_order: dict[tuple[int, ...], int] = {}
-        for position, key in enumerate(keys):
-            best = first_order.get(key)
-            if best is None or divisors[position] < divisors[best]:
-                first_order[key] = position
-        selected = np.asarray(sorted(first_order.values()), dtype=np.int64)
+        selected = _lowest_order_per_trace(candidates)
         candidates, g_crystal = candidates[selected], g_crystal[selected]
         g_magnitude = g_magnitude[selected]
         d_spacing, sine_bragg = d_spacing[selected], sine_bragg[selected]
 
-    # The Mott-Bethe electron structure factor, not the atomic-number proxy in
-    # pytex.diffraction.kinematic. The proxy replaces f_e(s) by Z, which is
-    # s-independent, so on a fixture without Debye-Waller factors every allowed
-    # reflection of a monatomic crystal comes out with the *same* intensity and the
-    # band ordering carries no information at all. A map's whole visual grammar is
-    # that strong bands are prominent, so the ordering has to be real.
-    #
-    # A phase carrying only a lattice has no structure factor, and inventing one
-    # would be worse than declining to order the bands: the geometry -- traces,
-    # widths, zone axes, routes -- is completely determined without it, and that is
-    # most of what a map is for. So the intensities fall back to uniform and
-    # ``has_intensity_model`` records that they did, which describe() then states.
-    has_intensity_model = phase.unit_cell is not None and bool(phase.unit_cell.sites)
-    if has_intensity_model:
-        structure_factors = electron_structure_factor_angstrom(
-            phase, candidates, beam_energy_kev=beam_energy_kev
-        )
-        intensities = np.abs(structure_factors) ** 2
-        peak = float(np.max(intensities))
-        if peak <= 0.0:
-            raise ValueError("All candidate reflections have zero structure factor.")
-        intensities = intensities / peak
-    else:
-        intensities = np.ones(candidates.shape[0], dtype=np.float64)
+    intensities, has_intensity_model = _band_intensities(phase, candidates, beam_energy_kev)
     strong = intensities >= min_relative_intensity
     if not np.any(strong):
         raise ValueError("No reflection exceeds min_relative_intensity.")
@@ -1325,6 +1385,175 @@ def _not_a_zone_axis_message(phase: Phase, direction: ArrayLike) -> str:
     )
 
 
+def _band_neighbours(
+    axes: Sequence[KikuchiMapZoneAxis], max_leg_deg: float
+) -> list[list[tuple[int, float, int]]]:
+    """For each zone axis, the axes one band away: ``(axis, tilt in degrees, band)``.
+
+    Two axes are neighbours when a band runs through both and they are at most
+    ``max_leg_deg`` apart. The band followed is the strongest they share: bands are ordered by
+    intensity, so the smallest position is the most visible one.
+    """
+
+    directions = np.asarray([axis.direction_map for axis in axes], dtype=np.float64)
+    separations = np.degrees(
+        np.arccos(np.clip(np.abs(directions @ directions.T), -1.0, 1.0))
+    )
+    band_sets = [set(axis.band_indices) for axis in axes]
+    neighbours: list[list[tuple[int, float, int]]] = [[] for _ in axes]
+    for i in range(len(axes)):
+        for j in range(i + 1, len(axes)):
+            common = band_sets[i] & band_sets[j]
+            if not common:
+                continue
+            separation = float(separations[i, j])
+            if separation <= 0.0 or separation > max_leg_deg:
+                continue
+            best = min(common)
+            neighbours[i].append((j, separation, best))
+            neighbours[j].append((i, separation, best))
+    return neighbours
+
+
+def _shortest_band_paths(
+    neighbours: list[list[tuple[int, float, int]]], source: int, sink: int
+) -> tuple[np.ndarray, dict[int, tuple[int, int]]]:
+    """Dijkstra's search from ``source``, stopped once ``sink`` is settled.
+
+    Returns the total tilt to each axis reached (infinite where none) and, for each, the axis
+    and band it was reached from.
+    """
+
+    distances = np.full(len(neighbours), np.inf)
+    distances[source] = 0.0
+    previous: dict[int, tuple[int, int]] = {}
+    queue: list[tuple[float, int]] = [(0.0, source)]
+    visited: set[int] = set()
+    while queue:
+        cost, node = heapq.heappop(queue)
+        if node in visited:
+            continue
+        visited.add(node)
+        if node == sink:
+            break
+        for neighbour, weight, edge in neighbours[node]:
+            candidate = cost + weight
+            if candidate < distances[neighbour] - 1e-12:
+                distances[neighbour] = candidate
+                previous[neighbour] = (node, edge)
+                heapq.heappush(queue, (candidate, neighbour))
+    return distances, previous
+
+
+def _path_to(
+    previous: dict[int, tuple[int, int]], source: int, sink: int
+) -> list[tuple[int, int, int]]:
+    """The hops ``(from, to, band)`` of the shortest path, from ``source`` to ``sink``."""
+
+    chain: list[tuple[int, int, int]] = []
+    node = sink
+    while node != source:
+        parent, edge = previous[node]
+        chain.append((parent, node, edge))
+        node = parent
+    chain.reverse()
+    return chain
+
+
+def _unreachable_route(
+    kikuchi_map: StereographicKikuchiMap,
+    origin: KikuchiMapZoneAxis,
+    destination: KikuchiMapZoneAxis,
+    start_direction: np.ndarray,
+    target_direction: np.ndarray,
+) -> KikuchiRoute:
+    """A route with no band to follow: one direct tilt, marked unreachable."""
+
+    direct = float(
+        np.degrees(
+            np.arccos(np.clip(abs(float(np.dot(start_direction, target_direction))), -1.0, 1.0))
+        )
+    )
+    return KikuchiRoute(
+        phase=kikuchi_map.phase,
+        legs=(
+            KikuchiRouteLeg(
+                phase=kikuchi_map.phase,
+                start_indices=origin.indices,
+                end_indices=destination.indices,
+                band_indices=None,
+                tilt_deg=direct,
+                waypoint_indices=(),
+                start_direction=freeze_array(start_direction),
+                end_direction=freeze_array(
+                    target_direction
+                    if float(np.dot(start_direction, target_direction)) >= 0.0
+                    else -target_direction
+                ),
+            ),
+        ),
+        reachable=False,
+        start_indices=origin.indices,
+        target_indices=destination.indices,
+        start_direction=freeze_array(start_direction),
+        target_direction=freeze_array(target_direction),
+    )
+
+
+def _oriented_legs(
+    kikuchi_map: StereographicKikuchiMap,
+    chain: list[tuple[int, int, int]],
+    *,
+    start_direction: np.ndarray,
+    start_indices: tuple[int, ...],
+) -> tuple[list[KikuchiRouteLeg], np.ndarray, tuple[int, ...]]:
+    """The legs of a path, each zone axis taken in the sense that continues from the last.
+
+    Returns the legs, and the direction and indices of the target in the sense reached.
+
+    Each node is a line, so its stored direction has an arbitrary sense; the route must take
+    the sense that continues from the previous node, and the reported indices must carry that
+    same sense or the printed route and the drawn one disagree about which side of the
+    projection the path runs down.
+    """
+
+    axes = kikuchi_map.zone_axes
+    legs: list[KikuchiRouteLeg] = []
+    current = np.asarray(start_direction, dtype=np.float64)
+    current_indices = start_indices
+    for _parent, child, band_position in chain:
+        stored = np.asarray(axes[child].direction_map, dtype=np.float64)
+        sign = 1.0 if float(np.dot(current, stored)) >= 0.0 else -1.0
+        # Adding zero is not a no-op here. Negating a component that is exactly
+        # zero produces -0.0, and a one-hemisphere projection decides whether to
+        # fold a direction onto its antipode from the *sign bit* of z -- which is
+        # set for -0.0. An axis on the equator, where z is exactly zero, would
+        # then be drawn on the opposite side of the disc from the arc that reaches
+        # it. Adding zero collapses -0.0 to +0.0 and leaves everything else alone.
+        oriented: np.ndarray = np.asarray(sign * stored, dtype=np.float64) + 0.0
+        oriented_indices = tuple(int(sign * value) for value in axes[child].indices)
+        legs.append(
+            KikuchiRouteLeg(
+                phase=kikuchi_map.phase,
+                start_indices=current_indices,
+                end_indices=oriented_indices,
+                band_indices=kikuchi_map.bands[band_position].indices,
+                tilt_deg=float(
+                    np.degrees(
+                        np.arccos(np.clip(float(np.dot(current, oriented)), -1.0, 1.0))
+                    )
+                ),
+                waypoint_indices=_waypoints_on_band(
+                    kikuchi_map, band_position, current, oriented
+                ),
+                start_direction=freeze_array(current),
+                end_direction=freeze_array(oriented),
+            )
+        )
+        current, current_indices = oriented, oriented_indices
+    return legs, current, current_indices
+
+
 def plan_kikuchi_route(
     kikuchi_map: StereographicKikuchiMap,
     start: ArrayLike,
@@ -1404,125 +1633,21 @@ def plan_kikuchi_route(
 
     axes = kikuchi_map.zone_axes
     position_of = {axis.indices: index for index, axis in enumerate(axes)}
-    directions = np.asarray([axis.direction_map for axis in axes], dtype=np.float64)
-    separations = np.degrees(
-        np.arccos(np.clip(np.abs(directions @ directions.T), -1.0, 1.0))
-    )
-    band_sets = [set(axis.band_indices) for axis in axes]
-
-    neighbours: list[list[tuple[int, float, int]]] = [[] for _ in axes]
-    for i in range(len(axes)):
-        for j in range(i + 1, len(axes)):
-            common = band_sets[i] & band_sets[j]
-            if not common:
-                continue
-            separation = float(separations[i, j])
-            if separation <= 0.0 or separation > float(max_leg_deg):
-                continue
-            # Follow the strongest shared band: bands are ordered by intensity, so
-            # the smallest position is the most visible one.
-            best = min(common)
-            neighbours[i].append((j, separation, best))
-            neighbours[j].append((i, separation, best))
-
     source = position_of[origin.indices]
     sink = position_of[destination.indices]
-    distances = np.full(len(axes), np.inf)
-    distances[source] = 0.0
-    previous: dict[int, tuple[int, int]] = {}
-    queue: list[tuple[float, int]] = [(0.0, source)]
-    visited: set[int] = set()
-    while queue:
-        cost, node = heapq.heappop(queue)
-        if node in visited:
-            continue
-        visited.add(node)
-        if node == sink:
-            break
-        for neighbour, weight, edge in neighbours[node]:
-            candidate = cost + weight
-            if candidate < distances[neighbour] - 1e-12:
-                distances[neighbour] = candidate
-                previous[neighbour] = (node, edge)
-                heapq.heappush(queue, (candidate, neighbour))
-
+    distances, previous = _shortest_band_paths(
+        _band_neighbours(axes, float(max_leg_deg)), source, sink
+    )
     if not np.isfinite(distances[sink]):
-        direct = float(
-            np.degrees(
-                np.arccos(np.clip(abs(float(np.dot(start_direction, target_direction))), -1.0, 1.0))
-            )
+        return _unreachable_route(
+            kikuchi_map, origin, destination, start_direction, target_direction
         )
-        return KikuchiRoute(
-            phase=kikuchi_map.phase,
-            legs=(
-                KikuchiRouteLeg(
-                    phase=kikuchi_map.phase,
-                    start_indices=origin.indices,
-                    end_indices=destination.indices,
-                    band_indices=None,
-                    tilt_deg=direct,
-                    waypoint_indices=(),
-                    start_direction=freeze_array(start_direction),
-                    end_direction=freeze_array(
-                        target_direction
-                        if float(np.dot(start_direction, target_direction)) >= 0.0
-                        else -target_direction
-                    ),
-                ),
-            ),
-            reachable=False,
-            start_indices=origin.indices,
-            target_indices=destination.indices,
-            start_direction=freeze_array(start_direction),
-            target_direction=freeze_array(target_direction),
-        )
-
-    chain: list[tuple[int, int, int]] = []
-    node = sink
-    while node != source:
-        parent, edge = previous[node]
-        chain.append((parent, node, edge))
-        node = parent
-    chain.reverse()
-
-    # Orient the chain. Each node is a line, so its stored direction has an
-    # arbitrary sense; the route must take the sense that continues from the
-    # previous node, and the reported indices must carry that same sense or the
-    # printed route and the drawn one disagree about which side of the projection
-    # the path runs down.
-    legs: list[KikuchiRouteLeg] = []
-    current = np.asarray(start_direction, dtype=np.float64)
-    current_indices = origin.indices
-    for _parent, child, band_position in chain:
-        stored = np.asarray(axes[child].direction_map, dtype=np.float64)
-        sign = 1.0 if float(np.dot(current, stored)) >= 0.0 else -1.0
-        # Adding zero is not a no-op here. Negating a component that is exactly
-        # zero produces -0.0, and a one-hemisphere projection decides whether to
-        # fold a direction onto its antipode from the *sign bit* of z -- which is
-        # set for -0.0. An axis on the equator, where z is exactly zero, would
-        # then be drawn on the opposite side of the disc from the arc that reaches
-        # it. Adding zero collapses -0.0 to +0.0 and leaves everything else alone.
-        oriented: np.ndarray = np.asarray(sign * stored, dtype=np.float64) + 0.0
-        oriented_indices = tuple(int(sign * value) for value in axes[child].indices)
-        legs.append(
-            KikuchiRouteLeg(
-                phase=kikuchi_map.phase,
-                start_indices=current_indices,
-                end_indices=oriented_indices,
-                band_indices=kikuchi_map.bands[band_position].indices,
-                tilt_deg=float(
-                    np.degrees(
-                        np.arccos(np.clip(float(np.dot(current, oriented)), -1.0, 1.0))
-                    )
-                ),
-                waypoint_indices=_waypoints_on_band(
-                    kikuchi_map, band_position, current, oriented
-                ),
-                start_direction=freeze_array(current),
-                end_direction=freeze_array(oriented),
-            )
-        )
-        current, current_indices = oriented, oriented_indices
+    legs, current, current_indices = _oriented_legs(
+        kikuchi_map,
+        _path_to(previous, source, sink),
+        start_direction=start_direction,
+        start_indices=origin.indices,
+    )
     return KikuchiRoute(
         phase=kikuchi_map.phase,
         legs=tuple(legs),

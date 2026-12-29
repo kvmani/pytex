@@ -42,6 +42,227 @@ from pytex.diffraction._diffraction_patterns import (
 )
 
 
+def _require_simulation_settings(
+    max_excitation_error_inv_angstrom: float,
+    excitation_sigma_inv_angstrom: float,
+    foil_thickness_angstrom: float | None,
+) -> None:
+    """The relrod cut-off is non-negative, the falloff width and any foil thickness positive."""
+
+    if max_excitation_error_inv_angstrom < 0.0:
+        raise ValueError("max_excitation_error_inv_angstrom must be non-negative.")
+    if excitation_sigma_inv_angstrom <= 0.0:
+        raise ValueError("excitation_sigma_inv_angstrom must be strictly positive.")
+    if foil_thickness_angstrom is not None and (
+        not np.isfinite(foil_thickness_angstrom) or foil_thickness_angstrom <= 0.0
+    ):
+        raise ValueError(
+            "foil_thickness_angstrom must be finite and strictly positive when set."
+        )
+
+
+def _require_orientation_matches(
+    orientation: Orientation, phase: Phase, geometry: DiffractionGeometry
+) -> None:
+    """The orientation is of this phase, from its crystal frame to the geometry's specimen."""
+
+    if orientation.phase is not None and orientation.phase != phase:
+        raise ValueError("orientation.phase must match phase when specified.")
+    if orientation.crystal_frame != phase.crystal_frame:
+        raise ValueError("orientation.crystal_frame must match phase.crystal_frame.")
+    if orientation.specimen_frame != geometry.specimen_frame:
+        raise ValueError("orientation.specimen_frame must match geometry.specimen_frame.")
+
+
+def _zone_mask(reciprocal_specimen: np.ndarray, zone_axis: ZoneAxis | None) -> np.ndarray:
+    """Which reflections lie in the zone (all of them without a zone axis)."""
+
+    if zone_axis is None:
+        return np.ones(reciprocal_specimen.shape[0], dtype=bool)
+    zone_dot = reciprocal_specimen @ zone_axis.unit_vector
+    zone_scale = np.maximum(1.0, np.linalg.norm(reciprocal_specimen, axis=1))
+    in_zone: np.ndarray = np.abs(zone_dot) <= _ZONE_AXIS_ORTHOGONALITY_ATOL * zone_scale
+    return in_zone
+
+
+def _detector_flags(
+    geometry: DiffractionGeometry,
+    coordinates_px: np.ndarray,
+    valid: np.ndarray,
+    acceptance_mask: DetectorAcceptanceMask | None,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Which spots land on the detector, and which of those the acceptance mask accepts."""
+
+    finite = np.all(np.isfinite(coordinates_px), axis=1)
+    on_detector = (
+        valid
+        & finite
+        & (coordinates_px[:, 0] >= 0.0)
+        & (coordinates_px[:, 0] <= geometry.detector_shape[1] - 1)
+        & (coordinates_px[:, 1] >= 0.0)
+        & (coordinates_px[:, 1] <= geometry.detector_shape[0] - 1)
+    )
+    if acceptance_mask is None:
+        return on_detector, on_detector
+    accepted = (
+        np.asarray(acceptance_mask.contains(geometry, coordinates_px), dtype=bool) & on_detector
+    )
+    return on_detector, accepted
+
+
+def _candidate_spots(
+    geometry: DiffractionGeometry,
+    phase: Phase,
+    miller_int_all: np.ndarray,
+    *,
+    orientation: Orientation | None,
+    zone_axis: ZoneAxis | None,
+    max_excitation_error_inv_angstrom: float,
+    intensity_model: str,
+    excitation_sigma_inv_angstrom: float,
+    foil_thickness_angstrom: float | None,
+    acceptance_mask: DetectorAcceptanceMask | None,
+) -> list[_CandidateSpot]:
+    """Every reflection in the zone and within the relrod cut-off, with where it lands.
+
+    Vectorised over all candidate reflections. Only zone-axis orthogonality and excitation
+    error remove reflections; on-detector / acceptance are stored fields, not filters. Geometry
+    is batched; the trivial per-reflection intensity and family key are kept in the survivor
+    assembly loop for an exact match with the scalar path.
+    """
+
+    incident = geometry.incident_wavevector_lab
+    incident_magnitude = float(np.linalg.norm(incident))
+    reciprocal_basis = phase.lattice.reciprocal_basis().matrix
+    reciprocal_crystal = miller_int_all.astype(np.float64) @ reciprocal_basis.T
+    if orientation is not None:
+        reciprocal_specimen = reciprocal_crystal @ orientation.rotation.as_matrix().T
+    else:
+        reciprocal_specimen = reciprocal_crystal
+    zone_ok = _zone_mask(reciprocal_specimen, zone_axis)
+    reciprocal_lab_all = geometry.specimen_vectors_to_lab(reciprocal_specimen)
+    outgoing_wavevectors = incident[None, :] + reciprocal_lab_all
+    excitation_all = np.linalg.norm(outgoing_wavevectors, axis=1) - incident_magnitude
+    excitation_ok = np.abs(excitation_all) <= max_excitation_error_inv_angstrom
+    survivors = np.flatnonzero(zone_ok & excitation_ok)
+    candidate_spots: list[_CandidateSpot] = []
+    if not survivors.size:
+        return candidate_spots
+    outgoing_directions = normalize_vectors(outgoing_wavevectors[survivors])
+    coordinates_px_all, valid_all = geometry.project_directions_to_detector_px(
+        outgoing_directions
+    )
+    basis = geometry.detector_basis_lab
+    two_theta_all = np.arccos(
+        np.clip(outgoing_directions @ geometry.beam_direction_lab, -1.0, 1.0)
+    )
+    azimuth_all = np.arctan2(
+        outgoing_directions @ basis[:, 1], outgoing_directions @ basis[:, 0]
+    )
+    on_detector_all, accepted_all = _detector_flags(
+        geometry, coordinates_px_all, valid_all, acceptance_mask
+    )
+    reciprocal_lab_survivors = reciprocal_lab_all[survivors]
+    for local, global_index in enumerate(survivors):
+        miller_triplet_int = miller_int_all[global_index]
+        excitation_error = float(excitation_all[global_index])
+        candidate_spots.append(
+            {
+                "miller_indices": miller_triplet_int,
+                "reciprocal_vector_lab": reciprocal_lab_survivors[local],
+                "outgoing_direction_lab": outgoing_directions[local],
+                "detector_coordinates_px": coordinates_px_all[local],
+                "excitation_error_inv_angstrom": excitation_error,
+                "intensity": _kinematic_intensity(
+                    reciprocal_lab_survivors[local],
+                    excitation_error,
+                    model=intensity_model,
+                    excitation_sigma_inv_angstrom=excitation_sigma_inv_angstrom,
+                    foil_thickness_angstrom=foil_thickness_angstrom,
+                ),
+                "two_theta_rad": float(two_theta_all[local]),
+                "azimuth_rad": float(azimuth_all[local]),
+                "on_detector": bool(on_detector_all[local]),
+                "accepted_by_mask": bool(accepted_all[local]),
+                "family_key": _reflection_family_key(miller_triplet_int, phase),
+            }
+        )
+    return candidate_spots
+
+
+def _family_members(candidate_spots: list[_CandidateSpot]) -> list[list[int]]:
+    """Spot indices grouped by symmetry-equivalent reflection, in order of first appearance."""
+
+    family_index_by_key: dict[tuple[float, ...], int] = {}
+    family_members: list[list[int]] = []
+    for index, spot in enumerate(candidate_spots):
+        family_key = spot["family_key"]
+        if family_key not in family_index_by_key:
+            family_index_by_key[family_key] = len(family_members)
+            family_members.append([])
+        family_members[family_index_by_key[family_key]].append(index)
+    return family_members
+
+
+def _reflection_families(
+    candidate_spots: list[_CandidateSpot], family_members: list[list[int]]
+) -> tuple[np.ndarray, list[ReflectionFamily], list[int]]:
+    """Each spot's family id, the families, and each family's representative spot.
+
+    The representative is the strongest member, then the one nearest the Ewald sphere, then the
+    one with the smallest indices.
+    """
+
+    family_id_by_index = np.full(len(candidate_spots), -1, dtype=np.int64)
+    reflection_families: list[ReflectionFamily] = []
+    representative_indices: list[int] = []
+    for family_id, spot_indices in enumerate(family_members):
+        member_rows = [candidate_spots[index] for index in spot_indices]
+        for index in spot_indices:
+            family_id_by_index[index] = family_id
+        representative_index = max(
+            spot_indices,
+            key=lambda idx: (
+                float(candidate_spots[idx]["intensity"]),
+                -abs(float(candidate_spots[idx]["excitation_error_inv_angstrom"])),
+                -float(np.linalg.norm(candidate_spots[idx]["miller_indices"])),
+            ),
+        )
+        representative_indices.append(representative_index)
+        reflection_families.append(
+            ReflectionFamily(
+                representative_miller_indices=candidate_spots[representative_index][
+                    "miller_indices"
+                ],
+                member_miller_indices=np.stack(
+                    [row["miller_indices"] for row in member_rows],
+                    axis=0,
+                ),
+                representative_spot_index=representative_index,
+                spot_indices=np.array(spot_indices, dtype=np.int64),
+                multiplicity=len(spot_indices),
+                total_intensity=sum(float(row["intensity"]) for row in member_rows),
+            )
+        )
+    return family_id_by_index, reflection_families, representative_indices
+
+
+def _one_spot_families(families: list[ReflectionFamily]) -> list[ReflectionFamily]:
+    """The families re-indexed for a pattern that keeps one spot, the representative, each."""
+
+    return [
+        ReflectionFamily(
+            representative_miller_indices=family.representative_miller_indices,
+            member_miller_indices=family.member_miller_indices,
+            representative_spot_index=family_id,
+            spot_indices=np.array([family_id], dtype=np.int64),
+            multiplicity=family.multiplicity,
+            total_intensity=family.total_intensity,
+        )
+        for family_id, family in enumerate(families)
+    ]
+
+
 @dataclass(frozen=True, slots=True)
 class KinematicSimulation:
     """A simulated kinematic diffraction pattern with its full context.
@@ -525,149 +746,35 @@ class KinematicSimulation:
         """
 
         miller_array = as_float_array(miller_indices, shape=(None, 3))
-        if max_excitation_error_inv_angstrom < 0.0:
-            raise ValueError("max_excitation_error_inv_angstrom must be non-negative.")
-        if excitation_sigma_inv_angstrom <= 0.0:
-            raise ValueError("excitation_sigma_inv_angstrom must be strictly positive.")
-        if foil_thickness_angstrom is not None and (
-            not np.isfinite(foil_thickness_angstrom) or foil_thickness_angstrom <= 0.0
-        ):
-            raise ValueError(
-                "foil_thickness_angstrom must be finite and strictly positive when set."
-            )
+        _require_simulation_settings(
+            max_excitation_error_inv_angstrom,
+            excitation_sigma_inv_angstrom,
+            foil_thickness_angstrom,
+        )
         rounded_miller = np.rint(miller_array)
         if not np.allclose(miller_array, rounded_miller, atol=1e-12):
             raise ValueError("miller_indices must contain integer-valued triplets.")
         if orientation is not None:
-            if orientation.phase is not None and orientation.phase != phase:
-                raise ValueError("orientation.phase must match phase when specified.")
-            if orientation.crystal_frame != phase.crystal_frame:
-                raise ValueError("orientation.crystal_frame must match phase.crystal_frame.")
-            if orientation.specimen_frame != geometry.specimen_frame:
-                raise ValueError("orientation.specimen_frame must match geometry.specimen_frame.")
+            _require_orientation_matches(orientation, phase, geometry)
         if zone_axis is not None and zone_axis.phase != phase:
             raise ValueError("zone_axis.phase must match phase.")
 
-        incident = geometry.incident_wavevector_lab
-        incident_magnitude = float(np.linalg.norm(incident))
-        zone_axis_vector = zone_axis.unit_vector if zone_axis is not None else None
-        # Vectorised over all candidate reflections. Only zone-axis
-        # orthogonality and excitation error remove reflections; on-detector /
-        # acceptance are stored fields, not filters. Geometry is batched; the
-        # trivial per-reflection intensity and family key are kept in the
-        # survivor assembly loop for an exact match with the scalar path.
-        candidate_spots: list[_CandidateSpot] = []
-        miller_int_all = np.rint(miller_array).astype(np.int64)
-        reciprocal_basis = phase.lattice.reciprocal_basis().matrix
-        reciprocal_crystal = miller_int_all.astype(np.float64) @ reciprocal_basis.T
-        if orientation is not None:
-            reciprocal_specimen = reciprocal_crystal @ orientation.rotation.as_matrix().T
-        else:
-            reciprocal_specimen = reciprocal_crystal
-        if zone_axis_vector is not None:
-            zone_dot = reciprocal_specimen @ zone_axis_vector
-            zone_scale = np.maximum(1.0, np.linalg.norm(reciprocal_specimen, axis=1))
-            zone_ok = np.abs(zone_dot) <= _ZONE_AXIS_ORTHOGONALITY_ATOL * zone_scale
-        else:
-            zone_ok = np.ones(miller_int_all.shape[0], dtype=bool)
-        reciprocal_lab_all = geometry.specimen_vectors_to_lab(reciprocal_specimen)
-        outgoing_wavevectors = incident[None, :] + reciprocal_lab_all
-        excitation_all = np.linalg.norm(outgoing_wavevectors, axis=1) - incident_magnitude
-        excitation_ok = np.abs(excitation_all) <= max_excitation_error_inv_angstrom
-        survivors = np.flatnonzero(zone_ok & excitation_ok)
-        if survivors.size:
-            outgoing_directions = normalize_vectors(outgoing_wavevectors[survivors])
-            coordinates_px_all, valid_all = geometry.project_directions_to_detector_px(
-                outgoing_directions
-            )
-            basis = geometry.detector_basis_lab
-            two_theta_all = np.arccos(
-                np.clip(outgoing_directions @ geometry.beam_direction_lab, -1.0, 1.0)
-            )
-            azimuth_all = np.arctan2(
-                outgoing_directions @ basis[:, 1], outgoing_directions @ basis[:, 0]
-            )
-            finite_all = np.all(np.isfinite(coordinates_px_all), axis=1)
-            on_detector_all = (
-                valid_all
-                & finite_all
-                & (coordinates_px_all[:, 0] >= 0.0)
-                & (coordinates_px_all[:, 0] <= geometry.detector_shape[1] - 1)
-                & (coordinates_px_all[:, 1] >= 0.0)
-                & (coordinates_px_all[:, 1] <= geometry.detector_shape[0] - 1)
-            )
-            if acceptance_mask is None:
-                accepted_all = on_detector_all
-            else:
-                accepted_all = (
-                    np.asarray(acceptance_mask.contains(geometry, coordinates_px_all), dtype=bool)
-                    & on_detector_all
-                )
-            reciprocal_lab_survivors = reciprocal_lab_all[survivors]
-            for local, global_index in enumerate(survivors):
-                miller_triplet_int = miller_int_all[global_index]
-                excitation_error = float(excitation_all[global_index])
-                candidate_spots.append(
-                    {
-                        "miller_indices": miller_triplet_int,
-                        "reciprocal_vector_lab": reciprocal_lab_survivors[local],
-                        "outgoing_direction_lab": outgoing_directions[local],
-                        "detector_coordinates_px": coordinates_px_all[local],
-                        "excitation_error_inv_angstrom": excitation_error,
-                        "intensity": _kinematic_intensity(
-                            reciprocal_lab_survivors[local],
-                            excitation_error,
-                            model=intensity_model,
-                            excitation_sigma_inv_angstrom=excitation_sigma_inv_angstrom,
-                            foil_thickness_angstrom=foil_thickness_angstrom,
-                        ),
-                        "two_theta_rad": float(two_theta_all[local]),
-                        "azimuth_rad": float(azimuth_all[local]),
-                        "on_detector": bool(on_detector_all[local]),
-                        "accepted_by_mask": bool(accepted_all[local]),
-                        "family_key": _reflection_family_key(miller_triplet_int, phase),
-                    }
-                )
-        family_index_by_key: dict[tuple[float, ...], int] = {}
-        family_members: list[list[int]] = []
-        for index, spot in enumerate(candidate_spots):
-            family_key = spot["family_key"]
-            if family_key not in family_index_by_key:
-                family_index_by_key[family_key] = len(family_members)
-                family_members.append([])
-            family_members[family_index_by_key[family_key]].append(index)
-
-        family_id_by_index = np.full(len(candidate_spots), -1, dtype=np.int64)
-        reflection_families: list[ReflectionFamily] = []
-        representative_indices: list[int] = []
-        for family_id, spot_indices in enumerate(family_members):
-            member_rows = [candidate_spots[index] for index in spot_indices]
-            for index in spot_indices:
-                family_id_by_index[index] = family_id
-            representative_index = max(
-                spot_indices,
-                key=lambda idx: (
-                    float(candidate_spots[idx]["intensity"]),
-                    -abs(float(candidate_spots[idx]["excitation_error_inv_angstrom"])),
-                    -float(np.linalg.norm(candidate_spots[idx]["miller_indices"])),
-                ),
-            )
-            representative_indices.append(representative_index)
-            reflection_families.append(
-                ReflectionFamily(
-                    representative_miller_indices=candidate_spots[representative_index][
-                        "miller_indices"
-                    ],
-                    member_miller_indices=np.stack(
-                        [row["miller_indices"] for row in member_rows],
-                        axis=0,
-                    ),
-                    representative_spot_index=representative_index,
-                    spot_indices=np.array(spot_indices, dtype=np.int64),
-                    multiplicity=len(spot_indices),
-                    total_intensity=sum(float(row["intensity"]) for row in member_rows),
-                )
-            )
+        candidate_spots = _candidate_spots(
+            geometry,
+            phase,
+            np.rint(miller_array).astype(np.int64),
+            orientation=orientation,
+            zone_axis=zone_axis,
+            max_excitation_error_inv_angstrom=max_excitation_error_inv_angstrom,
+            intensity_model=intensity_model,
+            excitation_sigma_inv_angstrom=excitation_sigma_inv_angstrom,
+            foil_thickness_angstrom=foil_thickness_angstrom,
+            acceptance_mask=acceptance_mask,
+        )
+        family_members = _family_members(candidate_spots)
+        family_id_by_index, reflection_families, representative_indices = _reflection_families(
+            candidate_spots, family_members
+        )
         instantiated_spots = [
             KinematicSpot(
                 miller_indices=spot["miller_indices"],
@@ -689,17 +796,7 @@ class KinematicSimulation:
             spots = tuple(
                 spot for index, spot in enumerate(instantiated_spots) if index in selected
             )
-            reflection_families = [
-                ReflectionFamily(
-                    representative_miller_indices=family.representative_miller_indices,
-                    member_miller_indices=family.member_miller_indices,
-                    representative_spot_index=family_id,
-                    spot_indices=np.array([family_id], dtype=np.int64),
-                    multiplicity=family.multiplicity,
-                    total_intensity=family.total_intensity,
-                )
-                for family_id, family in enumerate(reflection_families)
-            ]
+            reflection_families = _one_spot_families(reflection_families)
         else:
             spots = tuple(instantiated_spots)
         return cls(

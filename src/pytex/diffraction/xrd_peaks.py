@@ -972,29 +972,12 @@ def detect_peaks(
     if max_peaks < 1:
         raise ValueError("detect_peaks requires max_peaks >= 1.")
 
-    axis = np.asarray(measured.two_theta_deg, dtype=np.float64)
-    intensity = np.asarray(measured.intensity, dtype=np.float64)
-
-    if subtract_background:
-        background = estimate_background(
-            measured, method="snip", half_window_deg=background_half_window_deg
-        )
-        intensity = np.maximum(intensity - background.background, 0.0)
-
-    if two_theta_range_deg is not None:
-        low, high = float(two_theta_range_deg[0]), float(two_theta_range_deg[1])
-        if not low < high:
-            raise ValueError("two_theta_range_deg must be an increasing (low, high) pair.")
-        window = (axis >= low) & (axis <= high)
-        axis = axis[window]
-        intensity = intensity[window]
-
-    if axis.size < 16:
-        raise ValueError(
-            "detect_peaks needs at least sixteen points inside the analysed window; the scan or "
-            "the requested range is too short to filter."
-        )
-
+    axis, intensity = _detection_window(
+        measured,
+        subtract_background=subtract_background,
+        background_half_window_deg=background_half_window_deg,
+        two_theta_range_deg=two_theta_range_deg,
+    )
     step_deg = float(np.median(np.diff(axis)))
     widths_deg = _expected_fwhm_deg(
         axis, instrument=instrument, expected_fwhm_deg=expected_fwhm_deg
@@ -1008,26 +991,7 @@ def detect_peaks(
         _anscombe(intensity) if measured.intensity_unit == "counts" else intensity.copy()
     )
     transformed = transformed - float(np.median(transformed))
-
-    scale_grid = np.unique(
-        np.geomspace(float(sigma_points.min()), float(sigma_points.max()) * 1.0 + 1e-9, num=8)
-    )
-    responses = np.empty((scale_grid.size, axis.size), dtype=np.float64)
-    for row, scale in enumerate(scale_grid):
-        kernel = _ricker_kernel(float(scale))
-        responses[row] = np.convolve(transformed, kernel, mode="same")
-
-    if scale_grid.size == 1:
-        response = responses[0]
-    else:
-        # Interpolate the scale axis at each point's own expected scale.
-        upper = np.searchsorted(scale_grid, sigma_points, side="left")
-        upper = np.clip(upper, 1, scale_grid.size - 1)
-        lower = upper - 1
-        span = scale_grid[upper] - scale_grid[lower]
-        blend = np.where(span > 0.0, (sigma_points - scale_grid[lower]) / span, 0.0)
-        columns = np.arange(axis.size)
-        response = (1.0 - blend) * responses[lower, columns] + blend * responses[upper, columns]
+    response = _matched_filter_response(transformed, sigma_points)
 
     noise = 1.4826 * float(np.median(np.abs(response - np.median(response))))
     if noise <= 0.0:
@@ -1058,30 +1022,121 @@ def detect_peaks(
         and spec.kalpha2_wavelength_angstrom is not None
     ):
         wavelength_ratio = float(spec.kalpha2_wavelength_angstrom / spec.wavelength_angstrom)
+    return _thinned_peaks(
+        positions,
+        strengths,
+        widths_deg[candidates],
+        wavelength_ratio=wavelength_ratio,
+        max_peaks=max_peaks,
+    )
 
-    # Thin by strength: a strong peak suppresses weaker maxima within one FWHM,
-    # and, for doublet radiation, also the angle its own K-alpha2 line occupies.
+
+def _detection_window(
+    measured: MeasuredPowderPattern,
+    *,
+    subtract_background: bool,
+    background_half_window_deg: float,
+    two_theta_range_deg: tuple[float, float] | None,
+) -> tuple[np.ndarray, np.ndarray]:
+    """The analysed angles and intensities: background removed, restricted to the range."""
+
+    axis = np.asarray(measured.two_theta_deg, dtype=np.float64)
+    intensity = np.asarray(measured.intensity, dtype=np.float64)
+
+    if subtract_background:
+        background = estimate_background(
+            measured, method="snip", half_window_deg=background_half_window_deg
+        )
+        intensity = np.maximum(intensity - background.background, 0.0)
+
+    if two_theta_range_deg is not None:
+        low, high = float(two_theta_range_deg[0]), float(two_theta_range_deg[1])
+        if not low < high:
+            raise ValueError("two_theta_range_deg must be an increasing (low, high) pair.")
+        window = (axis >= low) & (axis <= high)
+        axis = axis[window]
+        intensity = intensity[window]
+
+    if axis.size < 16:
+        raise ValueError(
+            "detect_peaks needs at least sixteen points inside the analysed window; the scan or "
+            "the requested range is too short to filter."
+        )
+    return axis, intensity
+
+
+def _matched_filter_response(transformed: np.ndarray, sigma_points: np.ndarray) -> np.ndarray:
+    """The Ricker-filtered profile, each point filtered at its own expected scale.
+
+    The filter runs at eight scales spanning ``sigma_points`` and the scale axis is
+    interpolated at each point's own scale.
+    """
+
+    scale_grid = np.unique(
+        np.geomspace(float(sigma_points.min()), float(sigma_points.max()) * 1.0 + 1e-9, num=8)
+    )
+    responses = np.empty((scale_grid.size, transformed.size), dtype=np.float64)
+    for row, scale in enumerate(scale_grid):
+        kernel = _ricker_kernel(float(scale))
+        responses[row] = np.convolve(transformed, kernel, mode="same")
+
+    if scale_grid.size == 1:
+        single: np.ndarray = responses[0]
+        return single
+    upper = np.searchsorted(scale_grid, sigma_points, side="left")
+    upper = np.clip(upper, 1, scale_grid.size - 1)
+    lower = upper - 1
+    span = scale_grid[upper] - scale_grid[lower]
+    blend = np.where(span > 0.0, (sigma_points - scale_grid[lower]) / span, 0.0)
+    columns = np.arange(transformed.size)
+    blended: np.ndarray = (1.0 - blend) * responses[lower, columns] + blend * responses[
+        upper, columns
+    ]
+    return blended
+
+
+def _thinned_peaks(
+    positions: np.ndarray,
+    strengths: np.ndarray,
+    separations: np.ndarray,
+    *,
+    wavelength_ratio: float | None,
+    max_peaks: int,
+) -> tuple[float, ...]:
+    """The strongest maxima, each suppressing weaker ones nearby; sorted by angle.
+
+    A strong peak suppresses weaker maxima within one FWHM (``separations``), and, for doublet
+    radiation (``wavelength_ratio``), also the angle its own K-alpha2 line occupies.
+    """
+
     order = np.argsort(strengths)[::-1]
     kept: list[float] = []
     forbidden: list[tuple[float, float]] = []
     for index in order:
         position = float(positions[index])
-        separation = float(widths_deg[candidates[index]])
+        separation = float(separations[index])
         if any(abs(position - previous) < separation for previous in kept):
             continue
         if any(abs(position - centre) < tolerance for centre, tolerance in forbidden):
             continue
         kept.append(position)
-        if wavelength_ratio is not None:
-            try:
-                partner = _kalpha2_position_deg(position, wavelength_ratio)
-            except ValueError:
-                partner = None
-            if partner is not None:
-                forbidden.append((partner, separation))
+        partner = _kalpha2_partner_or_none(position, wavelength_ratio)
+        if partner is not None:
+            forbidden.append((partner, separation))
         if len(kept) >= max_peaks:
             break
     return tuple(sorted(kept))
+
+
+def _kalpha2_partner_or_none(position: float, wavelength_ratio: float | None) -> float | None:
+    """Where the K-alpha2 line of a peak at ``position`` lies; None without one."""
+
+    if wavelength_ratio is None:
+        return None
+    try:
+        return _kalpha2_position_deg(position, wavelength_ratio)
+    except ValueError:
+        return None
 
 
 # ---------------------------------------------------------------------------

@@ -651,6 +651,287 @@ def _pseudo_voigt(axis: np.ndarray, centre: float, fwhm: float, eta: float) -> n
     return np.asarray(eta * lorentzian + (1.0 - eta) * gaussian, dtype=np.float64)
 
 
+def _rietveld_refine_set(
+    refine: Sequence[str],
+    preferred_orientation_plane: tuple[int, int, int] | None,
+    background_degree: int,
+) -> set[str]:
+    """The parameters to vary, the scale always among them, once the request is checked."""
+
+    unknown = tuple(name for name in refine if name not in REFINABLE_PARAMETERS)
+    if unknown:
+        raise ValueError(
+            f"Unknown refinement parameters {unknown}. Refinable: {REFINABLE_PARAMETERS}."
+        )
+    refine_set = set(refine) | {"scale"}
+    if "march_coefficient" in refine_set and preferred_orientation_plane is None:
+        raise ValueError(
+            "Refining march_coefficient needs preferred_orientation_plane: a texture strength "
+            "about an unstated axis has no meaning."
+        )
+    if background_degree < 0:
+        raise ValueError("background_degree must be non-negative.")
+    return refine_set
+
+
+def _rietveld_window(
+    measured: MeasuredPowderPattern, two_theta_range_deg: tuple[float, float] | None
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """The fitted window: its mask on the measurement, its angles and its intensities."""
+
+    axis_full = measured.two_theta_deg
+    if two_theta_range_deg is None:
+        mask = np.ones_like(axis_full, dtype=bool)
+    else:
+        lower, upper = (float(value) for value in two_theta_range_deg)
+        if lower >= upper:
+            raise ValueError("two_theta_range_deg must satisfy min < max.")
+        mask = (axis_full >= lower) & (axis_full <= upper)
+    axis = axis_full[mask]
+    observed = measured.intensity[mask]
+    if axis.size < 10:
+        raise ValueError("A refinement needs at least ten measured points in the fitted window.")
+    return mask, axis, observed
+
+
+def _rietveld_reflections(
+    phase: Phase,
+    radiation: RadiationSpec,
+    axis: np.ndarray,
+    *,
+    max_index: int,
+    intensity_model: Literal["xray_atomic_number", "xray_tabulated", "unit"],
+) -> tuple[PowderReflection, ...]:
+    """The reflections of the model, enumerated once over a padded window.
+
+    The cell may dilate by up to the lattice_scale bound, and a reflection that enters or
+    leaves the model mid-refinement makes the residual discontinuous and the optimizer's
+    derivative estimates wrong.
+    """
+
+    padding = 3.0
+    enumeration_range = (
+        max(0.0, float(axis[0]) - padding),
+        min(180.0, float(axis[-1]) + padding),
+    )
+    families = generate_powder_reflections(
+        phase,
+        radiation=radiation,
+        two_theta_range_deg=enumeration_range,
+        max_index=max_index,
+        intensity_model=intensity_model,
+    )
+    if not families:
+        raise ValueError(
+            f"No reflection of {phase.name} falls between {enumeration_range[0]:.2f} and "
+            f"{enumeration_range[1]:.2f} degrees 2*theta at this wavelength. The phase and the "
+            "measurement do not correspond; refining would fit background to noise."
+        )
+    return families
+
+
+def _starting_scale(
+    model: _ForwardModel, starting: dict[str, float], observed: np.ndarray
+) -> float:
+    """The scale that matches the starting model's tallest point to the data's.
+
+    The starting scale is set from the data rather than left at one, because a trust-region
+    step sized for a scale of 1 is meaningless when the true scale is 10^4 counts, and the
+    refinement would spend its budget crawling towards the right order of magnitude.
+    """
+
+    trial = model.profile(starting, np.zeros(0))
+    trial_peak = float(np.max(trial))
+    if trial_peak <= 0.0:
+        raise ValueError(
+            "The starting model calculates no intensity in the fitted window; check the phase's "
+            "atomic basis and the radiation."
+        )
+    return float(np.max(observed)) / trial_peak
+
+
+@dataclass
+class _RietveldObjective:
+    """The weighted residual the refinement minimizes, over the varied parameters.
+
+    The vector holds the varied parameters in ``REFINABLE_PARAMETERS`` order, then the
+    background coefficients when they are refined. ``counted_residual`` also reports
+    progress. What a refinement can honestly report: the number of iterations a trust-region
+    solve will need is not known before it converges, so there is no fraction of "the
+    refinement" to measure. What is measurable is how much of the evaluation budget has been
+    spent, and that is what is reported: the bar is an upper bound that completes early when
+    the fit converges, and the stage text says so rather than letting it read as a fraction of
+    the work.
+    """
+
+    model: _ForwardModel
+    observed: np.ndarray
+    root_weight: np.ndarray
+    starting: dict[str, float]
+    varied: list[str]
+    background_start: np.ndarray
+    refine_background: bool
+    max_function_evaluations: int
+    evaluations: int = 0
+
+    def unpack(self, vector: np.ndarray) -> tuple[dict[str, float], np.ndarray]:
+        """The full parameter set and the background coefficients a vector stands for."""
+
+        values = dict(self.starting)
+        for index, name in enumerate(self.varied):
+            values[name] = float(vector[index])
+        coefficients = (
+            vector[len(self.varied) :] if self.refine_background else self.background_start
+        )
+        return values, np.asarray(coefficients, dtype=np.float64)
+
+    def residual(self, vector: np.ndarray) -> np.ndarray:
+        """Root-weight times observed minus calculated, at every point of the window."""
+
+        values, coefficients = self.unpack(vector)
+        calculated = self.model.profile(values, coefficients)
+        return np.asarray(self.root_weight * (self.observed - calculated), dtype=np.float64)
+
+    def counted_residual(self, vector: np.ndarray) -> np.ndarray:
+        """:meth:`residual`, reporting the share of the evaluation budget spent."""
+
+        self.evaluations += 1
+        report(
+            min(self.evaluations / max(int(self.max_function_evaluations), 1), 1.0),
+            stage=(
+                f"Refining: evaluation {self.evaluations} of at most "
+                f"{int(self.max_function_evaluations)}"
+            ),
+        )
+        return self.residual(vector)
+
+    def start_and_bounds(self) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """The starting vector and its lower and upper bounds."""
+
+        background = self.background_start
+        refined = self.refine_background
+        initial_vector = np.concatenate(
+            (
+                np.array([self.starting[name] for name in self.varied], dtype=np.float64),
+                background if refined else np.zeros(0),
+            )
+        )
+        lower_bounds = np.concatenate(
+            (
+                np.array([_PARAMETER_BOUNDS[name][0] for name in self.varied], dtype=np.float64),
+                np.full(background.size, -np.inf) if refined else np.zeros(0),
+            )
+        )
+        upper_bounds = np.concatenate(
+            (
+                np.array([_PARAMETER_BOUNDS[name][1] for name in self.varied], dtype=np.float64),
+                np.full(background.size, np.inf) if refined else np.zeros(0),
+            )
+        )
+        return initial_vector, lower_bounds, upper_bounds
+
+
+def _profile_agreement(
+    observed: np.ndarray, residual_profile: np.ndarray, weights: np.ndarray, parameter_count: int
+) -> tuple[float, float, float, float, int]:
+    """R_p, R_wp, R_exp, the goodness of fit R_wp / R_exp, and the degrees of freedom."""
+
+    denominator = float(np.sum(observed))
+    rp = float(np.sum(np.abs(residual_profile)) / denominator) if denominator > 0.0 else np.inf
+    weighted_denominator = float(np.sum(weights * np.square(observed)))
+    rwp = float(np.sqrt(np.sum(weights * np.square(residual_profile)) / weighted_denominator))
+    degrees_of_freedom = max(observed.size - parameter_count, 1)
+    rexp = float(np.sqrt(degrees_of_freedom / weighted_denominator))
+    goodness = rwp / rexp if rexp > 0.0 else np.inf
+    return rp, rwp, rexp, goodness, degrees_of_freedom
+
+
+def _bragg_r_factor(
+    scaled_matrix: np.ndarray, observed: np.ndarray, background: np.ndarray
+) -> float:
+    """R_Bragg, with the observed intensity partitioned between the reflections.
+
+    Rietveld intensity partitioning: the observed intensity at each point is shared between
+    reflections in proportion to their calculated contribution there. It is a model-dependent
+    quantity by construction, which is why R_Bragg is quoted alongside R_wp rather than instead
+    of it.
+    """
+
+    total = scaled_matrix.sum(axis=0)
+    share = np.divide(scaled_matrix, total, out=np.zeros_like(scaled_matrix), where=total > 0.0)
+    observed_bragg = share @ np.clip(observed - background, 0.0, None)
+    calculated_bragg = scaled_matrix.sum(axis=1)
+    bragg_denominator = float(np.sum(observed_bragg))
+    return (
+        float(np.sum(np.abs(observed_bragg - calculated_bragg)) / bragg_denominator)
+        if bragg_denominator > 0.0
+        else 0.0
+    )
+
+
+def _refined_parameters(
+    values: dict[str, float],
+    starting: dict[str, float],
+    uncertainties: np.ndarray,
+    *,
+    refine_set: set[str],
+    varied: list[str],
+    preferred_orientation_plane: tuple[int, int, int] | None,
+) -> list[RefinedParameter]:
+    """Every model parameter, refined or held; the March coefficient only with a plane."""
+
+    parameters: list[RefinedParameter] = []
+    for name in REFINABLE_PARAMETERS:
+        if name == "march_coefficient" and preferred_orientation_plane is None:
+            continue
+        is_refined = name in refine_set
+        index = varied.index(name) if is_refined else None
+        parameters.append(
+            RefinedParameter(
+                name=name,
+                value=values[name],
+                initial_value=starting[name] if name != "scale" else starting["scale"],
+                standard_uncertainty=(None if index is None else float(uncertainties[index])),
+                refined=is_refined,
+                units=_PARAMETER_UNITS[name],
+                description=_PARAMETER_DESCRIPTIONS[name],
+            )
+        )
+    return parameters
+
+
+def _background_parameters(
+    coefficients: np.ndarray,
+    background_start: np.ndarray,
+    uncertainties: np.ndarray,
+    *,
+    names: tuple[str, ...],
+    first_index: int,
+    refine_background: bool,
+) -> list[RefinedParameter]:
+    """The Chebyshev background coefficients, as refined parameters or held ones."""
+
+    parameters: list[RefinedParameter] = []
+    for offset, name in enumerate(names):
+        varied_index = first_index + offset if refine_background else None
+        parameters.append(
+            RefinedParameter(
+                name=name,
+                value=float(coefficients[offset]),
+                initial_value=float(background_start[offset]),
+                standard_uncertainty=(
+                    None if varied_index is None else float(uncertainties[varied_index])
+                ),
+                refined=refine_background,
+                units="intensity" if offset == 0 else "",
+                description=(
+                    f"Chebyshev background coefficient of order {offset} on the fitted window."
+                ),
+            )
+        )
+    return parameters
+
+
 def refine_rietveld(
     measured: MeasuredPowderPattern,
     phase: Phase,
@@ -760,57 +1041,13 @@ def refine_rietveld(
         background estimate, for inspection rather than for refinement.
     """
 
-    unknown = tuple(name for name in refine if name not in REFINABLE_PARAMETERS)
-    if unknown:
-        raise ValueError(
-            f"Unknown refinement parameters {unknown}. Refinable: {REFINABLE_PARAMETERS}."
-        )
-    refine_set = set(refine) | {"scale"}
-    if "march_coefficient" in refine_set and preferred_orientation_plane is None:
-        raise ValueError(
-            "Refining march_coefficient needs preferred_orientation_plane: a texture strength "
-            "about an unstated axis has no meaning."
-        )
-    if background_degree < 0:
-        raise ValueError("background_degree must be non-negative.")
+    refine_set = _rietveld_refine_set(refine, preferred_orientation_plane, background_degree)
     radiation_spec = radiation or measured.radiation or RadiationSpec.cu_ka()
     resolution = instrument or InstrumentBroadening.ideal(0.1)
-
-    axis_full = measured.two_theta_deg
-    if two_theta_range_deg is None:
-        mask = np.ones_like(axis_full, dtype=bool)
-    else:
-        lower, upper = (float(value) for value in two_theta_range_deg)
-        if lower >= upper:
-            raise ValueError("two_theta_range_deg must satisfy min < max.")
-        mask = (axis_full >= lower) & (axis_full <= upper)
-    axis = axis_full[mask]
-    observed = measured.intensity[mask]
-    if axis.size < 10:
-        raise ValueError("A refinement needs at least ten measured points in the fitted window.")
-
-    # Enumerate once, over a padded window: the cell may dilate by up to the
-    # lattice_scale bound, and a reflection that enters or leaves the model
-    # mid-refinement makes the residual discontinuous and the optimizer's
-    # derivative estimates wrong.
-    padding = 3.0
-    enumeration_range = (
-        max(0.0, float(axis[0]) - padding),
-        min(180.0, float(axis[-1]) + padding),
+    mask, axis, observed = _rietveld_window(measured, two_theta_range_deg)
+    families = _rietveld_reflections(
+        phase, radiation_spec, axis, max_index=max_index, intensity_model=intensity_model
     )
-    families = generate_powder_reflections(
-        phase,
-        radiation=radiation_spec,
-        two_theta_range_deg=enumeration_range,
-        max_index=max_index,
-        intensity_model=intensity_model,
-    )
-    if not families:
-        raise ValueError(
-            f"No reflection of {phase.name} falls between {enumeration_range[0]:.2f} and "
-            f"{enumeration_range[1]:.2f} degrees 2*theta at this wavelength. The phase and the "
-            "measurement do not correspond; refining would fit background to noise."
-        )
     hkls = np.array([reflection.miller_indices for reflection in families], dtype=np.int64)
     multiplicities = np.array(
         [reflection.multiplicity for reflection in families], dtype=np.float64
@@ -839,18 +1076,7 @@ def refine_rietveld(
         "b_iso_overall": float(b_iso_overall),
         "march_coefficient": float(march_coefficient),
     }
-    # The starting scale is set from the data rather than left at one, because a
-    # trust-region step sized for a scale of 1 is meaningless when the true
-    # scale is 10^4 counts, and the refinement would spend its budget crawling
-    # towards the right order of magnitude.
-    trial = model.profile(starting, np.zeros(0))
-    trial_peak = float(np.max(trial))
-    if trial_peak <= 0.0:
-        raise ValueError(
-            "The starting model calculates no intensity in the fitted window; check the phase's "
-            "atomic basis and the radiation."
-        )
-    starting["scale"] = float(np.max(observed)) / trial_peak
+    starting["scale"] = _starting_scale(model, starting, observed)
 
     background_names = tuple(f"background_{index}" for index in range(background_degree + 1))
     background_start = np.zeros(background_degree + 1)
@@ -873,37 +1099,17 @@ def refine_rietveld(
     varied = [name for name in REFINABLE_PARAMETERS if name in refine_set]
     weights, weight_model = _weights(measured, mask)
     root_weight = np.sqrt(weights)
-
-    def unpack(vector: np.ndarray) -> tuple[dict[str, float], np.ndarray]:
-        values = dict(starting)
-        for index, name in enumerate(varied):
-            values[name] = float(vector[index])
-        coefficients = vector[len(varied) :] if refine_background else background_start
-        return values, np.asarray(coefficients, dtype=np.float64)
-
-    def residual(vector: np.ndarray) -> np.ndarray:
-        values, coefficients = unpack(vector)
-        calculated = model.profile(values, coefficients)
-        return np.asarray(root_weight * (observed - calculated), dtype=np.float64)
-
-    initial_vector = np.concatenate(
-        (
-            np.array([starting[name] for name in varied], dtype=np.float64),
-            background_start if refine_background else np.zeros(0),
-        )
+    objective = _RietveldObjective(
+        model=model,
+        observed=observed,
+        root_weight=root_weight,
+        starting=starting,
+        varied=varied,
+        background_start=background_start,
+        refine_background=refine_background,
+        max_function_evaluations=max_function_evaluations,
     )
-    lower_bounds = np.concatenate(
-        (
-            np.array([_PARAMETER_BOUNDS[name][0] for name in varied], dtype=np.float64),
-            np.full(background_start.size, -np.inf) if refine_background else np.zeros(0),
-        )
-    )
-    upper_bounds = np.concatenate(
-        (
-            np.array([_PARAMETER_BOUNDS[name][1] for name in varied], dtype=np.float64),
-            np.full(background_start.size, np.inf) if refine_background else np.zeros(0),
-        )
-    )
+    initial_vector, lower_bounds, upper_bounds = objective.start_and_bounds()
     parameter_count = int(initial_vector.size)
     if axis.size <= parameter_count:
         raise ValueError(
@@ -911,64 +1117,24 @@ def refine_rietveld(
             "parameters. Widen the window or refine fewer parameters."
         )
 
-    # What a refinement can honestly report. The number of iterations a
-    # trust-region solve will need is not known before it converges, so there is
-    # no fraction of "the refinement" to measure. What is measurable is how much
-    # of the evaluation budget has been spent, and that is what is reported: the
-    # bar is an upper bound that completes early when the fit converges, and the
-    # stage text says so rather than letting it read as a fraction of the work.
-    evaluations = 0
-
-    def counted_residual(vector: np.ndarray) -> np.ndarray:
-        nonlocal evaluations
-        evaluations += 1
-        report(
-            min(evaluations / max(int(max_function_evaluations), 1), 1.0),
-            stage=(
-                f"Refining: evaluation {evaluations} of at most "
-                f"{int(max_function_evaluations)}"
-            ),
-        )
-        return residual(vector)
-
     solution = least_squares(
-        counted_residual,
+        objective.counted_residual,
         initial_vector,
         bounds=(lower_bounds, upper_bounds),
         max_nfev=max_function_evaluations,
         xtol=1e-12,
         ftol=1e-12,
     )
-    values, coefficients = unpack(solution.x)
+    values, coefficients = objective.unpack(solution.x)
     matrix, centres, integrated = model.peak_matrix(values)
     background = model.background(coefficients)
     calculated = values["scale"] * matrix.sum(axis=0) + background
     residual_profile = observed - calculated
 
-    denominator = float(np.sum(observed))
-    rp = float(np.sum(np.abs(residual_profile)) / denominator) if denominator > 0.0 else np.inf
-    weighted_denominator = float(np.sum(weights * np.square(observed)))
-    rwp = float(np.sqrt(np.sum(weights * np.square(residual_profile)) / weighted_denominator))
-    degrees_of_freedom = max(axis.size - parameter_count, 1)
-    rexp = float(np.sqrt(degrees_of_freedom / weighted_denominator))
-    goodness = rwp / rexp if rexp > 0.0 else np.inf
-
-    # Rietveld intensity partitioning: the observed intensity at each point is
-    # shared between reflections in proportion to their calculated contribution
-    # there. It is a model-dependent quantity by construction, which is why
-    # R_Bragg is quoted alongside R_wp rather than instead of it.
-    scaled_matrix = values["scale"] * matrix
-    total = scaled_matrix.sum(axis=0)
-    share = np.divide(scaled_matrix, total, out=np.zeros_like(scaled_matrix), where=total > 0.0)
-    observed_bragg = share @ np.clip(observed - background, 0.0, None)
-    calculated_bragg = scaled_matrix.sum(axis=1)
-    bragg_denominator = float(np.sum(observed_bragg))
-    bragg_r = (
-        float(np.sum(np.abs(observed_bragg - calculated_bragg)) / bragg_denominator)
-        if bragg_denominator > 0.0
-        else 0.0
+    rp, rwp, rexp, goodness, degrees_of_freedom = _profile_agreement(
+        observed, residual_profile, weights, parameter_count
     )
-
+    bragg_r = _bragg_r_factor(values["scale"] * matrix, observed, background)
     weighted_residual = root_weight * residual_profile
     residual_energy = float(np.sum(np.square(weighted_residual)))
     durbin_watson = (
@@ -978,41 +1144,21 @@ def refine_rietveld(
     )
 
     uncertainties = _standard_uncertainties(solution.jac, residual_energy, degrees_of_freedom)
-
-    parameters: list[RefinedParameter] = []
-    for name in REFINABLE_PARAMETERS:
-        if name == "march_coefficient" and preferred_orientation_plane is None:
-            continue
-        is_refined = name in refine_set
-        index = varied.index(name) if is_refined else None
-        parameters.append(
-            RefinedParameter(
-                name=name,
-                value=values[name],
-                initial_value=starting[name] if name != "scale" else starting["scale"],
-                standard_uncertainty=(None if index is None else float(uncertainties[index])),
-                refined=is_refined,
-                units=_PARAMETER_UNITS[name],
-                description=_PARAMETER_DESCRIPTIONS[name],
-            )
-        )
-    for offset, name in enumerate(background_names):
-        varied_index = len(varied) + offset if refine_background else None
-        parameters.append(
-            RefinedParameter(
-                name=name,
-                value=float(coefficients[offset]),
-                initial_value=float(background_start[offset]),
-                standard_uncertainty=(
-                    None if varied_index is None else float(uncertainties[varied_index])
-                ),
-                refined=refine_background,
-                units="intensity" if offset == 0 else "",
-                description=(
-                    f"Chebyshev background coefficient of order {offset} on the fitted window."
-                ),
-            )
-        )
+    parameters = _refined_parameters(
+        values,
+        starting,
+        uncertainties,
+        refine_set=refine_set,
+        varied=varied,
+        preferred_orientation_plane=preferred_orientation_plane,
+    ) + _background_parameters(
+        coefficients,
+        background_start,
+        uncertainties,
+        names=background_names,
+        first_index=len(varied),
+        refine_background=refine_background,
+    )
 
     refined_phase = _scaled_phase(phase, values["lattice_scale"])
     reflections = _result_reflections(

@@ -455,6 +455,60 @@ def locate_stress_peak(
     if method not in PEAK_LOCATION_METHODS:
         raise ValueError(f"method must be one of {PEAK_LOCATION_METHODS}.")
     radiation = radiation or scan.pattern.radiation
+    axis, counts, uncertainty = _stress_window(scan, expected_two_theta_deg, window_deg)
+    reference = float(axis[axis.size // 2])
+    if lpa_correction:
+        counts, uncertainty = _lpa_corrected(
+            axis, counts, uncertainty, scan=scan, geometry=geometry, radiation=radiation
+        )
+
+    if method == "pseudo_voigt":
+        return _profile_fit_peak(
+            scan,
+            axis,
+            counts,
+            uncertainty,
+            radiation=radiation,
+            expected_fwhm_deg=expected_fwhm_deg,
+            lpa_correction=lpa_correction,
+            reference=reference,
+        )
+
+    stripped = bool(strip_doublet and kalpha_doublet_parameters(radiation) is not None)
+    if stripped:
+        counts, uncertainty = _kalpha2_stripped(scan, axis, counts, uncertainty, radiation)
+    net, smooth, peak_index, maximum = _net_profile(scan, axis, counts, expected_fwhm_deg)
+    if method == "parabola":
+        return _parabola_peak(
+            scan,
+            axis,
+            net,
+            uncertainty,
+            run=_run_containing(smooth >= top_fraction * maximum, peak_index, axis.size - 1),
+            peak_index=peak_index,
+            lpa_correction=lpa_correction,
+            reference=reference,
+            stripped=stripped,
+        )
+    return _centroid_peak(
+        scan,
+        axis,
+        net,
+        smooth,
+        uncertainty,
+        peak_index=peak_index,
+        maximum=maximum,
+        lpa_correction=lpa_correction,
+        reference=reference,
+        stripped=stripped,
+    )
+
+
+def _stress_window(
+    scan: StressScan, expected_two_theta_deg: float | None, window_deg: float | None
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """The scan's points in the window, with their stated or Poisson uncertainties."""
+
     axis, counts = _window(scan.pattern, expected_two_theta_deg, window_deg)
     if scan.pattern.standard_uncertainty is not None:
         _, stated = _window(
@@ -469,91 +523,133 @@ def locate_stress_peak(
         uncertainty = np.asarray(stated, dtype=float)
     else:
         uncertainty = np.sqrt(np.maximum(counts, 1.0))
-    reference = float(axis[axis.size // 2])
-    if lpa_correction:
-        factor = lpa_factor(
-            axis,
-            psi_deg=scan.psi_deg,
-            geometry=geometry,
-            perpendicular_fraction=(
-                0.5 if radiation is None else radiation.polarization_perpendicular_fraction
-            ),
-        )
-        factor = factor / factor[axis.size // 2]
-        counts = counts / factor
-        uncertainty = uncertainty / factor
+    return axis, counts, uncertainty
 
-    if method == "pseudo_voigt":
-        corrected = MeasuredPowderPattern(
-            name=f"phi {scan.phi_deg:g}, psi {scan.psi_deg:g}",
+
+def _lpa_corrected(
+    axis: np.ndarray,
+    counts: np.ndarray,
+    uncertainty: np.ndarray,
+    *,
+    scan: StressScan,
+    geometry: TiltGeometry,
+    radiation: RadiationSpec | None,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Counts and uncertainties divided by the LPA factor, normalized at the window centre."""
+
+    factor = lpa_factor(
+        axis,
+        psi_deg=scan.psi_deg,
+        geometry=geometry,
+        perpendicular_fraction=(
+            0.5 if radiation is None else radiation.polarization_perpendicular_fraction
+        ),
+    )
+    factor = factor / factor[axis.size // 2]
+    return counts / factor, uncertainty / factor
+
+
+def _profile_fit_peak(
+    scan: StressScan,
+    axis: np.ndarray,
+    counts: np.ndarray,
+    uncertainty: np.ndarray,
+    *,
+    radiation: RadiationSpec | None,
+    expected_fwhm_deg: float,
+    lpa_correction: bool,
+    reference: float,
+) -> StressPeak:
+    """The ``"pseudo_voigt"`` location: a profile fit with the doublet and a linear background."""
+
+    corrected = MeasuredPowderPattern(
+        name=f"phi {scan.phi_deg:g}, psi {scan.psi_deg:g}",
+        two_theta_deg=axis,
+        intensity=np.maximum(counts, 0.0),
+        standard_uncertainty=np.maximum(uncertainty, 1e-12),
+        intensity_unit=scan.pattern.intensity_unit,
+        radiation=radiation,
+        synthetic=scan.pattern.synthetic,
+    )
+    background = _linear_background(axis, counts)
+    start = float(axis[int(np.argmax(counts - background))])
+    half_span = 0.5 * float(axis[-1] - axis[0])
+    table = fit_peaks(
+        corrected,
+        [start],
+        radiation=radiation,
+        expected_fwhm_deg=expected_fwhm_deg,
+        model_doublet=kalpha_doublet_parameters(radiation) is not None,
+        window_fwhm=max(1.0, half_span / expected_fwhm_deg),
+    )
+    if len(table) == 0:
+        raise ValueError(
+            f"The profile fit at phi = {scan.phi_deg:g}, psi = {scan.psi_deg:g} returned "
+            "no peak."
+        )
+    fit = min(table, key=lambda item: abs(item.two_theta_deg - start))
+    return StressPeak(
+        phi_deg=scan.phi_deg,
+        psi_deg=scan.psi_deg,
+        two_theta_deg=float(fit.two_theta_deg),
+        two_theta_uncertainty_deg=float(fit.two_theta_standard_uncertainty_deg),
+        method="pseudo_voigt",
+        fwhm_deg=float(fit.fwhm_deg),
+        height=float(fit.height),
+        reduced_chi_squared=float(fit.reduced_chi_squared),
+        point_count=int(fit.point_count),
+        converged=bool(fit.converged),
+        lpa_corrected=lpa_correction,
+        lpa_reference_deg=reference,
+        peak_fit=fit,
+    )
+
+
+def _kalpha2_stripped(
+    scan: StressScan,
+    axis: np.ndarray,
+    counts: np.ndarray,
+    uncertainty: np.ndarray,
+    radiation: RadiationSpec | None,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Counts and uncertainties with the K-alpha2 line removed.
+
+    Rachinger's recursion, with the variance carried through it. At the back-reflection angles
+    stress work uses, the doublet is blended into a profile whose width grows with tilt, so a
+    parabola or a centroid of the blend is biased differently at every tilt and the bias does
+    not cancel in the slope: on a Cr K-alpha ferrite (211) measurement it moves the stress by
+    more than 100 MPa.
+    """
+
+    single = strip_kalpha2(
+        MeasuredPowderPattern(
+            name="stress window",
             two_theta_deg=axis,
             intensity=np.maximum(counts, 0.0),
             standard_uncertainty=np.maximum(uncertainty, 1e-12),
             intensity_unit=scan.pattern.intensity_unit,
             radiation=radiation,
-            synthetic=scan.pattern.synthetic,
-        )
-        background = _linear_background(axis, counts)
-        start = float(axis[int(np.argmax(counts - background))])
-        half_span = 0.5 * float(axis[-1] - axis[0])
-        table = fit_peaks(
-            corrected,
-            [start],
-            radiation=radiation,
-            expected_fwhm_deg=expected_fwhm_deg,
-            model_doublet=kalpha_doublet_parameters(radiation) is not None,
-            window_fwhm=max(1.0, half_span / expected_fwhm_deg),
-        )
-        if len(table) == 0:
-            raise ValueError(
-                f"The profile fit at phi = {scan.phi_deg:g}, psi = {scan.psi_deg:g} returned "
-                "no peak."
-            )
-        fit = min(table, key=lambda item: abs(item.two_theta_deg - start))
-        return StressPeak(
-            phi_deg=scan.phi_deg,
-            psi_deg=scan.psi_deg,
-            two_theta_deg=float(fit.two_theta_deg),
-            two_theta_uncertainty_deg=float(fit.two_theta_standard_uncertainty_deg),
-            method="pseudo_voigt",
-            fwhm_deg=float(fit.fwhm_deg),
-            height=float(fit.height),
-            reduced_chi_squared=float(fit.reduced_chi_squared),
-            point_count=int(fit.point_count),
-            converged=bool(fit.converged),
-            lpa_corrected=lpa_correction,
-            lpa_reference_deg=reference,
-            peak_fit=fit,
-        )
+        ),
+        radiation=radiation,
+    )
+    counts = np.asarray(single.intensity, dtype=float)
+    if single.standard_uncertainty is not None:
+        uncertainty = np.asarray(single.standard_uncertainty, dtype=float)
+    return counts, uncertainty
 
-    stripped = bool(strip_doublet and kalpha_doublet_parameters(radiation) is not None)
-    if stripped:
-        # Rachinger's recursion, with the variance carried through it. At the
-        # back-reflection angles stress work uses, the doublet is blended into
-        # a profile whose width grows with tilt, so a parabola or a centroid of
-        # the blend is biased differently at every tilt and the bias does not
-        # cancel in the slope: on a Cr K-alpha ferrite (211) measurement it
-        # moves the stress by more than 100 MPa.
-        single = strip_kalpha2(
-            MeasuredPowderPattern(
-                name="stress window",
-                two_theta_deg=axis,
-                intensity=np.maximum(counts, 0.0),
-                standard_uncertainty=np.maximum(uncertainty, 1e-12),
-                intensity_unit=scan.pattern.intensity_unit,
-                radiation=radiation,
-            ),
-            radiation=radiation,
-        )
-        counts = np.asarray(single.intensity, dtype=float)
-        if single.standard_uncertainty is not None:
-            uncertainty = np.asarray(single.standard_uncertainty, dtype=float)
+
+def _net_profile(
+    scan: StressScan, axis: np.ndarray, counts: np.ndarray, expected_fwhm_deg: float
+) -> tuple[np.ndarray, np.ndarray, int, float]:
+    """Net counts, a lightly smoothed copy, and where and how high the smoothed maximum is.
+
+    Where the peak is and where its edges fall are decided on the smoothed copy; the location
+    itself uses the measured points. Decided on the raw points, a single noisy count at the
+    threshold moves an edge by a whole step, and the centroid with it, by far more than its
+    propagated uncertainty admits.
+    """
+
     net = counts - _linear_background(axis, counts)
-    # Where the peak is and where its edges fall are decided on a lightly
-    # smoothed copy; the location itself uses the measured points. Decided on
-    # the raw points, a single noisy count at the threshold moves an edge by a
-    # whole step, and the centroid with it, by far more than its propagated
-    # uncertainty admits.
     step = float(np.median(np.diff(axis)))
     span = max(3, round(0.25 * expected_fwhm_deg / step) | 1)
     smooth = np.convolve(net, np.ones(span) / span, mode="same")
@@ -563,76 +659,105 @@ def locate_stress_peak(
         raise ValueError(
             f"No net intensity above background at phi = {scan.phi_deg:g}, psi = {scan.psi_deg:g}."
         )
-    if method == "parabola":
-        # The contiguous run of points above the threshold that contains the
-        # maximum: a stray noise spike elsewhere must not join the fit.
-        above = smooth >= top_fraction * maximum
-        lo = peak_index
-        while lo > 0 and above[lo - 1]:
-            lo -= 1
-        hi = peak_index
-        while hi < axis.size - 1 and above[hi + 1]:
-            hi += 1
-        if hi - lo + 1 < 5:
-            lo, hi = max(0, peak_index - 2), min(axis.size - 1, peak_index + 2)
-        x = axis[lo : hi + 1]
-        y = net[lo : hi + 1]
-        weight = 1.0 / np.maximum(uncertainty[lo : hi + 1], 1e-12) ** 2
-        centre = float(x.mean())
-        design = np.stack((np.ones_like(x), x - centre, (x - centre) ** 2), axis=1)
-        normal = design.T @ (design * weight[:, None])
-        covariance = np.linalg.inv(normal)
-        coefficients = covariance @ (design.T @ (weight * y))
-        residual = y - design @ coefficients
-        dof = max(1, x.size - 3)
-        chi2 = float(np.sum(weight * residual**2) / dof)
-        covariance = covariance * max(1.0, chi2)
-        _, b, c = coefficients
-        if c >= 0.0:
-            raise ValueError(
-                f"The parabola at phi = {scan.phi_deg:g}, psi = {scan.psi_deg:g} opens upward; "
-                "the peak top is not resolved. Lower top_fraction or use the profile fit."
-            )
-        vertex = -b / (2.0 * c)
-        gradient = np.array([0.0, -1.0 / (2.0 * c), b / (2.0 * c * c)])
-        u_vertex = float(np.sqrt(gradient @ covariance @ gradient))
-        return StressPeak(
-            phi_deg=scan.phi_deg,
-            psi_deg=scan.psi_deg,
-            two_theta_deg=float(centre + vertex),
-            two_theta_uncertainty_deg=max(u_vertex, 1e-9),
-            method="parabola",
-            height=float(coefficients[0] - b * b / (4.0 * c)),
-            reduced_chi_squared=chi2,
-            point_count=int(x.size),
-            converged=bool(x[0] <= centre + vertex <= x[-1]),
-            lpa_corrected=lpa_correction,
-            lpa_reference_deg=reference,
-            kalpha2_stripped=stripped,
-        )
+    return net, smooth, peak_index, maximum
 
-    keep = smooth >= 0.5 * maximum
-    lo = peak_index
-    while lo > 0 and keep[lo - 1]:
+
+def _run_containing(mask: np.ndarray, index: int, last: int) -> tuple[int, int]:
+    """First and last index of the contiguous run of ``mask`` that contains ``index``.
+
+    The run stops at index ``last``, the scan's final point. A stray noise spike elsewhere above
+    the threshold must not join the peak.
+    """
+
+    lo = index
+    while lo > 0 and mask[lo - 1]:
         lo -= 1
-    hi = peak_index
-    while hi < axis.size - 1 and keep[hi + 1]:
+    hi = index
+    while hi < last and mask[hi + 1]:
         hi += 1
-    # The half-maximum crossings, interpolated between the bracketing points
-    # so the window width is continuous in the data too.
-    level = 0.5 * maximum
+    return lo, hi
 
-    def crossing(inner: int, outer: int) -> float:
-        if outer < 0 or outer >= axis.size:
-            return float(axis[inner])
-        y_in, y_out = float(smooth[inner]), float(smooth[outer])
-        if y_in == y_out:
-            return float(axis[inner])
-        fraction = (y_in - level) / (y_in - y_out)
-        return float(axis[inner] + fraction * (axis[outer] - axis[inner]))
 
-    half_width = 0.5 * (crossing(hi, hi + 1) - crossing(lo, lo - 1))
-    centre = float(axis[peak_index])
+def _parabola_peak(
+    scan: StressScan,
+    axis: np.ndarray,
+    net: np.ndarray,
+    uncertainty: np.ndarray,
+    *,
+    run: tuple[int, int],
+    peak_index: int,
+    lpa_correction: bool,
+    reference: float,
+    stripped: bool,
+) -> StressPeak:
+    """The ``"parabola"`` location: a weighted parabola through the run above the threshold."""
+
+    lo, hi = run
+    if hi - lo + 1 < 5:
+        lo, hi = max(0, peak_index - 2), min(axis.size - 1, peak_index + 2)
+    x = axis[lo : hi + 1]
+    y = net[lo : hi + 1]
+    weight = 1.0 / np.maximum(uncertainty[lo : hi + 1], 1e-12) ** 2
+    centre = float(x.mean())
+    design = np.stack((np.ones_like(x), x - centre, (x - centre) ** 2), axis=1)
+    normal = design.T @ (design * weight[:, None])
+    covariance = np.linalg.inv(normal)
+    coefficients = covariance @ (design.T @ (weight * y))
+    residual = y - design @ coefficients
+    dof = max(1, x.size - 3)
+    chi2 = float(np.sum(weight * residual**2) / dof)
+    covariance = covariance * max(1.0, chi2)
+    _, b, c = coefficients
+    if c >= 0.0:
+        raise ValueError(
+            f"The parabola at phi = {scan.phi_deg:g}, psi = {scan.psi_deg:g} opens upward; "
+            "the peak top is not resolved. Lower top_fraction or use the profile fit."
+        )
+    vertex = -b / (2.0 * c)
+    gradient = np.array([0.0, -1.0 / (2.0 * c), b / (2.0 * c * c)])
+    u_vertex = float(np.sqrt(gradient @ covariance @ gradient))
+    return StressPeak(
+        phi_deg=scan.phi_deg,
+        psi_deg=scan.psi_deg,
+        two_theta_deg=float(centre + vertex),
+        two_theta_uncertainty_deg=max(u_vertex, 1e-9),
+        method="parabola",
+        height=float(coefficients[0] - b * b / (4.0 * c)),
+        reduced_chi_squared=chi2,
+        point_count=int(x.size),
+        converged=bool(x[0] <= centre + vertex <= x[-1]),
+        lpa_corrected=lpa_correction,
+        lpa_reference_deg=reference,
+        kalpha2_stripped=stripped,
+    )
+
+
+def _half_maximum_crossing(
+    axis: np.ndarray, smooth: np.ndarray, level: float, inner: int, outer: int
+) -> float:
+    """Where ``smooth`` crosses ``level`` between two neighbouring points, interpolated.
+
+    Interpolating keeps the window width continuous in the data too. Without an outer point, or
+    on a flat step, the inner point's angle.
+    """
+
+    if outer < 0 or outer >= axis.size:
+        return float(axis[inner])
+    y_in, y_out = float(smooth[inner]), float(smooth[outer])
+    if y_in == y_out:
+        return float(axis[inner])
+    fraction = (y_in - level) / (y_in - y_out)
+    return float(axis[inner] + fraction * (axis[outer] - axis[inner]))
+
+
+def _iterated_centroid(
+    scan: StressScan, axis: np.ndarray, net: np.ndarray, centre: float, half_width: float
+) -> tuple[float, np.ndarray, int, float]:
+    """The centroid of a window re-centred on it, to 1e-9 degrees or 8 passes.
+
+    Returns the centroid, the last window's functionals, its point count and the last move.
+    """
+
     weights = np.zeros(axis.size)
     for _ in range(8):
         weights, point_count = _window_centroid_weights(axis, centre, half_width)
@@ -648,12 +773,27 @@ def locate_stress_peak(
         centre = updated
         if moved < 1e-9:
             break
-    # At a fixed window the centroid is a ratio of two linear functionals of
-    # the intensities, F = (a . I)/(b . I), with dF/dI_i = (a_i - F b_i)/(b . I).
-    # But the window is centred on the answer, so the centroid is the fixed
-    # point c = F(I, c), and dc/dI = (dF/dI) / (1 - dF/dc). With the edges at
-    # half maximum dF/dc is about 0.6: ignoring it understates u by a factor
-    # of about 2.5, which is exactly what a chi-squared of 6 then reports.
+    return centre, weights, point_count, moved
+
+
+def _centroid_uncertainty(
+    axis: np.ndarray,
+    net: np.ndarray,
+    uncertainty: np.ndarray,
+    *,
+    weights: np.ndarray,
+    centre: float,
+    half_width: float,
+) -> float:
+    """The Poisson-propagated uncertainty of a self-centred centroid.
+
+    At a fixed window the centroid is a ratio of two linear functionals of the intensities,
+    F = (a . I)/(b . I), with dF/dI_i = (a_i - F b_i)/(b . I). But the window is centred on the
+    answer, so the centroid is the fixed point c = F(I, c), and dc/dI = (dF/dI) / (1 - dF/dc).
+    With the edges at half maximum dF/dc is about 0.6: ignoring it understates u by a factor of
+    about 2.5, which is exactly what a chi-squared of 6 then reports.
+    """
+
     gradient = (weights[0] - centre * weights[1]) / float(weights[1] @ net)
     shift = 1e-4 * half_width
     ahead, _ = _window_centroid_weights(axis, centre + shift, half_width)
@@ -665,7 +805,36 @@ def locate_stress_peak(
     if feedback < 0.95:
         gradient = gradient / (1.0 - feedback)
     variance = np.maximum(uncertainty, 1e-12) ** 2
-    u_centroid = float(np.sqrt(np.sum(gradient**2 * variance)))
+    return float(np.sqrt(np.sum(gradient**2 * variance)))
+
+
+def _centroid_peak(
+    scan: StressScan,
+    axis: np.ndarray,
+    net: np.ndarray,
+    smooth: np.ndarray,
+    uncertainty: np.ndarray,
+    *,
+    peak_index: int,
+    maximum: float,
+    lpa_correction: bool,
+    reference: float,
+    stripped: bool,
+) -> StressPeak:
+    """The ``"centroid"`` location: the first moment of the net profile above half maximum."""
+
+    lo, hi = _run_containing(smooth >= 0.5 * maximum, peak_index, axis.size - 1)
+    level = 0.5 * maximum
+    half_width = 0.5 * (
+        _half_maximum_crossing(axis, smooth, level, hi, hi + 1)
+        - _half_maximum_crossing(axis, smooth, level, lo, lo - 1)
+    )
+    centre, weights, point_count, moved = _iterated_centroid(
+        scan, axis, net, float(axis[peak_index]), half_width
+    )
+    u_centroid = _centroid_uncertainty(
+        axis, net, uncertainty, weights=weights, centre=centre, half_width=half_width
+    )
     return StressPeak(
         phi_deg=scan.phi_deg,
         psi_deg=scan.psi_deg,

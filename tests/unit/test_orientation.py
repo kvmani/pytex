@@ -444,3 +444,15 @@ def test_scalar_and_batch_reject_non_rotation_matrices(matrix: np.ndarray) -> No
         Rotation.from_matrix(matrix)
     with pytest.raises(ValueError, match="proper rotation"):
         RotationSet.from_matrices(matrix[None])
+
+
+def test_orientation_set_from_raw_plane_direction_indices_needs_a_phase() -> None:
+    """Bare index arrays carry no lattice, so the metric that turns them into vectors is absent."""
+
+    _, specimen, _ = make_phase_context()
+    with pytest.raises(ValueError, match=r"^phase is required when constructing orientations"):
+        OrientationSet.from_plane_direction(
+            plane=np.array([[0.0, 0.0, 1.0]]),
+            direction=np.array([[1.0, 0.0, 0.0]]),
+            specimen_frame=specimen,
+        )

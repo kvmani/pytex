@@ -1143,6 +1143,53 @@ class HarmonicODF:
         )
 
 
+def _require_fit_statistics(report: HarmonicODFReconstructionReport) -> None:
+    """The residuals, errors and regularization weight are non-negative."""
+
+    if report.residual_norm < 0.0:
+        raise ValueError("residual_norm must be non-negative.")
+    if report.relative_residual_norm < 0.0:
+        raise ValueError("relative_residual_norm must be non-negative.")
+    if report.mean_absolute_error < 0.0:
+        raise ValueError("mean_absolute_error must be non-negative.")
+    if report.max_absolute_error < 0.0:
+        raise ValueError("max_absolute_error must be non-negative.")
+    if report.regularization < 0.0:
+        raise ValueError("regularization must be non-negative.")
+
+
+def _require_problem_dimensions(report: HarmonicODFReconstructionReport) -> None:
+    """Observations, basis, quadrature, rank and symmetry orders are counts of something."""
+
+    if report.observation_count <= 0:
+        raise ValueError("observation_count must be strictly positive.")
+    if report.basis_size <= 0:
+        raise ValueError("basis_size must be strictly positive.")
+    if report.raw_basis_size < report.basis_size:
+        raise ValueError("raw_basis_size must be at least as large as basis_size.")
+    if report.quadrature_size <= 0:
+        raise ValueError("quadrature_size must be strictly positive.")
+    if report.degree_bandlimit < 0:
+        raise ValueError("degree_bandlimit must be non-negative.")
+    if report.matrix_rank <= 0:
+        raise ValueError("matrix_rank must be strictly positive.")
+    if report.crystal_symmetry_order <= 0:
+        raise ValueError("crystal_symmetry_order must be strictly positive.")
+    if report.specimen_symmetry_order <= 0:
+        raise ValueError("specimen_symmetry_order must be strictly positive.")
+
+
+def _require_coefficient_statistics(report: HarmonicODFReconstructionReport) -> None:
+    """Coefficient norms are non-negative and the negative-density share is a fraction."""
+
+    if report.coefficient_l2_norm < 0.0:
+        raise ValueError("coefficient_l2_norm must be non-negative.")
+    if report.coefficient_max_abs < 0.0:
+        raise ValueError("coefficient_max_abs must be non-negative.")
+    if not 0.0 <= report.negative_density_fraction <= 1.0:
+        raise ValueError("negative_density_fraction must lie in [0, 1].")
+
+
 @dataclass(frozen=True, slots=True)
 class HarmonicODFReconstructionReport:
     """A harmonic PF-to-ODF reconstruction with the evidence to judge it.
@@ -1211,38 +1258,9 @@ class HarmonicODFReconstructionReport:
 
     def __post_init__(self) -> None:
         predicted = as_float_array(self.predicted_intensities, shape=(self.observation_count,))
-        if self.residual_norm < 0.0:
-            raise ValueError("residual_norm must be non-negative.")
-        if self.relative_residual_norm < 0.0:
-            raise ValueError("relative_residual_norm must be non-negative.")
-        if self.mean_absolute_error < 0.0:
-            raise ValueError("mean_absolute_error must be non-negative.")
-        if self.max_absolute_error < 0.0:
-            raise ValueError("max_absolute_error must be non-negative.")
-        if self.regularization < 0.0:
-            raise ValueError("regularization must be non-negative.")
-        if self.observation_count <= 0:
-            raise ValueError("observation_count must be strictly positive.")
-        if self.basis_size <= 0:
-            raise ValueError("basis_size must be strictly positive.")
-        if self.raw_basis_size < self.basis_size:
-            raise ValueError("raw_basis_size must be at least as large as basis_size.")
-        if self.quadrature_size <= 0:
-            raise ValueError("quadrature_size must be strictly positive.")
-        if self.degree_bandlimit < 0:
-            raise ValueError("degree_bandlimit must be non-negative.")
-        if self.matrix_rank <= 0:
-            raise ValueError("matrix_rank must be strictly positive.")
-        if self.crystal_symmetry_order <= 0:
-            raise ValueError("crystal_symmetry_order must be strictly positive.")
-        if self.specimen_symmetry_order <= 0:
-            raise ValueError("specimen_symmetry_order must be strictly positive.")
-        if self.coefficient_l2_norm < 0.0:
-            raise ValueError("coefficient_l2_norm must be non-negative.")
-        if self.coefficient_max_abs < 0.0:
-            raise ValueError("coefficient_max_abs must be non-negative.")
-        if not 0.0 <= self.negative_density_fraction <= 1.0:
-            raise ValueError("negative_density_fraction must lie in [0, 1].")
+        _require_fit_statistics(self)
+        _require_problem_dimensions(self)
+        _require_coefficient_statistics(self)
         object.__setattr__(self, "predicted_intensities", predicted)
 
     @property

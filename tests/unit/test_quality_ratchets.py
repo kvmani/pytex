@@ -64,6 +64,15 @@ def test_no_function_becomes_more_complex(
     assert not worse, f"Functions more complex than their recorded ceiling: {worse}"
 
 
+def test_the_highest_complexity_is_that_of_the_most_complex_function() -> None:
+    """Measured over every function, not only those above a limit nothing may now exceed."""
+
+    every_function = qm.complexity_offenders(0)
+    assert qm.highest_complexity() == max(every_function.values())
+    assert qm.highest_complexity({}) == max(every_function.values())
+    assert qm.highest_complexity({"a.py::f": 12, "a.py::g": 11}) == 12
+
+
 def test_the_complexity_baseline_has_no_resolved_entries(
     baseline: dict[str, Any], offenders: dict[str, int]
 ) -> None:

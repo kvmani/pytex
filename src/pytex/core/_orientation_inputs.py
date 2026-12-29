@@ -179,6 +179,33 @@ def _coerce_plane_direction_vectors(
     *,
     phase: Phase | None,
 ) -> tuple[np.ndarray, np.ndarray, Phase]:
+    from_objects = _vectors_from_crystal_objects(plane, direction, phase=phase)
+    if from_objects is None:
+        from_objects = _vectors_from_miller_objects(plane, direction, phase=phase)
+    if from_objects is not None:
+        return from_objects
+
+    if phase is None:
+        raise ValueError(
+            "phase is required when constructing orientations from raw plane and "
+            "direction index arrays."
+        )
+    plane_indices, direction_indices = _paired_index_arrays(plane, direction)
+    return (
+        _normals_from_plane_indices(plane_indices, phase),
+        _unit_vectors_from_direction_indices(direction_indices, phase),
+        phase,
+    )
+
+
+def _vectors_from_crystal_objects(
+    plane: object, direction: object, *, phase: Phase | None
+) -> tuple[np.ndarray, np.ndarray, Phase] | None:
+    """Normals, directions and phase of CrystalPlane / CrystalDirection inputs; else None.
+
+    Accepts one plane with one direction, or a tuple of planes with a tuple of directions.
+    """
+
     if isinstance(plane, CrystalPlane):
         if not isinstance(direction, CrystalDirection):
             raise ValueError(
@@ -200,6 +227,14 @@ def _coerce_plane_direction_vectors(
             normalize_vectors(np.vstack([item.unit_vector for item in directions])),
             resolved_phase,
         )
+    return None
+
+
+def _vectors_from_miller_objects(
+    plane: object, direction: object, *, phase: Phase | None
+) -> tuple[np.ndarray, np.ndarray, Phase] | None:
+    """Normals, directions and phase of MillerPlane(Set) and MillerDirection(Set); else None."""
+
     if isinstance(plane, MillerPlane):
         if not isinstance(direction, MillerDirection):
             raise ValueError(
@@ -218,12 +253,15 @@ def _coerce_plane_direction_vectors(
             raise ValueError("MillerPlaneSet and MillerDirectionSet must have matching lengths.")
         resolved_phase = _phase_from_miller_objects((plane,), (direction,), phase=phase)
         return plane.normals_cartesian(), direction.unit_vectors_cartesian(), resolved_phase
+    return None
 
-    if phase is None:
-        raise ValueError(
-            "phase is required when constructing orientations from raw plane and "
-            "direction index arrays."
-        )
+
+def _paired_index_arrays(plane: object, direction: object) -> tuple[np.ndarray, np.ndarray]:
+    """Raw plane and direction indices as two ``(n, 3)`` or ``(n, 4)`` arrays of one length.
+
+    A single row on either side is broadcast against the other side's rows.
+    """
+
     plane_indices = np.asarray(plane, dtype=np.float64)
     direction_indices = np.asarray(direction, dtype=np.float64)
     if plane_indices.ndim == 1:
@@ -244,19 +282,27 @@ def _coerce_plane_direction_vectors(
         direction_indices = np.broadcast_to(direction_indices, plane_indices.shape)
     elif plane_indices.shape[0] != direction_indices.shape[0]:
         raise ValueError("Raw plane and direction index arrays must broadcast to the same length.")
+    return plane_indices, direction_indices
+
+
+def _normals_from_plane_indices(plane_indices: np.ndarray, phase: Phase) -> np.ndarray:
+    """Unit plane normals in the crystal frame from (hkl) or (hkil) rows."""
+
     if plane_indices.shape[1] == 4:
         plane_rows = MillerPlaneSet.from_hkil(plane_indices.astype(np.int64), phase=phase)
-        crystal_normals = plane_rows.normals_cartesian()
-    else:
-        reciprocal_basis = phase.lattice.reciprocal_basis().matrix
-        crystal_normals = normalize_vectors(plane_indices @ reciprocal_basis.T)
+        return plane_rows.normals_cartesian()
+    reciprocal_basis = phase.lattice.reciprocal_basis().matrix
+    return normalize_vectors(plane_indices @ reciprocal_basis.T)
+
+
+def _unit_vectors_from_direction_indices(direction_indices: np.ndarray, phase: Phase) -> np.ndarray:
+    """Unit directions in the crystal frame from [uvw] or [UVTW] rows."""
+
     if direction_indices.shape[1] == 4:
         direction_rows = MillerDirectionSet.from_UVTW(
             direction_indices.astype(np.int64),
             phase=phase,
         )
-        crystal_directions = direction_rows.unit_vectors_cartesian()
-    else:
-        direct_basis = phase.lattice.direct_basis().matrix
-        crystal_directions = normalize_vectors(direction_indices @ direct_basis.T)
-    return crystal_normals, crystal_directions, phase
+        return direction_rows.unit_vectors_cartesian()
+    direct_basis = phase.lattice.direct_basis().matrix
+    return normalize_vectors(direction_indices @ direct_basis.T)

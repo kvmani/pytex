@@ -493,6 +493,18 @@ Tooling, no effect on results:
   18-29 down to 1-8). Each returns the same result, and refuses the same file
   with the same message, as before; 45 new tests pin the refusals and edge
   cases no test had reached.
+- The last fifteen functions above McCabe 15 are split into named steps
+  (McCabe 16-29 down to 1-7), so no function in the library is now above 15.
+  They are twelve in diffraction (`DiffractionGeometry`, the stress-peak
+  locator, the Le Bail fit, spot simulation, peak detection, the Kikuchi map
+  and route, the Rietveld refinement, `profile_view`, `LatticeParameterResult`,
+  `ConvergentBeamConfig`, the planar-lattice fit) and three elsewhere
+  (plane-direction orientation input, small-grain merging, the harmonic ODF
+  report). Each returns the same result and raises the same error with the
+  same message as before; 90 new tests pin the refusals and edge cases no test
+  had reached.
+- `scripts/quality_metrics.py` reports the highest complexity of any function,
+  not only of those above the limit (with none above it, it reported 0).
 - Coverage is measured for branches as well as lines (`[tool.coverage.run]`
   in `pyproject.toml`), and the CI floor is 88% of combined line-and-branch
   coverage (was 87% of lines). Property-based tests run deterministically by

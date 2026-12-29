@@ -28,6 +28,57 @@ from pytex.diffraction._lattice_parameter_model import (
 )
 
 
+def _labelled_correlation(correlation: np.ndarray, names: tuple[str, ...]) -> np.ndarray:
+    """The correlation matrix, square with one row and column per name."""
+
+    matrix = as_float_array(correlation)
+    size = len(names)
+    if matrix.shape != (size, size):
+        raise ValueError(
+            "parameter_correlation must be square and labelled by "
+            "correlation_parameter_names."
+        )
+    return matrix
+
+
+def _require_determined_cell(result: LatticeParameterResult) -> None:
+    """A known method and extrapolation, a physical cell, and at least one reflection."""
+
+    if result.method not in LATTICE_METHODS:
+        raise ValueError(f"LatticeParameterResult.method must be one of {LATTICE_METHODS}.")
+    if result.extrapolation not in EXTRAPOLATION_FUNCTIONS:
+        raise ValueError(
+            f"LatticeParameterResult.extrapolation must be one of {EXTRAPOLATION_FUNCTIONS}."
+        )
+    for name in ("a", "b", "c"):
+        if getattr(result, name) <= 0.0:
+            raise ValueError(f"Determined cell edge '{name}' must be strictly positive.")
+    for name in ("alpha_deg", "beta_deg", "gamma_deg"):
+        if not 0.0 < getattr(result, name) < 180.0:
+            raise ValueError(f"Determined cell angle '{name}' must lie in (0, 180).")
+    if result.reflection_count < 1:
+        raise ValueError("A determination needs at least one reflection.")
+
+
+def _fitted_profile(
+    angles: np.ndarray | None, observed: np.ndarray | None, calculated: np.ndarray | None
+) -> tuple[np.ndarray, np.ndarray, np.ndarray] | None:
+    """A whole-pattern fit's three profile arrays, all or none, of one shape."""
+
+    profile = [angles, observed, calculated]
+    if not any(item is not None for item in profile):
+        return None
+    if any(item is None for item in profile):
+        raise ValueError(
+            "A fitted profile needs all three of its arrays: angles, observed and "
+            "calculated."
+        )
+    arrays = [as_float_array(item, shape=(None,)) for item in profile if item is not None]
+    if arrays[0].shape != arrays[1].shape or arrays[0].shape != arrays[2].shape:
+        raise ValueError("The fitted profile arrays must all have the same shape.")
+    return arrays[0], arrays[1], arrays[2]
+
+
 @dataclass(frozen=True, slots=True)
 class LatticeParameterResult:
     """A determined unit cell, its uncertainties, and how it was obtained.
@@ -126,33 +177,19 @@ class LatticeParameterResult:
 
     def __post_init__(self) -> None:
         if self.parameter_correlation is not None:
-            matrix = as_float_array(self.parameter_correlation)
-            size = len(self.correlation_parameter_names)
-            if matrix.shape != (size, size):
-                raise ValueError(
-                    "parameter_correlation must be square and labelled by "
-                    "correlation_parameter_names."
-                )
-            object.__setattr__(self, "parameter_correlation", matrix)
+            object.__setattr__(
+                self,
+                "parameter_correlation",
+                _labelled_correlation(
+                    self.parameter_correlation, self.correlation_parameter_names
+                ),
+            )
         elif self.correlation_parameter_names:
             raise ValueError("correlation_parameter_names needs a parameter_correlation matrix.")
         object.__setattr__(
             self, "correlation_parameter_names", tuple(self.correlation_parameter_names)
         )
-        if self.method not in LATTICE_METHODS:
-            raise ValueError(f"LatticeParameterResult.method must be one of {LATTICE_METHODS}.")
-        if self.extrapolation not in EXTRAPOLATION_FUNCTIONS:
-            raise ValueError(
-                f"LatticeParameterResult.extrapolation must be one of {EXTRAPOLATION_FUNCTIONS}."
-            )
-        for name in ("a", "b", "c"):
-            if getattr(self, name) <= 0.0:
-                raise ValueError(f"Determined cell edge '{name}' must be strictly positive.")
-        for name in ("alpha_deg", "beta_deg", "gamma_deg"):
-            if not 0.0 < getattr(self, name) < 180.0:
-                raise ValueError(f"Determined cell angle '{name}' must lie in (0, 180).")
-        if self.reflection_count < 1:
-            raise ValueError("A determination needs at least one reflection.")
+        _require_determined_cell(self)
         residuals = as_float_array(self.residual_two_theta_deg, shape=(None,))
         positions = as_float_array(self.two_theta_deg, shape=(None,))
         if residuals.shape != positions.shape:
@@ -161,25 +198,13 @@ class LatticeParameterResult:
             raise ValueError("Residuals must align with their Miller indices.")
         object.__setattr__(self, "residual_two_theta_deg", residuals)
         object.__setattr__(self, "two_theta_deg", positions)
-        profile = [
-            self.profile_two_theta_deg,
-            self.profile_observed,
-            self.profile_calculated,
-        ]
-        if any(item is not None for item in profile):
-            if any(item is None for item in profile):
-                raise ValueError(
-                    "A fitted profile needs all three of its arrays: angles, observed and "
-                    "calculated."
-                )
-            arrays = [
-                as_float_array(item, shape=(None,)) for item in profile if item is not None
-            ]
-            if arrays[0].shape != arrays[1].shape or arrays[0].shape != arrays[2].shape:
-                raise ValueError("The fitted profile arrays must all have the same shape.")
-            object.__setattr__(self, "profile_two_theta_deg", arrays[0])
-            object.__setattr__(self, "profile_observed", arrays[1])
-            object.__setattr__(self, "profile_calculated", arrays[2])
+        profile = _fitted_profile(
+            self.profile_two_theta_deg, self.profile_observed, self.profile_calculated
+        )
+        if profile is not None:
+            object.__setattr__(self, "profile_two_theta_deg", profile[0])
+            object.__setattr__(self, "profile_observed", profile[1])
+            object.__setattr__(self, "profile_calculated", profile[2])
         object.__setattr__(self, "settings", MappingProxyType(dict(self.settings)))
 
     @property

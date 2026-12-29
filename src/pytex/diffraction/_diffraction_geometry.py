@@ -145,6 +145,161 @@ def _reflection_family_key(miller_indices: np.ndarray, phase: Phase) -> tuple[fl
     return (*rounded_direction, float(np.round(magnitude, decimals=8)))
 
 
+def _require_geometry_frames(geometry: DiffractionGeometry) -> None:
+    """Each of the three frames belongs to its own domain."""
+
+    if geometry.detector_frame.domain is not FrameDomain.DETECTOR:
+        raise ValueError("DiffractionGeometry.detector_frame must belong to the detector domain.")
+    if geometry.specimen_frame.domain is not FrameDomain.SPECIMEN:
+        raise ValueError("DiffractionGeometry.specimen_frame must belong to the specimen domain.")
+    if geometry.laboratory_frame.domain is not FrameDomain.LABORATORY:
+        raise ValueError(
+            "DiffractionGeometry.laboratory_frame must belong to the laboratory domain."
+        )
+
+
+def _require_geometry_scales(geometry: DiffractionGeometry) -> None:
+    """Energy, camera length, pixel size and detector shape are positive; tilt has 3 angles."""
+
+    if geometry.beam_energy_kev <= 0.0:
+        raise ValueError("DiffractionGeometry.beam_energy_kev must be strictly positive.")
+    if geometry.camera_length_mm <= 0.0:
+        raise ValueError("DiffractionGeometry.camera_length_mm must be strictly positive.")
+    if len(geometry.detector_pixel_size_um) != 2:
+        raise ValueError("DiffractionGeometry.detector_pixel_size_um must have length 2.")
+    if len(geometry.detector_shape) != 2:
+        raise ValueError("DiffractionGeometry.detector_shape must have length 2.")
+    if any(value <= 0.0 for value in geometry.detector_pixel_size_um):
+        raise ValueError(
+            "DiffractionGeometry.detector_pixel_size_um values must be strictly positive."
+        )
+    if any(value <= 0 for value in geometry.detector_shape):
+        raise ValueError("DiffractionGeometry.detector_shape values must be strictly positive.")
+    if len(geometry.tilt_degrees) != 3:
+        raise ValueError("DiffractionGeometry.tilt_degrees must contain exactly three values.")
+
+
+def _require_pattern_center(pattern_center: np.ndarray) -> None:
+    """The pattern centre is finite, its x and y fractions lie in [0, 1] and its z is positive."""
+
+    if np.any(~np.isfinite(pattern_center)):
+        raise ValueError("DiffractionGeometry.pattern_center must be finite.")
+    if np.any((pattern_center[:2] < 0.0) | (pattern_center[:2] > 1.0)):
+        raise ValueError(
+            "DiffractionGeometry.pattern_center x and y components must lie in [0, 1]."
+        )
+    if pattern_center[2] <= 0.0:
+        raise ValueError("DiffractionGeometry.pattern_center z component must be positive.")
+
+
+def _require_acquisition_frames(
+    geometry: DiffractionGeometry, acquisition: AcquisitionGeometry
+) -> None:
+    """The acquisition record names the same specimen, detector and laboratory frames."""
+
+    if acquisition.specimen_frame != geometry.specimen_frame:
+        raise ValueError(
+            "DiffractionGeometry.acquisition_geometry.specimen_frame must match "
+            "DiffractionGeometry.specimen_frame."
+        )
+    if acquisition.detector_frame != geometry.detector_frame:
+        raise ValueError(
+            "DiffractionGeometry.acquisition_geometry.detector_frame must match "
+            "DiffractionGeometry.detector_frame."
+        )
+    if acquisition.laboratory_frame != geometry.laboratory_frame:
+        raise ValueError(
+            "DiffractionGeometry.acquisition_geometry.laboratory_frame must match "
+            "DiffractionGeometry.laboratory_frame."
+        )
+
+
+def _require_matching_specimen_transform(
+    transform: FrameTransform, specimen_to_lab_matrix: np.ndarray
+) -> None:
+    """The acquisition's specimen-to-laboratory transform is the same pure rotation."""
+
+    if not np.allclose(transform.translation_vector, np.zeros(3), atol=1e-8):
+        raise ValueError(
+            "DiffractionGeometry currently requires a zero-translation "
+            "specimen_to_laboratory transform."
+        )
+    if not np.allclose(
+        transform.rotation_matrix,
+        specimen_to_lab_matrix,
+        atol=1e-8,
+    ):
+        raise ValueError(
+            "DiffractionGeometry.specimen_to_lab_matrix must match the "
+            "acquisition geometry specimen_to_laboratory transform."
+        )
+
+
+def _require_acquisition_agreement(
+    geometry: DiffractionGeometry, acquisition: AcquisitionGeometry
+) -> None:
+    """The acquisition record agrees with the geometry wherever both state something."""
+
+    _require_acquisition_frames(geometry, acquisition)
+    if acquisition.specimen_to_laboratory is not None:
+        _require_matching_specimen_transform(
+            acquisition.specimen_to_laboratory, geometry.specimen_to_lab_matrix
+        )
+    if (
+        geometry.calibration_record is not None
+        and acquisition.calibration_record is not None
+        and geometry.calibration_record != acquisition.calibration_record
+    ):
+        raise ValueError(
+            "DiffractionGeometry.calibration_record must match the acquisition "
+            "geometry calibration record when both are provided."
+        )
+    if (
+        geometry.measurement_quality is not None
+        and acquisition.measurement_quality is not None
+        and geometry.measurement_quality != acquisition.measurement_quality
+    ):
+        raise ValueError(
+            "DiffractionGeometry.measurement_quality must match the acquisition "
+            "geometry measurement quality when both are provided."
+        )
+
+
+def _require_scattering_agreement(
+    geometry: DiffractionGeometry, scattering_setup: ScatteringSetup
+) -> None:
+    """The scattering setup is an electron (or generic) one with the same beam and frame."""
+
+    if scattering_setup.laboratory_frame != geometry.laboratory_frame:
+        raise ValueError(
+            "DiffractionGeometry.scattering_setup.laboratory_frame must match "
+            "DiffractionGeometry.laboratory_frame."
+        )
+    if scattering_setup.radiation_type not in {"electron", "generic"}:
+        raise ValueError(
+            "DiffractionGeometry currently supports only electron or generic "
+            "scattering setups."
+        )
+    if not np.allclose(
+        scattering_setup.incident_beam_direction,
+        geometry.beam_direction_lab,
+        atol=1e-8,
+    ):
+        raise ValueError(
+            "DiffractionGeometry.beam_direction_lab must match the scattering "
+            "setup incident beam direction."
+        )
+    if scattering_setup.beam_energy_kev is not None and not np.isclose(
+        scattering_setup.beam_energy_kev,
+        geometry.beam_energy_kev,
+        atol=1e-8,
+    ):
+        raise ValueError(
+            "DiffractionGeometry.beam_energy_kev must match the scattering setup "
+            "beam energy when both are provided."
+        )
+
+
 @dataclass(frozen=True, slots=True)
 class DiffractionGeometry:
     """The complete geometry of a diffraction experiment.
@@ -206,43 +361,10 @@ class DiffractionGeometry:
     provenance: ProvenanceRecord | None = None
 
     def __post_init__(self) -> None:
-        if self.detector_frame.domain is not FrameDomain.DETECTOR:
-            raise ValueError(
-                "DiffractionGeometry.detector_frame must belong to the detector domain."
-            )
-        if self.specimen_frame.domain is not FrameDomain.SPECIMEN:
-            raise ValueError(
-                "DiffractionGeometry.specimen_frame must belong to the specimen domain."
-            )
-        if self.laboratory_frame.domain is not FrameDomain.LABORATORY:
-            raise ValueError(
-                "DiffractionGeometry.laboratory_frame must belong to the laboratory domain."
-            )
-        if self.beam_energy_kev <= 0.0:
-            raise ValueError("DiffractionGeometry.beam_energy_kev must be strictly positive.")
-        if self.camera_length_mm <= 0.0:
-            raise ValueError("DiffractionGeometry.camera_length_mm must be strictly positive.")
-        if len(self.detector_pixel_size_um) != 2:
-            raise ValueError("DiffractionGeometry.detector_pixel_size_um must have length 2.")
-        if len(self.detector_shape) != 2:
-            raise ValueError("DiffractionGeometry.detector_shape must have length 2.")
-        if any(value <= 0.0 for value in self.detector_pixel_size_um):
-            raise ValueError(
-                "DiffractionGeometry.detector_pixel_size_um values must be strictly positive."
-            )
-        if any(value <= 0 for value in self.detector_shape):
-            raise ValueError("DiffractionGeometry.detector_shape values must be strictly positive.")
-        if len(self.tilt_degrees) != 3:
-            raise ValueError("DiffractionGeometry.tilt_degrees must contain exactly three values.")
+        _require_geometry_frames(self)
+        _require_geometry_scales(self)
         object.__setattr__(self, "pattern_center", as_float_array(self.pattern_center, shape=(3,)))
-        if np.any(~np.isfinite(self.pattern_center)):
-            raise ValueError("DiffractionGeometry.pattern_center must be finite.")
-        if np.any((self.pattern_center[:2] < 0.0) | (self.pattern_center[:2] > 1.0)):
-            raise ValueError(
-                "DiffractionGeometry.pattern_center x and y components must lie in [0, 1]."
-            )
-        if self.pattern_center[2] <= 0.0:
-            raise ValueError("DiffractionGeometry.pattern_center z component must be positive.")
+        _require_pattern_center(self.pattern_center)
         object.__setattr__(self, "beam_direction_lab", normalize_vector(self.beam_direction_lab))
         object.__setattr__(
             self,
@@ -269,84 +391,9 @@ class DiffractionGeometry:
             tuple(float(value) for value in self.tilt_degrees),
         )
         if self.acquisition_geometry is not None:
-            if self.acquisition_geometry.specimen_frame != self.specimen_frame:
-                raise ValueError(
-                    "DiffractionGeometry.acquisition_geometry.specimen_frame must match "
-                    "DiffractionGeometry.specimen_frame."
-                )
-            if self.acquisition_geometry.detector_frame != self.detector_frame:
-                raise ValueError(
-                    "DiffractionGeometry.acquisition_geometry.detector_frame must match "
-                    "DiffractionGeometry.detector_frame."
-                )
-            if self.acquisition_geometry.laboratory_frame != self.laboratory_frame:
-                raise ValueError(
-                    "DiffractionGeometry.acquisition_geometry.laboratory_frame must match "
-                    "DiffractionGeometry.laboratory_frame."
-                )
-            if self.acquisition_geometry.specimen_to_laboratory is not None:
-                transform = self.acquisition_geometry.specimen_to_laboratory
-                if not np.allclose(transform.translation_vector, np.zeros(3), atol=1e-8):
-                    raise ValueError(
-                        "DiffractionGeometry currently requires a zero-translation "
-                        "specimen_to_laboratory transform."
-                    )
-                if not np.allclose(
-                    transform.rotation_matrix,
-                    self.specimen_to_lab_matrix,
-                    atol=1e-8,
-                ):
-                    raise ValueError(
-                        "DiffractionGeometry.specimen_to_lab_matrix must match the "
-                        "acquisition geometry specimen_to_laboratory transform."
-                    )
-            if (
-                self.calibration_record is not None
-                and self.acquisition_geometry.calibration_record is not None
-                and self.calibration_record != self.acquisition_geometry.calibration_record
-            ):
-                raise ValueError(
-                    "DiffractionGeometry.calibration_record must match the acquisition "
-                    "geometry calibration record when both are provided."
-                )
-            if (
-                self.measurement_quality is not None
-                and self.acquisition_geometry.measurement_quality is not None
-                and self.measurement_quality != self.acquisition_geometry.measurement_quality
-            ):
-                raise ValueError(
-                    "DiffractionGeometry.measurement_quality must match the acquisition "
-                    "geometry measurement quality when both are provided."
-                )
+            _require_acquisition_agreement(self, self.acquisition_geometry)
         if self.scattering_setup is not None:
-            if self.scattering_setup.laboratory_frame != self.laboratory_frame:
-                raise ValueError(
-                    "DiffractionGeometry.scattering_setup.laboratory_frame must match "
-                    "DiffractionGeometry.laboratory_frame."
-                )
-            if self.scattering_setup.radiation_type not in {"electron", "generic"}:
-                raise ValueError(
-                    "DiffractionGeometry currently supports only electron or generic "
-                    "scattering setups."
-                )
-            if not np.allclose(
-                self.scattering_setup.incident_beam_direction,
-                self.beam_direction_lab,
-                atol=1e-8,
-            ):
-                raise ValueError(
-                    "DiffractionGeometry.beam_direction_lab must match the scattering "
-                    "setup incident beam direction."
-                )
-            if self.scattering_setup.beam_energy_kev is not None and not np.isclose(
-                self.scattering_setup.beam_energy_kev,
-                self.beam_energy_kev,
-                atol=1e-8,
-            ):
-                raise ValueError(
-                    "DiffractionGeometry.beam_energy_kev must match the scattering setup "
-                    "beam energy when both are provided."
-                )
+            _require_scattering_agreement(self, self.scattering_setup)
 
     @classmethod
     def for_ebsd(

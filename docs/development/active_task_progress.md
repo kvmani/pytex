@@ -24,7 +24,7 @@ Baseline (2026-12-29; `python scripts/quality_metrics.py`, coverage at `0415246`
 - 1 property-test file;
 - full suite about 54 minutes.
 
-### Q3.2, Q3.5, Q3.6 every function above McCabe 15 (2026-12-29, Claude; in progress)
+### Q3.2, Q3.5, Q3.6 every function above McCabe 15 (2026-12-29, Claude; done)
 
 - Owner's instruction (2026-12-29): reduce the 20 functions still above McCabe 15. Q3.2
   (`diffraction`, 12) and Q3.5 (`adapters`, 5) move from Codex to Claude, and Claude takes the
@@ -87,6 +87,76 @@ Baseline (2026-12-29; `python scripts/quality_metrics.py`, coverage at `0415246`
   - `quality_baseline.json`: the five entries are gone. Above McCabe 15: 20 to 15; above 10: 79
     to 74; highest still 29 (`DiffractionGeometry.__post_init__`).
   - Next: Q3.2, the 12 `diffraction` functions.
+- **Q3.2 diffraction and the three of Q3.6, done (commit tagged `[Q3.2][Q3.6]`).** No function
+  under `src/` is above McCabe 15 now, and `complexity` in `quality_baseline.json` is empty. The
+  fifteen fall to:
+  - `diffraction`: `DiffractionGeometry.__post_init__` 29 to 4, `locate_stress_peak` 24 to 7,
+    `determine_lattice_parameters_le_bail` 22 to 6, `KinematicSimulation.simulate_spots` 20 to 5,
+    `detect_peaks` 19 to 6, `compute_kikuchi_map` 18 to 4, `refine_rietveld` 18 to 3,
+    `plan_kikuchi_route` 17 to 6, `profile_view` 17 to 5, `LatticeParameterResult.__post_init__`
+    16 to 6, `ConvergentBeamConfig.__post_init__` 16 to 3, `fit_planar_lattice` 16 to 3.
+  - `core`, `ebsd`, `texture`: `_coerce_plane_direction_vectors` 20 to 4,
+    `GrainSegmentation.merge_small_grains` 17 to 5,
+    `HarmonicODFReconstructionReport.__post_init__` 17 to 1.
+  - The steps. Validators become `_require_*` functions run in the original order, so the first
+    error a bad input meets is the same error; where the original set a field before checking it
+    (`pattern_center`, `specimen_to_lab_matrix`), the setter still runs first, because the state a
+    raising constructor leaves behind is part of what `record_calls` compares. The Le Bail fit
+    and the Rietveld refinement each gain one small frozen or counting dataclass
+    (`_LeBailModel`, `_RietveldObjective`) holding what their residual closures captured; the
+    residual, Jacobian options, evaluation budget and progress reports are unchanged.
+    `locate_stress_peak` splits into the window, the LPA correction, the profile fit, the
+    K-alpha2 strip, the net profile and one function per location method.
+  - Coverage first. Over the A/B test set, 39 of the new and changed functions had lines or
+    branches no test ran, almost all refusals. The tests below cover them, and all pass on the
+    old tree too:
+    - `test_diffraction_geometry_validation.py`, 31 tests: every geometry field, acquisition-record
+      and scattering-setup refusal, and the spot simulation's settings and orientation refusals.
+    - `test_harmonic_odf_report_validation.py`, 19 tests: one per report statistic.
+    - `test_xrd_result_validation.py`, 19 tests: the lattice-parameter result's cell, correlation
+      and profile refusals, a Le Bail fit on single-wavelength data, `profile_view`'s wavelength
+      and 2*theta = 0 refusals, and the Rietveld window refusals.
+    - `test_xrd_residual_stress_peaks.py`, 6 tests: a known Gaussian located without the LPA
+      correction by all three methods, a parabola through a top narrower than five points, and a
+      split top the parabola refuses.
+    - In existing files: ten `ConvergentBeamConfig` bounds (`test_cbed.py`), the spacing bound of
+      `compute_kikuchi_map` (`test_kikuchi_map.py`, 2), detection past the K-alpha2 limit and
+      without background subtraction (`test_xrd_peaks.py`, 2), raw indices without a phase
+      (`test_orientation.py`).
+  - Line coverage of the changed modules over that set, before and after the new tests:
+    `_diffraction_geometry` 84.8% to 94.5%, `harmonics` 85.2% to 90.9%,
+    `_lattice_parameter_result` 85.5% to 93.7%, `_diffraction_simulation` 89.1% to 93.0%,
+    `cbed` 90.2% to 93.1%; the other nine rise by up to 2 points or stay level.
+  - Left unrun, each checked: defensive guards no valid input reaches, which predate this
+    change. `DiffractionGeometry` with an acquisition record lacking its laboratory transform
+    (the record must name the geometry's laboratory frame, so `AcquisitionGeometry` always
+    carries it); `profile_view`'s three all-zero checks (a `MeasuredPowderPattern` refuses
+    all-zero intensity); `detect_peaks` filtering at a single scale (the scale grid always has
+    eight). Deep numerical corners: a profile fit that returns no peak, a K-alpha2 strip without
+    uncertainties, a half-maximum crossing at the window edge or on a flat step, every structure
+    factor zero, no trial lattice basis surviving refinement, a Rietveld start with no intensity.
+  - Evidence: `record_calls` A/B against `9ceed41` (the `[Q3.5]` commit), old `src` swapped in
+    place, every target recorded, raising calls included.
+    - Discovery over all of `tests/unit`, `tests/integration` and `tests/parity` found the 54
+      test files that reach the fifteen. Old 2,415 passed, 6 skipped; new the same.
+    - 618 tests, 2,924 recorded calls, 0 differ: 1,486 `locate_stress_peak`, 285
+      `LatticeParameterResult`, 274 `simulate_spots`, 259 `detect_peaks`, 230
+      `DiffractionGeometry`, 77 `fit_planar_lattice`, 64 `merge_small_grains`, 54
+      `ConvergentBeamConfig`, 37 `compute_kikuchi_map`, 36 `refine_rietveld`, 29
+      `plan_kikuchi_route`, 26 Le Bail fits, 25 harmonic reports, 21 `profile_view` and 21
+      `_coerce_plane_direction_vectors`. 48 of the calls raised, each with the same error type and
+      message.
+    - The files with new tests, A/B again in two runs: 173 and 88 tests passed on both trees,
+      146 and 86 recorded calls, 0 differ.
+  - `scripts/quality_metrics.py` reported the highest complexity as the highest *above the
+    limit*, so with nothing above 15 it said 0. It now measures every function
+    (`highest_complexity`), and `test_quality_ratchets.py` pins that: the highest is 15.
+  - Also passing: `ruff` (src, tests, scripts, worked_examples), `mypy src` (315 files),
+    `check_repo_integrity`, the ratchets, documentation policy, CI policy, repository integrity,
+    refactoring-tool and worked-example tests (252). The class-model figures and the worked
+    examples regenerate with no change.
+  - Program metrics: above McCabe 15, 20 to 0 over the three WPs (37 at the start of the
+    program); above 10, 79 to 59; highest, 29 to 15. Q3.6's 10-15 band (59 functions) stays open.
 
 ### Q4.4, Q4.5, Q4.7, Q4.8 every module above 2,000 lines (2026-12-29, Claude; done)
 

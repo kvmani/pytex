@@ -289,6 +289,20 @@ def coverage_summary(coverage_json: Path) -> dict[str, Any]:
     }
 
 
+def highest_complexity(over_ten: dict[str, int] | None = None) -> int:
+    """The highest McCabe complexity of any function, whatever the limit.
+
+    ``over_ten`` is :func:`complexity_offenders` at 10, when the caller already has it: the
+    highest of those is the answer, and only a tree with nothing above 10 needs every function
+    scanned.
+    """
+
+    above_ten = complexity_offenders(10) if over_ten is None else over_ten
+    if above_ten:
+        return max(above_ten.values())
+    return max(complexity_offenders(0).values(), default=0)
+
+
 def collect(coverage_json: Path | None = None) -> dict[str, Any]:
     """Every metric of the program for the current tree."""
 
@@ -303,7 +317,7 @@ def collect(coverage_json: Path | None = None) -> dict[str, Any]:
             "limit": COMPLEXITY_LIMIT,
             "over_limit": len(offenders),
             "over_10": len(over_ten),
-            "max": max(offenders.values(), default=0),
+            "max": highest_complexity(over_ten),
             "offenders": dict(sorted(offenders.items(), key=lambda kv: (-kv[1], kv[0]))),
         },
         "modules": {

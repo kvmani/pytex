@@ -1135,6 +1135,82 @@ class ProfileView:
         )
 
 
+def _profile_abscissa(
+    measured: MeasuredPowderPattern,
+    abscissa: ProfileAbscissa,
+    radiation: RadiationSpec | None,
+) -> tuple[np.ndarray, str]:
+    """The pattern's angles as ``abscissa``, with the axis label.
+
+    A spacing or scattering-vector abscissa needs a wavelength and is undefined at
+    2*theta = 0.
+    """
+
+    angles = np.asarray(measured.two_theta_deg, dtype=np.float64)
+    sine = np.sin(np.deg2rad(0.5 * angles))
+    if abscissa == "two_theta_deg":
+        return angles, "2*theta (degrees)"
+    if abscissa == "sin_squared_theta":
+        return np.square(sine), "sin^2(theta)"
+    spec = radiation if radiation is not None else measured.radiation
+    if spec is None:
+        raise ValueError(
+            f"The '{abscissa}' abscissa needs a wavelength, and neither the pattern nor the "
+            "call supplied a radiation."
+        )
+    wavelength = float(spec.wavelength_angstrom)
+    if np.any(sine <= 0.0):
+        raise ValueError(
+            "A spacing or scattering-vector abscissa is undefined at 2*theta = 0; restrict "
+            "the measured range."
+        )
+    if abscissa == "d_angstrom":
+        return wavelength / (2.0 * sine), "d (angstrom)"
+    return 4.0 * np.pi * sine / wavelength, "Q (1/angstrom)"
+
+
+def _normalized_ordinate(
+    intensity: np.ndarray, values: np.ndarray, normalization: IntensityNormalization
+) -> tuple[np.ndarray, str]:
+    """The intensities normalized as asked, and the word that says so ("" for none)."""
+
+    if normalization == "maximum":
+        peak = float(np.max(intensity))
+        if peak <= 0.0:
+            raise ValueError("Cannot normalize to the maximum of an all-zero pattern.")
+        return intensity / peak, "normalized"
+    if normalization == "integral":
+        order = np.argsort(values)
+        area = float(np.trapezoid(intensity[order], values[order]))
+        if area == 0.0:
+            raise ValueError("Cannot normalize to a zero integrated area.")
+        return intensity / abs(area), "area-normalized"
+    return intensity, ""
+
+
+def _scaled_ordinate(
+    ordinate: np.ndarray,
+    scale: IntensityScale,
+    *,
+    unit_label: str,
+    log_floor_fraction: float,
+) -> tuple[np.ndarray, str]:
+    """The ordinate on a linear, square-root or clipped logarithmic scale, with its label."""
+
+    if scale == "linear":
+        return ordinate, f"intensity ({unit_label})"
+    if scale == "sqrt":
+        return np.sqrt(np.maximum(ordinate, 0.0)), f"sqrt(intensity) ({unit_label})"
+    peak = float(np.max(ordinate))
+    if peak <= 0.0:
+        raise ValueError("Cannot take the logarithm of an all-zero pattern.")
+    floor = peak * float(log_floor_fraction)
+    return np.log10(np.maximum(ordinate, floor)), (
+        f"log10(intensity) ({unit_label}), "
+        f"clipped at {log_floor_fraction:g} of maximum"
+    )
+
+
 def profile_view(
     measured: MeasuredPowderPattern,
     *,
@@ -1213,69 +1289,15 @@ def profile_view(
     if not 0.0 < log_floor_fraction < 1.0:
         raise ValueError("log_floor_fraction must lie strictly inside (0, 1).")
 
-    angles = np.asarray(measured.two_theta_deg, dtype=np.float64)
     intensity = np.asarray(measured.intensity, dtype=np.float64)
-    sine = np.sin(np.deg2rad(0.5 * angles))
-
-    if abscissa == "two_theta_deg":
-        values = angles
-        label = "2*theta (degrees)"
-    elif abscissa == "sin_squared_theta":
-        values = np.square(sine)
-        label = "sin^2(theta)"
-    else:
-        spec = radiation if radiation is not None else measured.radiation
-        if spec is None:
-            raise ValueError(
-                f"The '{abscissa}' abscissa needs a wavelength, and neither the pattern nor the "
-                "call supplied a radiation."
-            )
-        wavelength = float(spec.wavelength_angstrom)
-        if np.any(sine <= 0.0):
-            raise ValueError(
-                "A spacing or scattering-vector abscissa is undefined at 2*theta = 0; restrict "
-                "the measured range."
-            )
-        if abscissa == "d_angstrom":
-            values = wavelength / (2.0 * sine)
-            label = "d (angstrom)"
-        else:
-            values = 4.0 * np.pi * sine / wavelength
-            label = "Q (1/angstrom)"
-
-    ordinate = intensity
-    if normalization == "maximum":
-        peak = float(np.max(ordinate))
-        if peak <= 0.0:
-            raise ValueError("Cannot normalize to the maximum of an all-zero pattern.")
-        ordinate = ordinate / peak
-        normalization_label = "normalized"
-    elif normalization == "integral":
-        order = np.argsort(values)
-        area = float(np.trapezoid(ordinate[order], values[order]))
-        if area == 0.0:
-            raise ValueError("Cannot normalize to a zero integrated area.")
-        ordinate = ordinate / abs(area)
-        normalization_label = "area-normalized"
-    else:
-        normalization_label = ""
-
-    unit = measured.intensity_unit.replace("_", " ")
-    if scale == "linear":
-        ordinate_label = f"intensity ({normalization_label or unit})"
-    elif scale == "sqrt":
-        ordinate = np.sqrt(np.maximum(ordinate, 0.0))
-        ordinate_label = f"sqrt(intensity) ({normalization_label or unit})"
-    else:
-        peak = float(np.max(ordinate))
-        if peak <= 0.0:
-            raise ValueError("Cannot take the logarithm of an all-zero pattern.")
-        floor = peak * float(log_floor_fraction)
-        ordinate = np.log10(np.maximum(ordinate, floor))
-        ordinate_label = (
-            f"log10(intensity) ({normalization_label or unit}), "
-            f"clipped at {log_floor_fraction:g} of maximum"
-        )
+    values, label = _profile_abscissa(measured, abscissa, radiation)
+    ordinate, normalization_label = _normalized_ordinate(intensity, values, normalization)
+    ordinate, ordinate_label = _scaled_ordinate(
+        ordinate,
+        scale,
+        unit_label=normalization_label or measured.intensity_unit.replace("_", " "),
+        log_floor_fraction=log_floor_fraction,
+    )
 
     return ProfileView(
         name=f"{measured.name} [{abscissa}, {scale}]",

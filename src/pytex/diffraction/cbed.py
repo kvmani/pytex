@@ -656,6 +656,75 @@ def holz_ring_radii_inv_angstrom(
 # --------------------------------------------------------------------------- #
 
 
+def _require_cbed_optics(config: ConvergentBeamConfig) -> None:
+    """Beam energy, convergence angle, thickness and camera constant are positive."""
+
+    if not np.isfinite(config.beam_energy_kev) or config.beam_energy_kev <= 0.0:
+        raise ValueError("beam_energy_kev must be finite and strictly positive.")
+    if (
+        not np.isfinite(config.convergence_semi_angle_mrad)
+        or config.convergence_semi_angle_mrad <= 0.0
+    ):
+        raise ValueError(
+            "convergence_semi_angle_mrad must be finite and strictly positive; a "
+            "zero convergence angle is a parallel beam, which is SAED and is "
+            "simulated by pytex.diffraction.kinematic."
+        )
+    if not np.isfinite(config.thickness_angstrom) or config.thickness_angstrom <= 0.0:
+        raise ValueError("thickness_angstrom must be finite and strictly positive.")
+    if config.camera_constant_mm_angstrom <= 0.0:
+        raise ValueError("camera_constant_mm_angstrom must be strictly positive.")
+
+
+def _require_cbed_sampling(config: ConvergentBeamConfig) -> None:
+    """The reflection bounds are positive and each disc has enough samples."""
+
+    if config.max_index <= 0:
+        raise ValueError("max_index must be strictly positive.")
+    if config.g_max_inv_angstrom <= 0.0:
+        raise ValueError("g_max_inv_angstrom must be strictly positive.")
+    if config.max_excitation_error_inv_angstrom < 0.0:
+        raise ValueError("max_excitation_error_inv_angstrom must be non-negative.")
+    if config.disc_samples < 3:
+        raise ValueError("disc_samples must be at least 3 to resolve a rocking curve.")
+
+
+def _require_cbed_method(config: ConvergentBeamConfig) -> None:
+    """A known method, and absorption only with the coupled (Bloch-wave) one."""
+
+    if config.method not in {"two-beam", "bloch"}:
+        raise ValueError(
+            f"method must be 'two-beam' or 'bloch'; got '{config.method}'. Symmetry "
+            "analysis requires 'bloch', because a two-beam disc is symmetric in s by "
+            "construction and would report symmetry the crystal may not have."
+        )
+    if config.absorption is not None and config.method != "bloch":
+        raise ValueError(
+            "Absorption is only meaningful in the coupled calculation: the two-beam disc "
+            "path evaluates a closed form that has no absorptive term. Set "
+            "method='bloch' or leave absorption as None."
+        )
+
+
+def _require_cbed_laue_zones(config: ConvergentBeamConfig) -> None:
+    """The zeroth Laue zone is in the beam set; higher ones only with the Bloch-wave method."""
+
+    if not config.laue_zones:
+        raise ValueError("laue_zones must name at least one Laue zone, normally 0.")
+    if 0 not in config.laue_zones:
+        raise ValueError(
+            "laue_zones must include 0: the zeroth Laue zone carries the discs the "
+            "pattern is drawn from, and a calculation without it would have nothing to "
+            "plot."
+        )
+    if config.method != "bloch" and set(config.laue_zones) != {0}:
+        raise ValueError(
+            "Higher-order Laue zone beams only affect a coupled calculation. In the "
+            "two-beam path each disc is independent, so a HOLZ reflection could not "
+            "change it. Set method='bloch'."
+        )
+
+
 @dataclass(frozen=True, slots=True)
 class ConvergentBeamConfig:
     """Everything the microscope contributes to a CBED pattern.
@@ -734,55 +803,10 @@ class ConvergentBeamConfig:
     holz_g_max_inv_angstrom: float = 6.0
 
     def __post_init__(self) -> None:
-        if not np.isfinite(self.beam_energy_kev) or self.beam_energy_kev <= 0.0:
-            raise ValueError("beam_energy_kev must be finite and strictly positive.")
-        if (
-            not np.isfinite(self.convergence_semi_angle_mrad)
-            or self.convergence_semi_angle_mrad <= 0.0
-        ):
-            raise ValueError(
-                "convergence_semi_angle_mrad must be finite and strictly positive; a "
-                "zero convergence angle is a parallel beam, which is SAED and is "
-                "simulated by pytex.diffraction.kinematic."
-            )
-        if not np.isfinite(self.thickness_angstrom) or self.thickness_angstrom <= 0.0:
-            raise ValueError("thickness_angstrom must be finite and strictly positive.")
-        if self.camera_constant_mm_angstrom <= 0.0:
-            raise ValueError("camera_constant_mm_angstrom must be strictly positive.")
-        if self.max_index <= 0:
-            raise ValueError("max_index must be strictly positive.")
-        if self.g_max_inv_angstrom <= 0.0:
-            raise ValueError("g_max_inv_angstrom must be strictly positive.")
-        if self.max_excitation_error_inv_angstrom < 0.0:
-            raise ValueError("max_excitation_error_inv_angstrom must be non-negative.")
-        if self.disc_samples < 3:
-            raise ValueError("disc_samples must be at least 3 to resolve a rocking curve.")
-        if self.method not in {"two-beam", "bloch"}:
-            raise ValueError(
-                f"method must be 'two-beam' or 'bloch'; got '{self.method}'. Symmetry "
-                "analysis requires 'bloch', because a two-beam disc is symmetric in s by "
-                "construction and would report symmetry the crystal may not have."
-            )
-        if self.absorption is not None and self.method != "bloch":
-            raise ValueError(
-                "Absorption is only meaningful in the coupled calculation: the two-beam disc "
-                "path evaluates a closed form that has no absorptive term. Set "
-                "method='bloch' or leave absorption as None."
-            )
-        if not self.laue_zones:
-            raise ValueError("laue_zones must name at least one Laue zone, normally 0.")
-        if 0 not in self.laue_zones:
-            raise ValueError(
-                "laue_zones must include 0: the zeroth Laue zone carries the discs the "
-                "pattern is drawn from, and a calculation without it would have nothing to "
-                "plot."
-            )
-        if self.method != "bloch" and set(self.laue_zones) != {0}:
-            raise ValueError(
-                "Higher-order Laue zone beams only affect a coupled calculation. In the "
-                "two-beam path each disc is independent, so a HOLZ reflection could not "
-                "change it. Set method='bloch'."
-            )
+        _require_cbed_optics(self)
+        _require_cbed_sampling(self)
+        _require_cbed_method(self)
+        _require_cbed_laue_zones(self)
         if self.holz_max_index <= 0:
             raise ValueError("holz_max_index must be strictly positive.")
         if self.holz_g_max_inv_angstrom <= 0.0:

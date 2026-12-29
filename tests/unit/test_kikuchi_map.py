@@ -468,3 +468,26 @@ def test_construction_guards_on_the_records(cubic_map) -> None:
             bands=cubic_map.bands,
             zone_axes=cubic_map.zone_axes,
         )
+
+
+def test_a_spacing_bound_keeps_only_the_wider_bands(nickel, cubic_map):
+    """``min_d_spacing_angstrom`` drops every band narrower in d than the bound, and only those."""
+
+    bound = 1.2
+    bounded = compute_kikuchi_map(
+        nickel,
+        beam_energy_kev=200.0,
+        max_index=4,
+        zone_axis_max_index=3,
+        min_d_spacing_angstrom=bound,
+    )
+    spacings = np.array([band.d_spacing_angstrom for band in bounded.bands])
+    assert np.all(spacings >= bound)
+    unbounded = np.array([band.d_spacing_angstrom for band in cubic_map.bands])
+    assert np.any(unbounded < bound)
+    assert sorted(spacings.round(6)) == sorted(unbounded[unbounded >= bound].round(6))
+
+
+def test_a_spacing_bound_above_every_plane_is_refused(nickel):
+    with pytest.raises(ValueError, match=r"^No lattice plane satisfies the Bragg condition"):
+        compute_kikuchi_map(nickel, beam_energy_kev=200.0, min_d_spacing_angstrom=10.0)

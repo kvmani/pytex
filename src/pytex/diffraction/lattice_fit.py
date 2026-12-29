@@ -787,6 +787,141 @@ def _fit_from_two_picks(
     )
 
 
+def _require_lattice_fit_request(
+    picked: np.ndarray,
+    inlier_fraction: float,
+    centre_leash_fraction: float,
+    max_iterations: int,
+) -> None:
+    """At least two picks, and every setting in its range."""
+
+    if picked.shape[0] < 2:
+        raise ValueError("At least two spots are needed to define a two-dimensional lattice.")
+    if not 0.0 < inlier_fraction <= 1.0:
+        raise ValueError("inlier_fraction must lie in (0, 1].")
+    if not 0.0 <= centre_leash_fraction <= 2.0:
+        raise ValueError("centre_leash_fraction must lie in [0, 2].")
+    if max_iterations <= 0:
+        raise ValueError("max_iterations must be strictly positive.")
+
+
+def _pick_tolerance(picked: np.ndarray, inlier_fraction: float) -> float:
+    """The inlier tolerance: a fraction of the shortest distance between two picks.
+
+    One tolerance, derived from the data and shared by every candidate. The shortest difference
+    between two picks is an upper bound on the lattice spacing, so a fraction of it is a length
+    in the same units as the picking error -- and, crucially, it does not move when a candidate
+    lattice does.
+    """
+
+    differences = (picked[:, None, :] - picked[None, :, :]).reshape(-1, 2)
+    lengths = np.linalg.norm(differences, axis=1)
+    shortest = float(lengths[lengths > 1e-12].min())
+    return inlier_fraction * shortest
+
+
+def _seed_attempts(
+    picked: np.ndarray,
+    supplied_centre: np.ndarray,
+    *,
+    refine_centre: bool,
+    tolerance: float,
+    centre_leash_fraction: float,
+    max_iterations: int,
+) -> list[_Attempt]:
+    """A refined fit from every candidate basis that does not degenerate; at least one."""
+
+    attempts: list[_Attempt] = []
+    for seed in _candidate_bases(picked, supplied_centre, _SEED_CANDIDATES):
+        try:
+            attempts.append(
+                _fit_from_seed(
+                    picked,
+                    supplied_centre,
+                    seed,
+                    refine_centre=refine_centre,
+                    tolerance=tolerance,
+                    centre_leash_fraction=centre_leash_fraction,
+                    max_iterations=max_iterations,
+                )
+            )
+        except _DegenerateBasisError:
+            continue
+    if not attempts:
+        raise ValueError(
+            "No trial basis survived refinement: every candidate either collapsed onto a line or "
+            "was longer than the whole picked set. The spots are too nearly collinear, or too few "
+            "of them are distinct, to define a lattice. Pick a spot off the row you have."
+        )
+    return attempts
+
+
+def _best_attempt(
+    attempts: list[_Attempt], tolerance: float, spot_count: int
+) -> tuple[_Attempt, bool]:
+    """The fit the evidence favours, and whether it leaves most picks unexplained.
+
+    Ranked by evidence, not by inlier count: see `_Attempt.evidence` for why counting hits
+    alone always rewards the finer lattice, and what replaces it. Residual breaks ties between
+    models that are equally surprising. The attempts are sorted in place.
+
+    Safety net. The evidence criterion assumes some candidate is roughly right; when none is,
+    it can crown a coarse lattice that explains almost nothing. Falling back to the
+    most-explained fit keeps the overlay useful, and the note says plainly that the lattice is
+    not established.
+    """
+
+    attempts.sort(key=lambda item: (-item.evidence(tolerance), round(item.rms, 6)))
+    best = attempts[0]
+    poorly_determined = float(best.inliers.sum()) < 0.6 * spot_count
+    if poorly_determined:
+        best = max(attempts, key=lambda item: (int(item.inliers.sum()), -round(item.rms, 6)))
+    return best, poorly_determined
+
+
+def _fit_notes(
+    *, declined_refinement: bool, spot_count: int, poorly_determined: bool, leashed: bool
+) -> list[str]:
+    """What the user must know about how far the fit can be trusted."""
+
+    notes: list[str] = []
+    if declined_refinement:
+        notes.append(_DECLINED_REFINEMENT_NOTE.format(count=spot_count))
+    if poorly_determined:
+        notes.append(
+            "No candidate lattice explains most of these picks, so the overlay is a best effort "
+            "rather than a fit. Check the transmitted beam first, then look for a pick that is "
+            "not a reflection; two spots on one row and nothing off it will also do this."
+        )
+    if leashed:
+        notes.append(
+            "The centre refinement reached its limit of half a lattice spacing from the picked "
+            "position. Past that a fit stops correcting the pick and starts choosing a different "
+            "node as the origin, so it is held here: nudge the beam closer and refine again."
+        )
+    return notes
+
+
+def _picks_sharing_a_node(assignment: np.ndarray) -> set[int]:
+    """Every pick assigned to a lattice node another pick also has.
+
+    Two picks on one node cannot both be right, and the fit must not average them into a
+    plausible-looking answer. It happens when one reflection is clicked twice, and when the
+    centre is more than half a spacing out -- the second being exactly what a user is trying
+    to fix, so it is reported rather than quietly resolved.
+    """
+
+    seen: dict[tuple[int, int], int] = {}
+    duplicated: set[int] = set()
+    for index in range(assignment.shape[0]):
+        key = (int(assignment[index, 0]), int(assignment[index, 1]))
+        if key in seen:
+            duplicated.update({seen[key], index})
+        else:
+            seen[key] = index
+    return duplicated
+
+
 def fit_planar_lattice(
     positions: Any,
     centre: Any,
@@ -895,14 +1030,7 @@ def fit_planar_lattice(
 
     picked = as_float_array(np.asarray(positions, dtype=float).reshape(-1, 2), shape=(None, 2))
     supplied_centre = as_float_array(centre, shape=(2,))
-    if picked.shape[0] < 2:
-        raise ValueError("At least two spots are needed to define a two-dimensional lattice.")
-    if not 0.0 < inlier_fraction <= 1.0:
-        raise ValueError("inlier_fraction must lie in (0, 1].")
-    if not 0.0 <= centre_leash_fraction <= 2.0:
-        raise ValueError("centre_leash_fraction must lie in [0, 2].")
-    if max_iterations <= 0:
-        raise ValueError("max_iterations must be strictly positive.")
+    _require_lattice_fit_request(picked, inlier_fraction, centre_leash_fraction, max_iterations)
 
     # Too few spots to solve for the centre. Say so and hold it; see
     # `_MIN_SPOTS_FOR_CENTRE_REFINEMENT` for why this is not a conservative
@@ -913,49 +1041,16 @@ def fit_planar_lattice(
     if picked.shape[0] == _EXACT_BASIS_SPOTS:
         return _fit_from_two_picks(picked, supplied_centre, declined_refinement)
 
-    # One tolerance, derived from the data and shared by every candidate. The
-    # shortest difference between two picks is an upper bound on the lattice
-    # spacing, so a fraction of it is a length in the same units as the picking
-    # error — and, crucially, it does not move when a candidate lattice does.
-    differences = (picked[:, None, :] - picked[None, :, :]).reshape(-1, 2)
-    lengths = np.linalg.norm(differences, axis=1)
-    shortest = float(lengths[lengths > 1e-12].min())
-    tolerance = inlier_fraction * shortest
-
-    attempts: list[_Attempt] = []
-    for seed in _candidate_bases(picked, supplied_centre, _SEED_CANDIDATES):
-        try:
-            attempts.append(
-                _fit_from_seed(
-                    picked,
-                    supplied_centre,
-                    seed,
-                    refine_centre=refine_centre,
-                    tolerance=tolerance,
-                    centre_leash_fraction=centre_leash_fraction,
-                    max_iterations=max_iterations,
-                )
-            )
-        except _DegenerateBasisError:
-            continue
-    if not attempts:
-        raise ValueError(
-            "No trial basis survived refinement: every candidate either collapsed onto a line or "
-            "was longer than the whole picked set. The spots are too nearly collinear, or too few "
-            "of them are distinct, to define a lattice. Pick a spot off the row you have."
-        )
-    # Rank by evidence, not by inlier count: see `_Attempt.evidence` for why
-    # counting hits alone always rewards the finer lattice, and what replaces it.
-    # Residual breaks ties between models that are equally surprising.
-    attempts.sort(key=lambda item: (-item.evidence(tolerance), round(item.rms, 6)))
-    best = attempts[0]
-    # Safety net. The evidence criterion assumes some candidate is roughly right;
-    # when none is, it can crown a coarse lattice that explains almost nothing.
-    # Falling back to the most-explained fit keeps the overlay useful, and the
-    # note says plainly that the lattice is not established.
-    poorly_determined = float(best.inliers.sum()) < 0.6 * picked.shape[0]
-    if poorly_determined:
-        best = max(attempts, key=lambda item: (int(item.inliers.sum()), -round(item.rms, 6)))
+    tolerance = _pick_tolerance(picked, inlier_fraction)
+    attempts = _seed_attempts(
+        picked,
+        supplied_centre,
+        refine_centre=refine_centre,
+        tolerance=tolerance,
+        centre_leash_fraction=centre_leash_fraction,
+        max_iterations=max_iterations,
+    )
+    best, poorly_determined = _best_attempt(attempts, tolerance, picked.shape[0])
     basis = best.basis
     working_centre = best.centre
     assignment = best.assignment
@@ -963,37 +1058,14 @@ def fit_planar_lattice(
     residuals = best.residuals
     inliers = best.inliers
     iterations = best.iterations
-    leashed = best.leashed
 
-    notes: list[str] = []
-    if declined_refinement:
-        notes.append(_DECLINED_REFINEMENT_NOTE.format(count=picked.shape[0]))
-    if poorly_determined:
-        notes.append(
-            "No candidate lattice explains most of these picks, so the overlay is a best effort "
-            "rather than a fit. Check the transmitted beam first, then look for a pick that is "
-            "not a reflection; two spots on one row and nothing off it will also do this."
-        )
-    if leashed:
-        notes.append(
-            "The centre refinement reached its limit of half a lattice spacing from the picked "
-            "position. Past that a fit stops correcting the pick and starts choosing a different "
-            "node as the origin, so it is held here: nudge the beam closer and refine again."
-        )
-
-    # Two picks on one node cannot both be right, and the fit must not average
-    # them into a plausible-looking answer. It happens when one reflection is
-    # clicked twice, and when the centre is more than half a spacing out — the
-    # second being exactly what a user is trying to fix, so it is reported rather
-    # than quietly resolved.
-    seen: dict[tuple[int, int], int] = {}
-    duplicated: set[int] = set()
-    for index in range(assignment.shape[0]):
-        key = (int(assignment[index, 0]), int(assignment[index, 1]))
-        if key in seen:
-            duplicated.update({seen[key], index})
-        else:
-            seen[key] = index
+    notes = _fit_notes(
+        declined_refinement=declined_refinement,
+        spot_count=picked.shape[0],
+        poorly_determined=poorly_determined,
+        leashed=best.leashed,
+    )
+    duplicated = _picks_sharing_a_node(assignment)
     if duplicated:
         inliers = inliers & ~np.isin(np.arange(picked.shape[0]), sorted(duplicated))
         notes.append(

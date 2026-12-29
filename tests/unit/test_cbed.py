@@ -808,3 +808,27 @@ def test_bloch_describe_and_json_report_the_coupling(zincblende: Phase) -> None:
     assert payload["holz_beam_count"] > 0
     assert payload["absorption"]["reflection_ratio"] == pytest.approx(0.1)
     assert payload["predicted_diffraction_group"] == "4_Rmm_R"
+
+
+@pytest.mark.parametrize(
+    ("settings", "message"),
+    [
+        ({"beam_energy_kev": 0.0}, r"^beam_energy_kev must be finite and strictly positive"),
+        ({"beam_energy_kev": np.nan}, r"^beam_energy_kev must be finite and strictly positive"),
+        ({"convergence_semi_angle_mrad": np.inf}, r"^convergence_semi_angle_mrad must be"),
+        ({"thickness_angstrom": -1.0}, r"^thickness_angstrom must be finite and strictly"),
+        ({"camera_constant_mm_angstrom": 0.0}, r"^camera_constant_mm_angstrom must be strictly"),
+        ({"max_index": 0}, r"^max_index must be strictly positive"),
+        ({"g_max_inv_angstrom": 0.0}, r"^g_max_inv_angstrom must be strictly positive"),
+        ({"max_excitation_error_inv_angstrom": -0.01}, r"^max_excitation_error_inv_angstrom"),
+        ({"disc_samples": 2}, r"^disc_samples must be at least 3"),
+        ({"method": "bloch", "laue_zones": ()}, r"^laue_zones must name at least one"),
+    ],
+)
+def test_the_configuration_refuses_impossible_optics_and_sampling(
+    settings: dict[str, object], message: str
+) -> None:
+    """Each optical and sampling bound is checked on its own, in the order the fields read."""
+
+    with pytest.raises(ValueError, match=message):
+        ConvergentBeamConfig(**settings)  # type: ignore[arg-type]
