@@ -114,6 +114,10 @@ Baseline (2026-12-29; `python scripts/quality_metrics.py`, coverage at `0415246`
   - worked examples regenerated with no change; Sphinx on the frozen copy, 0 warnings, and the
     built reference documents the same 3,889 objects as a build from before the splits (none
     lost, none added);
+  - JSON contracts, measured after the commit (`d65e084`): a pytest plugin recorded every payload
+    `to_json_contract` returns across the 15 test files that serialize (148 payloads, 44 contract
+    types), on the tree before these splits (`389f904`) and on `d65e084`. They are identical once
+    `provenance.source_path`, which records each tree's own fixture location, is normalised;
   - `ruff`, `mypy src`, the integrity check and the class atlas (no change) pass;
     `module_lines` is empty.
 - Metrics: modules above 2,000 lines 4 to 0; the largest module is `core/miller.py` (1,970),
