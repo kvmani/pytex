@@ -24,7 +24,7 @@ from __future__ import annotations
 import base64
 import io
 import zipfile
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
 import numpy as np
@@ -121,12 +121,39 @@ def montage(
     return canvas
 
 
-def zip_bytes(files: Mapping[str, bytes]) -> bytes:
-    """Files as a deflated ZIP archive, in the order given."""
+#: The time stamped on every file in an archive PyTex writes: 1980-01-01 00:00, the earliest a
+#: ZIP entry can hold. ``zipfile`` would otherwise stamp the moment of writing, and the same
+#: result would download as different bytes every time.
+ZIP_ENTRY_TIME = (1980, 1, 1, 0, 0, 0)
+
+
+def zip_bytes(files: Mapping[str, bytes] | Iterable[tuple[str, bytes]]) -> bytes:
+    """Files as a deflated ZIP archive, in the order given, whose bytes depend on nothing else.
+
+    Purpose
+    -------
+    Every archive the workbench offers is written here: an image series, the report bundle and
+    the XLSX workbook (itself a ZIP). Each entry carries :data:`ZIP_ENTRY_TIME` and the
+    owner-only read and write permission ``zipfile`` gives a file, so the same files give the
+    same bytes: a download can be checked by its checksum, and two downloads of one result
+    compare equal.
+
+    Inputs
+    ------
+    ``files`` maps each name to its bytes, or is a sequence of ``(name, bytes)`` pairs.
+
+    Output
+    ------
+    The archive's bytes.
+    """
+    entries = files.items() if isinstance(files, Mapping) else files
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-        for name, payload in files.items():
-            archive.writestr(name, payload)
+        for name, payload in entries:
+            entry = zipfile.ZipInfo(name, date_time=ZIP_ENTRY_TIME)
+            entry.compress_type = zipfile.ZIP_DEFLATED
+            entry.external_attr = 0o600 << 16
+            archive.writestr(entry, payload)
     return buffer.getvalue()
 
 

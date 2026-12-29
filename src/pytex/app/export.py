@@ -35,7 +35,6 @@ import html
 import io
 import json
 import re
-import zipfile
 from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
@@ -45,6 +44,7 @@ from xml.sax.saxutils import escape
 from pytex.app.contracts import to_jsonable
 from pytex.app.errors import InvalidInputError
 from pytex.app.mathml import to_latex, to_markup
+from pytex.app.rasters import zip_bytes
 from pytex.app.results import REPORT_SECTIONS, reader_text
 
 __all__ = [
@@ -755,21 +755,17 @@ def result_to_bundle(result: Mapping[str, Any]) -> bytes:
     """
 
     figures = _all_figures(result)
-    buffer = io.BytesIO()
-    with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-        archive.writestr(
-            "report.md",
-            result_to_markdown(
-                result, figure_link=lambda figure: f"figures/{_slug(str(figure['key']))}.svg"
-            ),
-        )
-        for figure in figures:
-            archive.writestr(
-                f"figures/{_slug(str(figure['key']))}.svg", str(figure["svg"]).encode("utf-8")
-            )
-        archive.writestr("report.html", result_to_html(result))
-        archive.writestr("result.json", result_to_json(result))
-    return buffer.getvalue()
+    report = result_to_markdown(
+        result, figure_link=lambda figure: f"figures/{_slug(str(figure['key']))}.svg"
+    )
+    files: list[tuple[str, bytes]] = [("report.md", report)]
+    files.extend(
+        (f"figures/{_slug(str(figure['key']))}.svg", str(figure["svg"]).encode("utf-8"))
+        for figure in figures
+    )
+    files.append(("report.html", result_to_html(result)))
+    files.append(("result.json", result_to_json(result)))
+    return zip_bytes(files)
 
 
 def _all_figures(result: Mapping[str, Any]) -> list[Mapping[str, Any]]:
@@ -1037,11 +1033,7 @@ def write_xlsx(sheets: Mapping[str, Mapping[str, Any]]) -> bytes:
         rows.extend([list(row) for row in content.get("rows", [])])
         parts[f"xl/worksheets/sheet{index + 1}.xml"] = _sheet_xml(rows)
 
-    buffer = io.BytesIO()
-    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
-        for name, payload in parts.items():
-            archive.writestr(name, payload)
-    return buffer.getvalue()
+    return zip_bytes(parts)
 
 
 def _sheet_name(name: str) -> str:

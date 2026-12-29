@@ -64,6 +64,13 @@ downstream analyses depend on them.
 
 ### Fixed
 
+- Archives the workbench offers (the HREM image series, the report bundle and the
+  XLSX workbook, which is itself a ZIP) no longer stamp each file with the moment it
+  was written. Every entry now carries 1980-01-01 00:00, so the same result
+  downloads as the same bytes and a download can be checked by its checksum. Only
+  the timestamps changed: the bundles and workbooks of all 108 workbench examples are
+  otherwise byte-identical to before. The report and workbook still record the
+  export time in their contents, as provenance.
 - A von Mises-Fisher kernel ODF now agrees with its own pole figures. The pole
   response used the kernel itself, `K(theta)`, on the sphere, which is not the
   projection of the orientation kernel: 0.6 % of the peak off at a 10 degree

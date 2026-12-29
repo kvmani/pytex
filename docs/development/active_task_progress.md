@@ -24,6 +24,31 @@ Baseline (2026-12-29; `python scripts/quality_metrics.py`, coverage at `0415246`
 - 1 property-test file;
 - full suite about 54 minutes.
 
+### Reproducible ZIP downloads (2026-12-29, Claude; done; owner request, outside the WP register)
+
+- Defect, found in Q4.6 (entry below): `zipfile.writestr(name, ...)` stamps each entry with the
+  current time. The HREM focal-series download therefore differed between two runs of one
+  example, and so did every report bundle and XLSX workbook.
+- Fix: `pytex.app.rasters.zip_bytes` is now the one archive writer. Each entry carries
+  `ZIP_ENTRY_TIME` (1980-01-01 00:00, the earliest a ZIP can hold) and the permission and
+  compression `writestr` gave before. It also accepts `(name, bytes)` pairs, so
+  `export.result_to_bundle` keeps its exact entry order. `result_to_bundle` and `write_xlsx` now
+  call it instead of writing their own archives.
+- Tests (`test_app_export.py::TestArchivesAreReproducible`): an archive, the bundle and the
+  workbook are written under two system clocks three years apart, with the export time frozen,
+  and must be identical. All three failed before the fix, at byte 10 of the first entry (its
+  modification time), and pass after it.
+- Evidence:
+  - the old writers (`HEAD` before the fix) at a clock of 1980-01-01 against the new ones: all
+    216 bundles and workbooks of the 108 workbench examples, and both HREM series archives, are
+    byte-identical. The old module was loaded from the scratchpad, so it was pointed at the real
+    math font; otherwise its HTML omits the font, which is a test-setup artefact;
+  - the HREM focal-series example run in two processes now gives identical results;
+  - targeted tests: export, figures, result stages, mathml, EBSD import, HRTEM multislice, TEM
+    HREM, XRD stress, XRD lattice report and composite SAED export, 250 passed; `ruff`, `mypy src`.
+- Not changed: the report and the workbook still record the export time, to the second, as
+  provenance.
+
 ### Q4.6 split `app/services/variants.py` (2026-12-29, Claude; done)
 
 - Released in the handoff below, then taken back by Claude the same day at the owner's request.

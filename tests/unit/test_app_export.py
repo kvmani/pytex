@@ -12,12 +12,16 @@ from __future__ import annotations
 import csv
 import io
 import json
+import time
 import zipfile
+from collections.abc import Callable
+from datetime import datetime, tzinfo
 from typing import Any
 from xml.etree import ElementTree
 
 import pytest
 
+import pytex.app.export as export_module
 from pytex.app import REGISTRY
 from pytex.app.errors import InvalidInputError
 from pytex.app.export import (
@@ -30,6 +34,7 @@ from pytex.app.export import (
     result_to_xlsx,
     write_xlsx,
 )
+from pytex.app.rasters import zip_bytes
 
 _MAIN = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
 
@@ -381,3 +386,59 @@ class TestManifestPublishesTheFormats:
         for entry in REGISTRY.manifest()["export_formats"]:
             assert entry["label"]
             assert entry["description"]
+
+
+class _FrozenDatetime(datetime):
+    """A clock that always reads 2026-01-01, for the export time a download records."""
+
+    @classmethod
+    def now(cls, tz: tzinfo | None = None) -> _FrozenDatetime:
+        return cls(2026, 1, 1, tzinfo=tz)
+
+
+class TestArchivesAreReproducible:
+    """A ZIP holds what was put in it and nothing else, so the same files give the same bytes.
+
+    ``zipfile`` stamps each entry with the moment it is written. Without a fixed stamp the same
+    result downloaded twice gave two different files, and a checksum or a byte comparison of a
+    download meant nothing. The two clocks below are three years apart.
+    """
+
+    _CLOCKS = (1_700_000_000.0, 1_800_000_000.0)
+
+    def _written_at(
+        self, clock: float, monkeypatch: pytest.MonkeyPatch, write: Callable[[], bytes]
+    ) -> bytes:
+        monkeypatch.setattr(time, "time", lambda: clock)
+        return write()
+
+    def test_an_archive_depends_only_on_its_files(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        files = {"index.csv": b"image,defocus_nm\na.tif,-40\n", "images/a.tif": b"II*\x00data"}
+
+        def write() -> bytes:
+            return zip_bytes(files)
+
+        first = self._written_at(self._CLOCKS[0], monkeypatch, write)
+        second = self._written_at(self._CLOCKS[1], monkeypatch, write)
+
+        assert first == second
+        with zipfile.ZipFile(io.BytesIO(first)) as archive:
+            assert archive.namelist() == list(files)
+            assert {entry.date_time for entry in archive.infolist()} == {(1980, 1, 1, 0, 0, 0)}
+            assert {name: archive.read(name) for name in archive.namelist()} == files
+
+    @pytest.mark.parametrize("fmt", ["xlsx", "zip"])
+    def test_a_download_changes_only_with_what_it_holds(
+        self, result: dict[str, Any], fmt: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # The export time is provenance the download records on purpose, so it is frozen here.
+        # What must not change the bytes is the moment the archive happens to be written.
+        monkeypatch.setattr(export_module, "datetime", _FrozenDatetime)
+
+        def write() -> bytes:
+            return export_result(result, fmt=fmt)[0]
+
+        first = self._written_at(self._CLOCKS[0], monkeypatch, write)
+        second = self._written_at(self._CLOCKS[1], monkeypatch, write)
+
+        assert first == second
