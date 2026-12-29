@@ -56,15 +56,36 @@ from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
+from xml.etree.ElementTree import ParseError
 
 from pytex.app.errors import InvalidInputError
 
 __all__ = [
+    "READER_FAILURES",
     "describe_upload",
     "uploaded_bytes",
     "uploaded_file",
     "uploaded_name_and_text",
 ]
+
+#: What a file reader raises when the file it was given is not what it claims to
+#: be: bytes that cannot be read or decoded (``OSError``, ``EOFError`` for a
+#: truncated compressed stream, ``UnicodeDecodeError``), malformed XML
+#: (``ParseError``), a missing element, attribute or column (``KeyError``,
+#: ``IndexError``), and values of the wrong kind (``ValueError``, ``TypeError``).
+#: An upload service turns these, and only these, into an input error beside the
+#: control that took the file. Anything else escaping a reader (an
+#: ``AttributeError``, a ``NameError``) is a defect in PyTex, and the server
+#: reports it as one instead of blaming the file.
+READER_FAILURES: tuple[type[Exception], ...] = (
+    OSError,
+    EOFError,
+    ValueError,
+    KeyError,
+    IndexError,
+    TypeError,
+    ParseError,
+)
 
 
 def uploaded_name_and_text(

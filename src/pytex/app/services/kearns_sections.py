@@ -112,13 +112,13 @@ def _expected_reflections(phase: Any, radiation: Any, low: float, high: float) -
 
 def _read_pattern(item: Any, *, field: str, radiation: Any) -> Any:
     from pytex.app.services.xrd import PATTERN_FILE_SUFFIXES
-    from pytex.app.uploads import uploaded_file
+    from pytex.app.uploads import READER_FAILURES, uploaded_file
     from pytex.diffraction.xrd_measurement import read_powder_pattern
 
     with uploaded_file(item, field=field, suffixes=PATTERN_FILE_SUFFIXES) as (path, name):
         try:
             return read_powder_pattern(path, name=name, radiation=radiation)
-        except Exception as error:  # every reader failure means the same thing to a user
+        except READER_FAILURES as error:  # each means the same thing to a user
             raise InvalidInputError(
                 f"{name} could not be read as a theta-2theta scan: {error}",
                 field=field,

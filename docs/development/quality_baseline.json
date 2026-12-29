@@ -61,6 +61,6 @@
   },
   "docstring_gaps": {},
   "type_ignores": 22,
-  "broad_excepts": 12,
+  "broad_excepts": 4,
   "property_test_files_minimum": 3
 }

@@ -332,7 +332,9 @@ def server_environment() -> dict[str, Any]:
 
     try:
         account = getpass.getuser()
-    except Exception:  # pragma: no cover - getuser has no user on some daemons
+    # No user on some daemons: OSError from Python 3.13, KeyError or ImportError
+    # (no pwd module) before it.
+    except (OSError, KeyError, ImportError):  # pragma: no cover - platform specific
         account = "unknown"
     return {
         "pytex_version": __version__,
@@ -448,11 +450,20 @@ def relay_feedback(submission: FeedbackSubmission, *, relay: RelayConfig) -> tup
             if username or password:
                 server.login(username, password)
             server.send_message(message)
-    except Exception as error:
+    # SMTPException and the socket and TLS errors are all OSError subclasses; a
+    # message the relay cannot encode raises UnicodeEncodeError, a ValueError.
+    except (OSError, ValueError) as error:
         _LOGGER.warning(
             "Feedback relay failed (host=%s port=%s): %s", relay.host, relay.port, error
         )
         return False, "The e-mail relay could not be reached, so the note was filed locally."
+    # Delivery is best effort and runs after the note is stored, so nothing may
+    # turn a stored note into a failed request. A failure that is not the
+    # relay's is a defect in PyTex: it is logged with its traceback, not as a
+    # relay warning, and the submitter is told the note is safe.
+    except Exception:
+        _LOGGER.exception("Feedback relay failed unexpectedly (host=%s)", relay.host)
+        return False, "The note was filed locally; e-mailing it failed (a defect in PyTex)."
     _LOGGER.info("Feedback relayed to %s", ", ".join(relay.recipients))
     return True, "Your note was filed and e-mailed to the maintainer."
 

@@ -1398,7 +1398,7 @@ def _measured_odf(
 )
 def _measured_pole_figures(request: dict[str, Any]) -> dict[str, Any]:
     from pytex.adapters.xrdml import read_xrdml_pole_figure
-    from pytex.app.uploads import uploaded_file
+    from pytex.app.uploads import READER_FAILURES, uploaded_file
 
     spec, phase = phase_from_request(request["phase"])
     payload = request["files"]
@@ -1422,10 +1422,11 @@ def _measured_pole_figures(request: dict[str, Any]) -> dict[str, Any]:
         with uploaded_file(item, field="files", suffixes=POLE_FIGURE_SUFFIXES) as (path, name):
             try:
                 measurement = read_xrdml_pole_figure(path)
-            # Broad on purpose: the XML reader raises ParseError, ValueError,
-            # KeyError and TypeError depending on which part of the document
-            # is wrong, and every one of them means the same thing to a user.
-            except Exception as error:
+            # The XML reader raises ParseError, ValueError, KeyError or
+            # TypeError depending on which part of the document is wrong, and
+            # each means the same thing to a user; a reader defect is not one
+            # of them and reaches the server's defect handler.
+            except READER_FAILURES as error:
                 raise InvalidInputError(
                     f"{name} could not be read as an XRDML pole figure: {error}",
                     field="files",

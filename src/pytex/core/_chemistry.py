@@ -150,7 +150,9 @@ def atomic_number(species: str) -> int:
     symbol = normalize_species_symbol(species)
     try:
         return int(_element(symbol).Z)
-    except Exception as exc:
+    # pymatgen refuses a symbol that is not an element with a ValueError, and a
+    # table entry it lacks with a KeyError.
+    except (ValueError, KeyError) as exc:
         raise ValueError(f"No atomic number available for species {species!r}.") from exc
 
 
@@ -228,7 +230,7 @@ def _element_data_radius(species: str, key: str) -> float | None:
     symbol = normalize_species_symbol(species)
     try:
         value = _element(symbol).data.get(key)
-    except Exception:
+    except (ValueError, KeyError):
         return None
     if value is None:
         return None

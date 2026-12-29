@@ -69,7 +69,7 @@ from pytex.app.services.xrd_lattice_report import (
     residual_figure,
     scan_figure,
 )
-from pytex.app.uploads import uploaded_file
+from pytex.app.uploads import READER_FAILURES, uploaded_file
 from pytex.diffraction.rietveld import _scaled_phase, refine_rietveld
 from pytex.diffraction.xrd import RadiationSpec, generate_xrd_pattern
 from pytex.diffraction.xrd_background import estimate_background
@@ -587,7 +587,7 @@ def _measured_from_request(
         ):
             try:
                 pattern = read_powder_pattern(path, name=name, radiation=radiation)
-            except Exception as error:
+            except READER_FAILURES as error:
                 raise InvalidInputError(
                     f"The pattern file {name} could not be read: {error}",
                     field="scan_file",

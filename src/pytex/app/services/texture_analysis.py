@@ -286,7 +286,7 @@ def _read_figures(
     items: list[dict[str, Any]], phase: Any, poles: list[tuple[int, ...]]
 ) -> list[dict[str, Any]]:
     from pytex.adapters.xrdml import read_xrdml_pole_figure
-    from pytex.app.uploads import uploaded_file
+    from pytex.app.uploads import READER_FAILURES, uploaded_file
 
     figures = []
     for index, item in enumerate(items):
@@ -294,9 +294,9 @@ def _read_figures(
         with uploaded_file(item, field="files", suffixes=POLE_FIGURE_SUFFIXES) as (path, name):
             try:
                 measurement = read_xrdml_pole_figure(path)
-            # Broad on purpose, as in the measured pole-figure view: every parser
-            # failure means the same thing to the person who opened the file.
-            except Exception as error:
+            # As in the measured pole-figure view: every parser failure means
+            # the same thing to the person who opened the file.
+            except READER_FAILURES as error:
                 raise InvalidInputError(
                     f"{name} could not be read as an XRDML pole figure: {error}",
                     field="files",

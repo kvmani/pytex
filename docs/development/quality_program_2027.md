@@ -123,7 +123,7 @@ may take any open WP.
 | Q5.2 | Docstring contract: purpose, when to use, inputs, outputs and an example on every stable surface; numpydoc validation | docstrings only | Q5.1 | either | open |
 | Q6.1 | Typing: audit the 22 `type: ignore` (code and reason each), shrink `Any` in public signatures | as needed | Q0 | Codex | open |
 | Q6.2 | Typing: enable mypy `type-arg` per subpackage, starting with `core` (`NDArray[np.float64]`) | as needed | Q6.1 | Codex | open |
-| Q6.3 | Errors: replace broad `except Exception` with specific exceptions; error-message quality pass | as needed | Q0 | either | open |
+| Q6.3 | Errors: replace broad `except Exception` with specific exceptions; error-message quality pass | as needed | Q0 | either | done by Claude (commit tagged `[Q6.3]`; 12 to 4, each remaining one a documented boundary) |
 | Q7.1 | Test-suite speed: profile (`--durations=50`), add a `slow` marker lane, keep science assertions; target ≤ 30 min serial | tests, `pyproject.toml` markers | Q0 | Codex | open |
 | Q7.2 | Performance: TEM indexing tutorial, longest workbench operations, OR dossier export (Codex audit priority 3); benchmarks with recorded baselines | the profiled modules | Q7.1 | Codex | open |
 | Q8.1 | Supply chain: pin GitHub Actions to commit SHAs, dependency audit (`pip-audit`) in the release workflow, SBOM attached to releases | `.github/workflows/*` (no new triggers) | Q0 | either | open |
@@ -160,6 +160,7 @@ Update after each finished WP with the script's output.
 | 2026-12-29 | Q3.1 | 35 | 93 | 17 | 95.62% | 22 | 2 | (refactor; highest complexity 46 to 29) |
 | 2026-12-29 | Q2.2 | 35 | 93 | 17 | 95.62% | 22 | 3 | (property tests; found one sector-membership defect) |
 | 2026-12-29 | Q5.1 | 35 | 93 | 17 | 100.0% | 22 | 3 | (documentation; ruff D100-D104 enforced) |
+| 2026-12-29 | Q6.3 | 35 | 93 | 17 | 100.0% | 22 | 3 | broad `except` 12 to 4 |
 
 ## Owner decisions and actions
 

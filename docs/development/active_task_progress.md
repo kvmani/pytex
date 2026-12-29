@@ -24,6 +24,42 @@ Baseline (2026-12-29; `python scripts/quality_metrics.py`, coverage at `0415246`
 - 1 property-test file;
 - full suite about 54 minutes.
 
+### Q6.3 broad exception handlers (2026-12-29, Claude; done)
+
+- Broad `except Exception` handlers went from 12 to 4.
+  - The five upload services (`xrd`, `texture`, `texture_analysis`, `kearns`, `kearns_sections`)
+    now catch `pytex.app.uploads.READER_FAILURES`. That is what a reader raises for a malformed
+    file: `OSError`, `EOFError` (a truncated `.bz2`), `ValueError` (including
+    `UnicodeDecodeError`), `KeyError`, `IndexError`, `TypeError` and XML `ParseError`. A defect
+    such as an `AttributeError` now reaches the server's defect handler and is no longer blamed
+    on the file.
+  - `_chemistry` catches pymatgen's `ValueError` and `KeyError`.
+  - `getpass.getuser` catches `OSError`, `KeyError` and `ImportError`, as its documentation
+    gives for each Python version.
+- Four broad handlers remain, each a deliberate boundary with a comment:
+  - the two HTTP server handlers, which log a defect and return 500;
+  - the logging bridge, the stdlib `Handler.emit` convention;
+  - the feedback relay. It runs after the note is stored, so narrowing it would turn a relay
+    defect into "could not record that note" for a note that was recorded. It now separates
+    expected relay failures (warning) from defects (logged with traceback, and the submitter is
+    told the note is safe).
+  - This misses the roadmap target of at most 3 by one. Meeting it would make the user-facing
+    message wrong, so the target yields here.
+- New `tests/unit/test_app_reader_failures.py` (10 tests):
+  - truncated XML, a measurement-less document and binary bytes are refused beside the control;
+  - a malformed powder scan is refused;
+  - corrupt and truncated `.bz2` raise a `READER_FAILURES` member;
+  - a reader defect is not blamed on the file (fails on the old code; checked by restoring the
+    old `texture.py`);
+  - the exception set is exactly the file faults;
+  - the relay-defect and authentication-refusal paths;
+  - an unknown element has no atomic number.
+- Evidence:
+  - reader-failure, feedback, chemistry, app server, texture, Kearns, XRD, XRD-measurement and
+    XRDML tests: 450 passed, 6 skipped;
+  - after the final message edit, the reader-failure file: 10 passed;
+  - ruff, mypy and integrity clean.
+
 ### Q5.1 every public definition documented; ruff D100-D104 enforced (2026-12-29, Claude; done)
 
 - Docstrings for the 119 undocumented public definitions the metric listed, in 21 modules:

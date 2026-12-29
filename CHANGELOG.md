@@ -69,6 +69,16 @@ downstream analyses depend on them.
 - `pytex.cli.main` accepts an argument list (`main(["info"])`), so the
   command line can be driven in-process; the `pytex` console script is
   unchanged.
+- A defect inside a file reader is no longer reported as a problem with the
+  uploaded file. The upload services (powder scans, XRDML pole figures, the
+  Kearns views) used to turn every exception into "could not be read"; they now
+  do so only for what a reader raises for a malformed file
+  (`pytex.app.uploads.READER_FAILURES`: `OSError`, `EOFError`, `ValueError`,
+  `KeyError`, `IndexError`, `TypeError`, XML `ParseError`). Anything else
+  reaches the server's defect handler, which logs it and says so. A defect in
+  the feedback relay, which runs after the note is stored, is logged with its
+  traceback and the submitter is told the note is safe. Element lookups catch
+  only pymatgen's `ValueError` and `KeyError`.
 - `SymmetrySpec.vector_in_fundamental_sector` accepts every direction that
   `reduce_vector_to_fundamental_sector` returns. With antipodal equivalence it
   folded a direction by the exact sign of its component along the pole, so a
