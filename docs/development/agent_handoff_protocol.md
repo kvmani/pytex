@@ -170,9 +170,16 @@ cadence").
     flags.
   - `extract_family` moves a family of definitions to a new private sibling and imports them back;
     it refuses a family that needs, at run time, a name that stays behind.
-  - `record_calls` is a pytest plugin that records a digest of what the named functions return and
-    draw, on the old tree (`git archive`) and on the new one; `compare` lists the tests that differ.
-    Its docstring gives the exact commands and the two differences that are not behaviour changes.
+  - `record_calls` is a pytest plugin that records a digest of what the named functions and
+    methods return, raise and draw (and, for a method, the instance it leaves), on the old tree and
+    on the new one; `compare` lists the tests that differ. Its docstring gives the commands. Record
+    both trees at the same path, one after the other, with the same `--basetemp`: put the old
+    `src` in place (`git archive <ref> src`), record, restore, record. A tree elsewhere finds its
+    fixtures elsewhere and records different paths. For code whose dict order or error text
+    reaches the user, record with `RECORD_KEY_ORDER=1` and the same `PYTHONHASHSEED`, mask what a
+    run makes up (`RECORD_MASK_TIMES=1`, `RECORD_MASK=<regex>` for `tempfile` names), and keep the
+    texts (`RECORD_TEXT=1`) so `compare` shows where a call departs. Run the old tree against
+    itself first: the comparison counts only once that gives 0 differences (Q3.5).
 - **Verifying on a frozen copy.** To keep working while a long check runs, copy the tree
   (`cp -a`) and run the check there with `PYTHONPATH=<copy>/src:<copy>`. pytest's own
   `pythonpath` covers the test process, but a subprocess or a Jupyter kernel (Sphinx executes the

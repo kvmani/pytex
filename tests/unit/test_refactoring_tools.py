@@ -18,7 +18,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from scripts.refactoring.record_calls import canonical, compare
+from scripts.refactoring.record_calls import canonical, compare, install, load
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -247,6 +247,10 @@ def test_the_canonical_form_separates_values_and_ignores_identity() -> None:
     assert canonical(first) == canonical(_Sample("a", np.arange(3.0)))
     assert canonical(first) != canonical(_Sample("a", np.arange(3.0) + 1e-12))
     assert canonical({"b": 1, "a": 2}) == canonical({"a": 2, "b": 1})
+    # Where a dict's order reaches the user, the recording can be asked to keep it.
+    reordered = canonical({"b": 1, "a": 2}, key_order=True)
+    assert reordered != canonical({"a": 2, "b": 1}, key_order=True)
+    assert canonical({"a": 2}, key_order=True) == canonical({"a": 2})
 
     import matplotlib.pyplot as plt
 
@@ -261,6 +265,27 @@ def test_the_canonical_form_separates_values_and_ignores_identity() -> None:
         plt.close(figure)
 
 
+def test_the_canonical_form_can_mask_the_moment_a_result_was_made(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import scripts.refactoring.record_calls as record_calls
+
+    made = {"created_at": "2026-12-29T16:03:24Z", "note": "fit at 2026-12-29 16:03:25.5+00:00"}
+    later = {"created_at": "2026-12-29T16:05:01Z", "note": "fit at 2026-12-29 16:05:02.1+00:00"}
+    assert canonical(made) != canonical(later)
+    monkeypatch.setattr(record_calls, "_MASK_TIMES", True)
+    assert canonical(made) == canonical(later)
+    assert canonical({"created_at": "2026-12-29T16:03:24Z", "note": "fit"}) != canonical(made)
+
+    import re
+
+    upload, again = "/tmp/tmptoh0cvuk.ctf", "/tmp/tmp0n1ns4bg.ctf"
+    assert canonical(upload) != canonical(again)
+    monkeypatch.setattr(record_calls, "_MASK", re.compile(r"/tmp/tmp[a-z0-9_]{8}"))
+    assert canonical(upload) == canonical(again) == repr("<masked>.ctf")
+    assert canonical("/tmp/tmptoh0cvuk.ang") != canonical(upload)
+
+
 def test_compare_reports_the_tests_whose_calls_differ(tmp_path: Path, capsys) -> None:  # type: ignore[no-untyped-def]
     old, new = tmp_path / "old.txt", tmp_path / "new.txt"
     old.write_text("#pytex\told\nt1\tm.f\taaa\nt2\tm.f\tbbb\nt3\tm.f\tccc\n")
@@ -271,3 +296,101 @@ def test_compare_reports_the_tests_whose_calls_differ(tmp_path: Path, capsys) ->
     assert "DIFFERS t2" in printed
     assert "ONLY OLD t3" in printed
     assert "ONLY NEW t4" in printed
+
+    # Recorded with their texts, the first differing call shows where it departs.
+    old.write_text("t1\tm.f\taaa\tdict{'path':'/tmp/a/scan.ang','n':3}\n")
+    new.write_text("t1\tm.f\tbbb\tdict{'path':'/tmp/b/scan.ang','n':3}\n")
+    assert compare(str(old), str(new)) == 1
+    printed = capsys.readouterr().out
+    assert "first differing call: m.f" in printed
+    assert "old: ...dict{'path':'/tmp/a/scan.ang'" in printed
+    assert "new: ...dict{'path':'/tmp/b/scan.ang'" in printed
+
+
+TOY_VALIDATOR = '''"""A toy validated window, as a ``__post_init__`` validator writes it."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class Window:
+    """A closed interval."""
+
+    low: float
+    high: float
+
+    def __post_init__(self) -> None:
+        if self.high <= self.low:
+            raise ValueError(f"high must exceed low, got {self.low} and {self.high}")
+        object.__setattr__(self, "low", float(self.low))
+        object.__setattr__(self, "_width", self.high - self.low)
+
+    @staticmethod
+    def unit() -> Window:
+        """The unit interval."""
+
+        return Window(0, 1)
+
+    @classmethod
+    def around(cls, centre: float) -> Window:
+        """A unit-wide window centred on ``centre``."""
+
+        return cls(centre - 0.5, centre + 0.5)
+
+
+def width(window: Window) -> float:
+    """The width of ``window``."""
+
+    return window.high - window.low
+'''
+
+
+def test_the_recorder_wraps_methods_and_records_errors_and_state(
+    toy_package: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (toy_package / "toypkg" / "window.py").write_text(TOY_VALIDATOR)
+    module = importlib.import_module("toypkg.window")
+    out = tmp_path / "calls.txt"
+    targets = ["Window.__post_init__", "Window.unit", "Window.around", "width"]
+    install([f"toypkg.window:{target}" for target in targets], str(out))
+
+    def digests(test: str, call: object) -> list[tuple[str, str]]:
+        monkeypatch.setenv("PYTEST_CURRENT_TEST", f"{test} (call)")
+        try:
+            call()  # type: ignore[operator]
+        except ValueError:
+            pass
+        return load(str(out))[test]
+
+    # A call is written when it returns, so a nested call comes first.
+    unit = digests("unit", module.Window.unit)
+    assert [name for name, _ in unit] == [
+        "toypkg.window.Window.__post_init__",
+        "toypkg.window.Window.unit",
+    ]
+    assert module.Window.unit() == module.Window(0.0, 1.0)  # still a staticmethod
+    assert module.Window.around(2.0) == module.Window(1.5, 2.5)  # still a classmethod
+
+    # The instance a ``__post_init__`` leaves is recorded, attributes beyond the fields included.
+    same = digests("same", lambda: module.Window(0, 1))
+    assert same[0][1] == unit[0][1]
+    as_float = digests("as_float", lambda: module.Window(0, 1.0))
+    assert as_float[0][1] != same[0][1]  # equal under ==, but ``high`` is a float now
+    other = digests("other", lambda: module.Window(0.0, 2.0))
+    assert other[0][1] != same[0][1]
+
+    # A raised error is recorded, by type and message, and still raised.
+    with pytest.raises(ValueError, match="high must exceed low"):
+        module.Window(2.0, 1.0)
+    first = digests("first", lambda: module.Window(2.0, 1.0))
+    again = digests("again", lambda: module.Window(2.0, 1.0))
+    reworded = digests("reworded", lambda: module.Window(3.0, 1.0))
+    assert first == again and first != reworded
+
+    measured = digests("width", lambda: module.width(module.Window(0.0, 2.0)))
+    assert measured[-1][0] == "toypkg.window.width"
+
+    with pytest.raises(ValueError, match="does not define"):
+        install(["toypkg.window:Window.__str__"], str(out))  # inherited from object
