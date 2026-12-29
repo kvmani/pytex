@@ -25,7 +25,7 @@ orders (ITA Vol. A, Table 10.1.2.2), never prior program output.
 from __future__ import annotations
 
 import numpy as np
-from hypothesis import given, settings
+from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
 from pytex.core import (
@@ -41,6 +41,7 @@ from pytex.core.point_groups import (
     normalize_point_group_symbol,
     point_group_setting_symbols,
 )
+from tests.hypothesis_budget import examples
 
 CRYSTAL = ReferenceFrame(
     name="crystal", domain=FrameDomain.CRYSTAL, axes=("a", "b", "c"), handedness=Handedness.RIGHT
@@ -71,13 +72,34 @@ def _rotation(q: tuple[float, float, float, float]) -> Rotation:
     return Rotation(quaternion=np.asarray(q) / np.linalg.norm(q))
 
 
-def _keys(operators: np.ndarray) -> set[tuple[float, ...]]:
-    return {tuple(np.round(op, 8).ravel() + 0.0) for op in operators}
+# The library's own operator-set tolerance: a setting within 1e-8 (largest entry
+# difference) of a named one is reported as that named setting, whose operators
+# are then exact (symmetry._setting_symbol_for).
+_ATOL = 1e-8
+
+
+def _within(members: np.ndarray, group: np.ndarray) -> bool:
+    """Whether every matrix in ``members`` equals some matrix of ``group`` to ``_ATOL``.
+
+    Compared by distance, not by rounded keys: an entry near a rounding boundary
+    (``-5e-9``) would round to ``-1e-8`` in one set and to ``0`` in the other.
+    """
+
+    distances = np.max(np.abs(members[:, None] - group[None, :]), axis=(2, 3))
+    return bool(np.all(distances.min(axis=1) <= _ATOL))
+
+
+def _same_set(left: np.ndarray, right: np.ndarray) -> bool:
+    """Equal as sets: a list may repeat a member (``-improper`` repeats rotations)."""
+
+    return _within(left, right) and _within(right, left)
 
 
 def _assert_group(operators: np.ndarray, order: int, *, proper: bool) -> None:
     assert len(operators) == order
-    assert len(_keys(operators)) == order, "operators repeat"
+    separations = np.max(np.abs(operators[:, None] - operators[None, :]), axis=(2, 3))
+    np.fill_diagonal(separations, np.inf)
+    assert np.min(separations) > 1e-6, "operators repeat"
     identity = np.eye(3)
     np.testing.assert_allclose(np.einsum("nij,nkj->nik", operators, operators),
                                np.broadcast_to(identity, operators.shape), atol=1e-12)
@@ -86,11 +108,10 @@ def _assert_group(operators: np.ndarray, order: int, *, proper: bool) -> None:
         np.testing.assert_allclose(determinants, 1.0, atol=1e-12)
     else:
         np.testing.assert_allclose(np.abs(determinants), 1.0, atol=1e-12)
-    keys = _keys(operators)
-    assert tuple(identity.ravel()) in keys
+    assert _within(identity[None], operators)
     products = np.einsum("aij,bjk->abik", operators, operators).reshape(-1, 3, 3)
-    assert _keys(products) <= keys, "not closed under composition"
-    assert _keys(np.swapaxes(operators, 1, 2)) <= keys, "not closed under inversion"
+    assert _within(products, operators), "not closed under composition"
+    assert _within(np.swapaxes(operators, 1, 2), operators), "not closed under inversion"
 
 
 def _spec(symbol: str, q: tuple[float, float, float, float] | None = None) -> SymmetrySpec:
@@ -98,7 +119,7 @@ def _spec(symbol: str, q: tuple[float, float, float, float] | None = None) -> Sy
     return SymmetrySpec.from_point_group(symbol, reference_frame=CRYSTAL, setting_rotation=setting)
 
 
-@settings(max_examples=60)
+@settings(max_examples=examples(60))
 @given(st.sampled_from(SETTING_SYMBOLS), _quaternions)
 def test_rotations_and_full_group_are_groups_of_the_tabulated_order_in_any_setting(
     symbol: str, q: tuple[float, float, float, float]
@@ -112,7 +133,7 @@ def test_rotations_and_full_group_are_groups_of_the_tabulated_order_in_any_setti
     assert spec.order == len(spec.operators)
 
 
-@settings(max_examples=60)
+@settings(max_examples=examples(60))
 @given(st.sampled_from(SYMBOLS), _quaternions)
 def test_a_new_setting_conjugates_every_operator(
     symbol: str, q: tuple[float, float, float, float]
@@ -122,12 +143,14 @@ def test_a_new_setting_conjugates_every_operator(
     turned = _spec(symbol, q)
     expected_rotations = turn @ np.asarray(base.operators) @ turn.T
     expected_full = turn @ np.asarray(base.point_group_operators) @ turn.T
-    assert _keys(np.asarray(turned.operators)) == _keys(expected_rotations)
-    assert _keys(np.asarray(turned.point_group_operators)) == _keys(expected_full)
+    assert _same_set(np.asarray(turned.operators), expected_rotations)
+    assert _same_set(np.asarray(turned.point_group_operators), expected_full)
 
 
-@settings(max_examples=60)
+@settings(max_examples=examples(60))
 @given(st.sampled_from(SYMBOLS), _quaternions, _quaternions)
+# Found by the explore profile: a direction 1e-9 from the two-fold axis.
+@example("2", (0.0, 0.0, 0.0, 1.0), (0.0, 1e-9, 1.0, 0.0))
 def test_reducing_a_direction_commutes_with_turning_the_setting(
     symbol: str, q: tuple[float, float, float, float], v: tuple[float, float, float, float]
 ) -> None:
@@ -153,12 +176,18 @@ def test_reducing_a_direction_commutes_with_turning_the_setting(
     np.testing.assert_allclose(
         turned.reduce_vector_to_fundamental_sector(reduced_turned), reduced_turned, atol=1e-12
     )
+    # family_vectors merges members that agree to 8 decimals (a direction within
+    # 1e-8 of a symmetry axis has near-coincident images), so membership is
+    # tested at that granularity.
     orbit = turned.family_vectors(turn @ direction, antipodal=True)
-    assert np.min(np.linalg.norm(orbit - reduced_turned, axis=1)) < 1e-9
+    assert np.min(np.linalg.norm(orbit - reduced_turned, axis=1)) < 1e-7
 
 
-@settings(max_examples=40)
+@settings(max_examples=examples(40))
 @given(st.sampled_from(SETTING_SYMBOLS), _quaternions)
+# Found by the explore profile: a setting 6e-9 from a named one, which the
+# Laue class snaps to, and entries at a rounding boundary.
+@example("-3", (0.0, 0.0, 0.5, 1e-9))
 def test_the_laue_class_adds_minus_m_for_each_improper_m(
     symbol: str, q: tuple[float, float, float, float]
 ) -> None:
@@ -167,8 +196,8 @@ def test_the_laue_class_adds_minus_m_for_each_improper_m(
     improper = full[np.linalg.det(full) < 0]
     expected_rotations = np.concatenate([np.asarray(spec.operators), -improper])
     laue = spec.laue_symmetry()
-    assert _keys(np.asarray(laue.operators)) == _keys(expected_rotations)
-    assert _keys(np.asarray(laue.point_group_operators)) == _keys(np.concatenate([full, -full]))
+    assert _same_set(np.asarray(laue.operators), expected_rotations)
+    assert _same_set(np.asarray(laue.point_group_operators), np.concatenate([full, -full]))
     # The Laue class of a Laue class is itself. Its setting may be the
     # conventional one of the same group (test_point_group_settings pins that
     # choice), so the operators are compared, not the setting matrices.
@@ -184,7 +213,7 @@ def _orientation(rotation: Rotation, symmetry: SymmetrySpec) -> Orientation:
 _GROUPS_FOR_ORIENTATIONS = ["m-3m", "-43m", "6/mmm", "-6m2", "4/mmm", "-3m", "mmm", "12/m1", "-1"]
 
 
-@settings(max_examples=40)
+@settings(max_examples=examples(40))
 @given(
     st.sampled_from(_GROUPS_FOR_ORIENTATIONS),
     _quaternions,
@@ -221,7 +250,7 @@ def test_disorientation_ignores_the_equivalent_description_and_the_order(
     assert reference <= raw + 1e-9
 
 
-@settings(max_examples=40)
+@settings(max_examples=examples(40))
 @given(st.sampled_from(["432", "m-3m", "-43m"]), _quaternions, _quaternions)
 def test_cubic_disorientations_respect_mackenzies_bound(
     symbol: str, first: tuple[float, float, float, float], second: tuple[float, float, float, float]
@@ -238,9 +267,12 @@ def test_cubic_disorientations_respect_mackenzies_bound(
     assert angle <= bound + 1e-6
 
 
-@settings(max_examples=40)
+@settings(max_examples=examples(40))
 @given(st.sampled_from(_GROUPS_FOR_ORIENTATIONS), _quaternions, _quaternions,
        st.integers(min_value=0, max_value=47))
+# Found by the explore profile: an orbit of two half turns, whose representative
+# used to depend on the sign of the rounding noise in w (test_quaternion_hemisphere).
+@example("12/m1", (1.0, 1.0, 0.0, 1.0), (0.0, 1.0, 0.0, 1.0), 1)
 def test_projection_to_the_fundamental_region_is_canonical_and_idempotent(
     symbol: str,
     setting: tuple[float, float, float, float],

@@ -130,6 +130,7 @@ from pytex.core.orientation import (
 )
 from pytex.core.provenance import ProvenanceRecord
 from pytex.core.quaternions import (
+    canonical_quaternions,
     matrices_to_quaternions,
     quaternions_from_axes_angles,
     quaternions_from_rodrigues,
@@ -138,6 +139,9 @@ from pytex.core.quaternions import (
     quaternions_to_matrices,
     quaternions_to_rodrigues,
 )
+
+# canonical_quaternions lives in pytex.core.quaternions and stays exported here,
+# where it used to be defined.
 
 __all__ = [
     "CUBOCHORIC_CUBE_EDGE",
@@ -1322,46 +1326,6 @@ class OrientationRepresentations:
 
 def _format_row(values: np.ndarray) -> str:
     return "  ".join(f"{float(value):+.6f}" for value in np.ravel(values))
-
-
-def canonical_quaternions(quaternions: ArrayLike) -> np.ndarray:
-    """Pick the ``w >= 0`` representative of each quaternion.
-
-    What it does
-        Negates any row whose scalar part is negative, and — when the scalar
-        part is exactly zero, the 180-degree rotations, where both signs have
-        ``w = 0`` — resolves the remaining tie on the first non-zero vector
-        component.
-
-    When to use it
-        Before *reporting* or *comparing* quaternions componentwise. ``q`` and
-        ``-q`` are the same rotation, so a raw componentwise comparison of two
-        equal rotations can report a difference of 2. Composition and rotation
-        algebra do not need this and are unaffected by it.
-
-    Parameters
-    ----------
-    quaternions:
-        ``(n, 4)`` unit quaternions in ``(w, x, y, z)`` order.
-
-    Returns
-    -------
-    np.ndarray
-        ``(n, 4)`` with the canonical sign chosen row by row.
-    """
-
-    values = normalize_quaternions(quaternions)
-    if values.size == 0:
-        return values
-    negative = values[:, 0] < 0.0
-    tied = np.isclose(values[:, 0], 0.0, atol=1e-15)
-    if np.any(tied):
-        leading = np.zeros(values.shape[0], dtype=np.float64)
-        for column in (1, 2, 3):
-            unresolved = leading == 0.0
-            leading = np.where(unresolved, values[:, column], leading)
-        negative = np.where(tied, leading < 0.0, negative)
-    return np.ascontiguousarray(np.where(negative[:, None], -values, values))
 
 
 def _representation_fields(quaternion: np.ndarray) -> dict[str, Any]:

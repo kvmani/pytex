@@ -103,11 +103,12 @@ def test_rotation_set_from_matrices_matches_original_rotations() -> None:
 
 # --- Q1.2: invariants, analytic values and error paths of the batch types ---
 
-from hypothesis import given, settings  # noqa: E402
+from hypothesis import example, given, settings  # noqa: E402
 from hypothesis import strategies as st  # noqa: E402
 
 from pytex.core import Rotation  # noqa: E402
 from pytex.core.batches import normalize_euler_convention_name  # noqa: E402
+from tests.hypothesis_budget import examples  # noqa: E402
 
 _ANGLE = st.floats(min_value=-360.0, max_value=360.0, allow_nan=False, allow_infinity=False)
 _TRIPLES = st.lists(st.tuples(_ANGLE, _ANGLE, _ANGLE), min_size=1, max_size=6)
@@ -159,7 +160,7 @@ def test_bunge_rotation_matrix_is_the_transpose_of_bunges_passive_matrix() -> No
         assert_allclose(matrix, _bunge_passive_matrix(*triple).T, atol=1e-14)
 
 
-@settings(max_examples=40)
+@settings(max_examples=examples(40))
 @given(_TRIPLES, st.sampled_from(["bunge", "matthies", "abg"]), st.booleans())
 def test_vectorized_euler_conversion_matches_the_scalar_rotation(
     triples: list[tuple[float, float, float]], convention: str, degrees: bool
@@ -171,8 +172,11 @@ def test_vectorized_euler_conversion_matches_the_scalar_rotation(
         assert_allclose(matrix, scalar.as_matrix(), atol=1e-12)
 
 
-@settings(max_examples=40)
+@settings(max_examples=examples(40))
 @given(_TRIPLES, st.sampled_from(["bunge", "matthies"]), st.booleans())
+# Found by the explore profile: Phi = 1.19e-7 degrees has |sin Phi| = 2.1e-9,
+# below the documented degeneracy threshold, so Phi is reported as exactly 0.
+@example([(0.0, 1.192092896e-07, 0.0)], "bunge", True)
 def test_euler_angles_round_trip_to_the_same_rotations(
     triples: list[tuple[float, float, float]], convention: str, degrees: bool
 ) -> None:
@@ -180,10 +184,14 @@ def test_euler_angles_round_trip_to_the_same_rotations(
     eulers = rotations.as_euler_set(convention=convention, degrees=degrees)
     assert eulers.convention == convention
     assert eulers.degrees is degrees
-    assert_allclose(eulers.to_rotation_set().as_matrices(), rotations.as_matrices(), atol=1e-9)
+    # Below |sin Phi| = 1e-8 (orientation._EULER_DEGENERATE_SIN) the outer angles
+    # are combined and Phi is snapped to 0 or pi by design, which moves a matrix
+    # entry by at most about that much; elsewhere the round trip is exact to
+    # rounding.
+    assert_allclose(eulers.to_rotation_set().as_matrices(), rotations.as_matrices(), atol=2e-8)
 
 
-@settings(max_examples=40)
+@settings(max_examples=examples(40))
 @given(_TRIPLES)
 def test_rotation_matrices_are_proper_orthogonal_and_apply_inverts(
     triples: list[tuple[float, float, float]],

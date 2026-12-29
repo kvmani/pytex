@@ -24,6 +24,69 @@ Baseline (2026-12-29; `python scripts/quality_metrics.py`, coverage at `0415246`
 - 1 property-test file;
 - full suite about 54 minutes.
 
+### Q2.6 EBSD segmentation laws, explore budgets, and the half-turn hemisphere defect (2026-12-29, Claude; done)
+
+- **Explore profile made real.** An explicit `@settings(max_examples=n)` overrides the Hypothesis
+  profile, so `HYPOTHESIS_PROFILE=explore` had left every property test at its default budget.
+  New `tests/hypothesis_budget.py`: `max_examples=examples(n)` keeps `n` in the ordinary,
+  deterministic run and searches 500 examples under explore. Applied to `test_batches.py`,
+  `test_symmetry_properties.py` and the new segmentation file; `tests/conftest.py` says so.
+- **What the first real exploration found** (each pinned with an `@example`):
+  - **a defect** in fundamental-region projection. For an orbit of half turns (here `12/m1`
+    turned by quaternion (1, 1, 0, 1)) the representative depended on how the orientation was
+    written. The sign rule "negate when `w < 0`" was judged exactly, but a half turn has `w = 0`
+    and its computed sign is noise. Fixed below.
+  - three over-tight test tolerances, not defects:
+    - an Euler round trip inside the documented `|sin Phi| < 1e-8` snap: tolerance 2e-8, with a
+      comment;
+    - sector-orbit membership within 1e-8 of an axis, where `family_vectors` merges at 8
+      decimals: tolerance 1e-7;
+    - group comparison by rounded keys, which split at a rounding boundary: now compared by
+      distance at the library's own 1e-8 operator-set tolerance, as sets (a list may repeat
+      members).
+- **Fix: one canonical hemisphere.**
+  - `pytex.core.quaternions.canonical_quaternions` takes, of q and -q, the one whose first
+    component that is not zero to 12 decimals (`CANONICAL_HEMISPHERE_DECIMALS`, the resolution
+    of the keys) is positive. It moved from `core.representations`, which still exports it;
+    that copy had decided the tie on the first *exactly* non-zero component.
+  - Used at all eight sites that had their own rule: scalar and batched projection, the
+    fundamental-region index and keys, misorientation reduction, `_canonicalize_quaternion_rows`,
+    EBSD grain means, and `quaternions_to_axes_angles` and Frank-Rodrigues, where the angle is now
+    `2 atan2(|v|, |w|)`.
+  - Left alone: the hash in `_order_independent_start_index`, which only samples starting
+    members and documents its tie exception.
+  - Results change only within 1e-12 rad of a half turn. The theory notes
+    (`orientation_space_and_disorientation`, `orientation_representations`) state the rule.
+  - `tests/unit/test_quaternion_hemisphere.py` (10 tests). Five fail on the old code, checked
+    against an extracted copy of HEAD: same-sign noise in `w`, noise in `x`, one axis for a half
+    turn, scalar projection and batched projection. The misorientation reduction enumerates the
+    whole double coset and was already stable (a random search found no failing case); its test
+    guards the shared path.
+  - One worked example moved at the noise floor: `or-ks-same-parent-boundary-fingerprint` worst
+    variant pair 1.21e-6 to 1.71e-6 deg (expected 0, tolerance 1e-5). KS variant 11 is a half
+    turn whose sign now differs, and variants 8 and 19 differ by 1 ulp (6.7e-16), which arccos
+    near 1 magnifies. The fingerprint is bit-identical. Pages regenerated; only that line changed.
+  - API snapshot regenerated, additions only: `pytex.core.quaternions` (missed in Q5.1) and
+    `READER_FAILURES` (Q6.3).
+- **Q2.6 laws.** `tests/unit/test_ebsd_segmentation_properties.py` (6 laws):
+  - the grains partition the map;
+  - segmentation is invariant to the equivalent description of each point, and to a common
+    specimen rotation plus a translation;
+  - a higher threshold only merges grains;
+  - ignoring symmetry only splits them;
+  - area is additive (the total is the map area, a merged grain has the sum of its parts, and
+    `pi d^2 / 4 = A`).
+  - Power: mean 0.41 grains per point; in 80 of 80 scenes the relabelling law breaks with
+    symmetry ignored; the additivity law kills a bounding-box-area mutant.
+- Evidence:
+  - the 180-file orientation, EBSD, texture, symmetry and transformation lane, plus integration
+    and parity: 6,516 passed, 13 skipped, 1 failed. The failure was the stale worked-example
+    page, since regenerated;
+  - worked examples, hemisphere, ratchets, documentation policy, public-API docstrings,
+    representations and dependency boundary: 3,485 passed;
+  - explore profile (500 examples) on the three property files: 42 passed;
+  - Sphinx 0 warnings; ruff, mypy and integrity clean.
+
 ### Q6.3 broad exception handlers (2026-12-29, Claude; done)
 
 - Broad `except Exception` handlers went from 12 to 4.

@@ -39,6 +39,8 @@ from pytex.core.miller import (
 )
 from pytex.core.provenance import ProvenanceRecord
 from pytex.core.quaternions import (
+    CANONICAL_HEMISPHERE_DECIMALS,
+    canonical_quaternions,
     matrices_to_quaternions,
     matrix_to_quaternion,
     quaternion_conjugate,
@@ -209,12 +211,12 @@ def _batched_fundamental_representatives(
     orbit_quaternions = matrices_to_quaternions(orbit.reshape(-1, 3, 3)).reshape(
         count, orbit_count, 4
     )
-    # Canonicalise (w >= 0, unit norm, rounded) only to choose the representative.
-    canonical = orbit_quaternions.copy()
-    negative = canonical[..., 0] < 0.0
-    canonical[negative] = -canonical[negative]
-    canonical = canonical / np.linalg.norm(canonical, axis=-1, keepdims=True)
-    rounded = np.round(canonical, 12)
+    # Canonicalise (canonical hemisphere, unit norm, rounded) only to choose the
+    # representative.
+    canonical = canonical_quaternions(orbit_quaternions.reshape(-1, 4)).reshape(
+        count, orbit_count, 4
+    )
+    rounded = np.round(canonical, CANONICAL_HEMISPHERE_DECIMALS)
     # Per-row lexicographic argmax over the orbit by (w, x, y, z), narrowing ties.
     valid = np.ones((count, orbit_count), dtype=bool)
     for component in range(4):
@@ -226,23 +228,24 @@ def _batched_fundamental_representatives(
 
 
 def _canonicalize_quaternion(quaternion: ArrayLike) -> np.ndarray:
-    candidate = normalize_quaternion(quaternion)
-    if candidate[0] < 0.0:
-        candidate = -candidate
-    return normalize_quaternion(candidate)
+    """One quaternion in the canonical hemisphere (see ``canonical_quaternions``)."""
+
+    return np.asarray(canonical_quaternions(normalize_quaternion(quaternion)[None, :])[0])
 
 
 def _canonical_quaternion_index(quaternions: np.ndarray) -> int:
     candidates = np.asarray(quaternions, dtype=np.float64)
     canonical = np.stack([_canonicalize_quaternion(candidate) for candidate in candidates], axis=0)
-    rounded = np.round(canonical, decimals=12)
+    rounded = np.round(canonical, decimals=CANONICAL_HEMISPHERE_DECIMALS)
     return int(np.lexsort((rounded[:, 3], rounded[:, 2], rounded[:, 1], rounded[:, 0]))[-1])
 
 
 def _exact_fundamental_region_key_from_quaternion(
     quaternion: ArrayLike,
 ) -> tuple[float, float, float, float]:
-    canonical = np.round(_canonicalize_quaternion(quaternion), decimals=12)
+    canonical = np.round(
+        _canonicalize_quaternion(quaternion), decimals=CANONICAL_HEMISPHERE_DECIMALS
+    )
     return (
         -float(canonical[0]),
         -float(canonical[1]),
@@ -307,10 +310,7 @@ def _orientation_grid_provenance(
 
 
 def _canonicalize_quaternion_rows(quaternions: np.ndarray) -> np.ndarray:
-    canonical = np.asarray(quaternions, dtype=np.float64).copy()
-    canonical[canonical[:, 0] < 0.0] *= -1.0
-    canonical = normalize_quaternions(canonical)
-    canonical = np.ascontiguousarray(canonical, dtype=np.float64)
+    canonical = canonical_quaternions(np.asarray(quaternions, dtype=np.float64))
     canonical.setflags(write=False)
     return canonical
 
@@ -2465,10 +2465,8 @@ class Misorientation:
         # The canonical fundamental-region key of every candidate, the batched
         # form of _exact_fundamental_region_key_from_quaternion; a stable sort
         # keeps the first of equal keys, as min() over the tuples did.
-        canonical = quaternions / np.linalg.norm(quaternions, axis=1, keepdims=True)
-        canonical = np.where(canonical[:, :1] < 0.0, -canonical, canonical)
-        canonical = canonical / np.linalg.norm(canonical, axis=1, keepdims=True)
-        keys = -np.round(canonical, decimals=12)
+        canonical = canonical_quaternions(quaternions)
+        keys = -np.round(canonical, decimals=CANONICAL_HEMISPHERE_DECIMALS)
         index = int(np.lexsort((keys[:, 3], keys[:, 2], keys[:, 1], keys[:, 0]))[0])
         return Misorientation(
             rotation=Rotation(quaternions[index]),
@@ -3531,11 +3529,8 @@ class OrientationSet:
         )
         # The key is the negated, rounded canonical of each representative, i.e.
         # _exact_fundamental_region_key_from_quaternion applied per orientation.
-        canonical = representatives.copy()
-        negative = canonical[:, 0] < 0.0
-        canonical[negative] = -canonical[negative]
-        canonical = canonical / np.linalg.norm(canonical, axis=1, keepdims=True)
-        keys = -np.round(canonical, 12)
+        canonical = canonical_quaternions(representatives)
+        keys = -np.round(canonical, CANONICAL_HEMISPHERE_DECIMALS)
         keys = np.ascontiguousarray(keys)
         keys.setflags(write=False)
         return keys

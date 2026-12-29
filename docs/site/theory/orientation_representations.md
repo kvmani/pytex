@@ -36,7 +36,9 @@ axis in the product. Finally $\mathbf{h}$ is the homochoric vector. Euler angles
 $(\varphi_1, \Phi, \varphi_2)$, $ZYZ$ for Matthies/ABG $(\alpha, \beta, \gamma)$.
 
 Two degeneracies are intrinsic and are reported rather than hidden. First, $q$ and $-q$
-denote the same rotation; PyTex returns the representative with non-negative scalar part.
+denote the same rotation; PyTex returns the representative with positive scalar part, and
+for a half turn, where $w = 0$, the one whose first non-zero vector component is positive
+(each component judged at 12 decimals, so that rounding noise in $w$ cannot decide).
 Second, at $\Phi = 0$ or $\Phi = \pi$ only $\varphi_1 \pm \varphi_2$ is determined, and
 PyTex resolves it by setting the third angle to zero.
 

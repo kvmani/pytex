@@ -24,6 +24,8 @@ from pytex.core._arrays import (
 )
 
 __all__ = [
+    "CANONICAL_HEMISPHERE_DECIMALS",
+    "canonical_quaternions",
     "matrices_to_quaternions",
     "matrix_to_quaternion",
     "quaternion_conjugate",
@@ -364,23 +366,77 @@ def _broadcast_rotation_inputs(
     return np.ascontiguousarray(vector_array), np.ascontiguousarray(scalar_array)
 
 
+CANONICAL_HEMISPHERE_DECIMALS = 12
+"""Decimals at which :func:`canonical_quaternions` decides a component is zero.
+
+The same resolution as the fundamental-region keys, which round the canonical
+quaternion to 12 decimals: a sign is never decided by a difference the keys
+cannot see.
+"""
+
+
+def canonical_quaternions(quaternions: ArrayLike) -> np.ndarray:
+    """The canonical-hemisphere representative of each unit quaternion.
+
+    What it does
+        ``q`` and ``-q`` are the same rotation. Row by row, this returns the one
+        whose first component that is not zero to
+        :data:`~pytex.core.quaternions.CANONICAL_HEMISPHERE_DECIMALS` decimals
+        is positive. For every rotation but a half turn that is the ``w > 0``
+        member. A half turn has
+        ``w = 0``, so the sign of its computed ``w`` is rounding noise
+        (``+1e-17`` in one description, ``-1e-16`` in another). The tie is
+        resolved on ``x``, then ``y``, then ``z``, judged at the same resolution,
+        so two descriptions of one half turn get one sign. Judged exactly, they
+        could get opposite signs and be reduced to different representatives.
+
+    When to use it
+        Before *reporting*, *comparing* or *keying* quaternions componentwise,
+        and before choosing a fundamental-region representative. Composition and
+        rotation algebra do not need it and are unaffected by it.
+
+    Parameters
+    ----------
+    quaternions : ArrayLike
+        ``(n, 4)`` quaternions in ``(w, x, y, z)`` order; they are normalised.
+
+    Returns
+    -------
+    np.ndarray
+        ``(n, 4)`` unit quaternions with the canonical sign chosen row by row.
+        ``w >= 0`` holds except within ``5e-13`` of zero, where the tie rule
+        decides.
+    """
+
+    values = normalize_quaternions(quaternions)
+    if values.size == 0:
+        return np.ascontiguousarray(values)
+    significant = np.round(values, CANONICAL_HEMISPHERE_DECIMALS) != 0.0
+    # A unit quaternion has a component of magnitude at least 1/2, so every row
+    # has a significant component and its sign is +1 or -1.
+    leading = values[np.arange(values.shape[0]), np.argmax(significant, axis=1)]
+    return np.ascontiguousarray(np.where(leading[:, None] < 0.0, -values, values))
+
+
 def quaternions_to_axes_angles(quaternions: ArrayLike) -> tuple[np.ndarray, np.ndarray]:
     """Rotation axes ``(n, 3)`` and angles ``(n,)`` in radians, ``0 <= w <= pi``.
 
-    Each quaternion is first put in the ``w >= 0`` hemisphere, so the angle lies
-    in ``[0, pi]``. The angle comes from ``atan2(|v|, w)``, which is exact at the
-    identity (where ``2 arccos(w)`` is not). An identity rotation has no axis;
-    ``[0, 0, 1]`` is returned for it. Both arrays are read-only.
+    Each quaternion is first put in the canonical hemisphere
+    (:func:`~pytex.core.quaternions.canonical_quaternions`), so the angle lies
+    in ``[0, pi]`` and a half turn has one axis whatever the sign of its
+    rounding noise. The angle comes
+    from ``atan2(|v|, |w|)``, which is exact at the identity (where
+    ``2 arccos(w)`` is not). An identity rotation has no axis; ``[0, 0, 1]`` is
+    returned for it. Both arrays are read-only.
     """
 
-    quaternion_array = normalize_quaternions(quaternions)
-    canonical = np.array(quaternion_array, copy=True)
-    canonical[canonical[:, 0] < 0.0] *= -1.0
+    canonical = canonical_quaternions(quaternions)
     # The angle comes from the vector part against the scalar, not from the
     # scalar alone: an identity quaternion must give exactly zero rather than
     # the 3e-08 rad that `2 arccos(w)` floors out at. See pytex.core._angles.
+    # |w| because a half turn may keep a scalar part of -5e-13 or less.
     sin_half = np.linalg.norm(canonical[:, 1:], axis=1)
-    angles = 2.0 * np.arctan2(sin_half, canonical[:, 0])
+    angles = 2.0 * np.arctan2(sin_half, np.abs(canonical[:, 0]))
     axes = np.zeros((canonical.shape[0], 3), dtype=np.float64)
     axes[:, 2] = 1.0
     non_identity = sin_half > 1e-12
@@ -450,8 +506,7 @@ def quaternions_to_rodrigues(quaternions: ArrayLike, *, frank: bool = False) -> 
         # catches one built from floating-point pi), is the projective point at
         # infinity. The test is absolute: np.isclose's default relative
         # tolerance had collapsed everything within 0.0018 degrees of 180.
-        canonical = normalize_quaternions(quaternions)
-        canonical = np.where(canonical[:, :1] < 0.0, -canonical, canonical)
+        canonical = canonical_quaternions(quaternions)
         sin_half = np.linalg.norm(canonical[:, 1:], axis=1)
         frank_scale = np.full(canonical.shape[0], np.inf, dtype=np.float64)
         np.divide(sin_half, canonical[:, 0], out=frank_scale, where=canonical[:, 0] > 5e-13)

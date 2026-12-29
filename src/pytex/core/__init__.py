@@ -172,6 +172,7 @@ from pytex.core.point_groups import (
     normalize_point_group_symbol,
 )
 from pytex.core.provenance import ProvenanceRecord
+from pytex.core.quaternions import canonical_quaternions
 from pytex.core.representations import (
     CUBOCHORIC_CUBE_EDGE,
     CUBOCHORIC_CUBE_HALF_EDGE,
@@ -182,7 +183,6 @@ from pytex.core.representations import (
     OrientationRepresentations,
     OrientationRepresentationSet,
     RepresentationKind,
-    canonical_quaternions,
     convert_orientations,
     cubochoric_from_homochoric,
     cubochoric_from_quaternions,

@@ -102,7 +102,7 @@ may take any open WP.
 | Q2.3 | Properties: lattice metric and reciprocal duality, Miller and Miller-Bravais transforms, notation round trips | none | Q0 | Codex | open |
 | Q2.4 | Properties: diffraction (Friedel law, origin-shift invariance of intensities, Bragg identities, centring absences) | none | Q0 | Codex | open |
 | Q2.5 | Properties: texture (ODF normalization, pole-figure integrals, kernel and harmonic agreement) | none | Q0 | Claude | open |
-| Q2.6 | Properties: EBSD (segmentation invariance under relabelling and translation, grain statistics additivity) | none | Q0 | Claude | open |
+| Q2.6 | Properties: EBSD (segmentation invariance under relabelling and translation, grain statistics additivity) | none | Q0 | Claude | done (commit tagged `[Q2.6]`; exploration found the half-turn hemisphere defect, fixed in the same commit) |
 | Q2.7 | Sanity-check audit: construction-time validation of every public dataclass (finite values, unit norms, shapes, frames); fuzzing shows that invalid input raises `ValueError` early | the dataclasses' `__post_init__` | Q0 | Codex | open |
 | Q2.8 | Mutation testing of core rotation and symmetry (mutmut or cosmic-ray), run on request and not in CI; close the surviving mutants with tests | none | Q2.1, Q2.2 | either | open |
 | Q3.1 | Complexity: `CrystalMap.__post_init__` (46), `result_to_html` (37) | `ebsd/models.py`, `app/export.py` | Q0 | Claude | done (commit tagged `[Q3.1]`) |
@@ -161,6 +161,7 @@ Update after each finished WP with the script's output.
 | 2026-12-29 | Q2.2 | 35 | 93 | 17 | 95.62% | 22 | 3 | (property tests; found one sector-membership defect) |
 | 2026-12-29 | Q5.1 | 35 | 93 | 17 | 100.0% | 22 | 3 | (documentation; ruff D100-D104 enforced) |
 | 2026-12-29 | Q6.3 | 35 | 93 | 17 | 100.0% | 22 | 3 | broad `except` 12 to 4 |
+| 2026-12-29 | Q2.6 | 35 | 93 | 17 | 100.0% | 22 | 4 | (property tests; found the half-turn hemisphere defect) |
 
 ## Owner decisions and actions
 

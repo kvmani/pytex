@@ -44,8 +44,8 @@
     "src/pytex/core/transformation.py": 4988,
     "src/pytex/app/services/xrd.py": 4664,
     "src/pytex/app/services/tem.py": 4189,
-    "src/pytex/core/orientation.py": 3902,
-    "src/pytex/ebsd/models.py": 3804,
+    "src/pytex/core/orientation.py": 3897,
+    "src/pytex/ebsd/models.py": 3797,
     "src/pytex/app/services/variants.py": 3620,
     "src/pytex/diffraction/xrd_residual_stress.py": 3112,
     "src/pytex/texture/models.py": 2755,
@@ -62,5 +62,5 @@
   "docstring_gaps": {},
   "type_ignores": 22,
   "broad_excepts": 4,
-  "property_test_files_minimum": 3
+  "property_test_files_minimum": 4
 }

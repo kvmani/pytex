@@ -64,6 +64,20 @@ downstream analyses depend on them.
 
 ### Fixed
 
+- The fundamental-region representative of an orientation whose symmetry
+  orbit holds only half turns (possible in monoclinic and lower groups) no
+  longer depends on how the orientation was written. For a half turn `w = 0`,
+  so the computed sign of `w` is rounding noise, and the exact "negate when
+  `w < 0`" rule could send two descriptions of one orientation to two
+  representatives with two keys. Every comparison of quaternions now uses one
+  rule, `pytex.core.quaternions.canonical_quaternions`: of `q` and `-q`, the
+  one whose first component that is not zero to 12 decimals is positive. That
+  covers the scalar and batched projections, the fundamental-region keys,
+  misorientation reduction, grain means and half-turn axes from
+  `quaternions_to_axes_angles`. The function moved there from
+  `pytex.core.representations`, where it can still be imported; it also used
+  to decide the half-turn tie by the first *exactly* non-zero component.
+  Results change only for rotations within 1e-12 rad of a half turn.
 - `RotationSet.from_rotations([])` raises a `ValueError` that names the
   problem instead of numpy's "need at least one array to stack".
 - `pytex.cli.main` accepts an argument list (`main(["info"])`), so the

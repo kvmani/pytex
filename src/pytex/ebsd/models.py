@@ -30,7 +30,7 @@ from pytex.core.orientation import (
     _reduced_pair_disorientation_angles_from_quaternions,
 )
 from pytex.core.provenance import ProvenanceRecord
-from pytex.core.quaternions import quaternions_multiply
+from pytex.core.quaternions import canonical_quaternions, quaternions_multiply
 from pytex.core.symmetry import SymmetrySpec
 from pytex.ebsd._map_topology import (
     _check_map_phase_entries,
@@ -300,15 +300,6 @@ def _batched_branch_means(
         reference[indices] = updated
         active[indices[converged]] = False
     return reference
-
-
-def _canonical_quaternions(quaternions: np.ndarray) -> np.ndarray:
-    """Unit quaternions with a non-negative scalar part (the scalar method's form)."""
-
-    rows = np.asarray(quaternions, dtype=np.float64).reshape(-1, 4)
-    rows = rows / np.linalg.norm(rows, axis=1, keepdims=True)
-    rows = np.where(rows[:, :1] < 0.0, -rows, rows)
-    return np.asarray(rows / np.linalg.norm(rows, axis=1, keepdims=True), dtype=np.float64)
 
 
 def _symmetry_operators_or_identity(symmetry: SymmetrySpec | None) -> np.ndarray:
@@ -1320,7 +1311,7 @@ class GrainSegmentation:
 
         means, contexts, _ = self._batched_grain_means()
         orientations = self.crystal_map.orientations
-        canonical = _canonical_quaternions(means)
+        canonical = canonical_quaternions(means)
         return {
             grain.grain_id: Orientation(
                 rotation=Rotation(quaternion=canonical[grain.grain_id]),
@@ -1417,7 +1408,7 @@ class GrainSegmentation:
         owners = np.repeat(np.arange(len(self.grains), dtype=np.int64), sizes)
         relative = quaternions_multiply(
             quaternions[members] * np.array([1.0, -1.0, -1.0, -1.0]),
-            _canonical_quaternions(means)[owners],
+            canonical_quaternions(means)[owners],
         )
         deviations = np.empty(members.size, dtype=np.float64)
         for key in np.unique(keys).tolist():
@@ -2836,7 +2827,7 @@ class CrystalMap:
                 quaternions[first_neighbours[chosen]],
                 _operator_quaternions(_symmetry_operators_or_identity(symmetries[int(key)])),
             )
-        return _canonical_quaternions(means)
+        return canonical_quaternions(means)
 
     def _same_phase_members(
         self, indices: np.ndarray, *, symmetry_aware: bool

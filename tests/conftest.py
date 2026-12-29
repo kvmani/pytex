@@ -12,7 +12,9 @@ from hypothesis import HealthCheck, settings
 # every machine and every run, so a failure in CI reproduces locally and a green
 # run cannot turn red without a code change. Set HYPOTHESIS_PROFILE=explore to
 # search new examples while developing; promote any failure it finds to an
-# explicit `@example` so the default run keeps it.
+# explicit `@example` so the default run keeps it. A test that sets its own
+# `max_examples` overrides the profile, so it should write
+# `max_examples=examples(n)` (tests/hypothesis_budget.py) to be explored too.
 settings.register_profile(
     "pytex",
     derandomize=True,
