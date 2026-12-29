@@ -177,6 +177,221 @@ def _line_through_frame(
     return unique[:2]
 
 
+def _connecting_route(
+    phase: Any, spec: Any, beam_crystal: np.ndarray, target_indices: tuple[int, ...]
+) -> tuple[tuple[int, ...] | None, str | None, dict[str, Any] | None]:
+    """The band joining the zone on the beam to the target zone, with waypoints.
+
+    Returns the band's indices, a note when no single band joins them, and the route as the
+    page shows it; all ``None`` when no target zone was given.
+    """
+
+    from pytex.tem.path import connecting_band, suggest_waypoints
+
+    connecting_hkl: tuple[int, ...] | None = None
+    connecting_note: str | None = None
+    connecting: dict[str, Any] | None = None
+    if any(target_indices):
+        direct = np.asarray(phase.lattice.direct_basis().matrix, dtype=float)
+        target_crystal = np.asarray(target_indices, dtype=float) @ direct.T
+        band_indices = connecting_band(phase, beam_crystal, target_crystal)
+        if band_indices is None:
+            connecting_note = (
+                "No single band connects these zones: the two axes are parallel, or the plane "
+                "they span is not a low-index one. Travel in two hops through a waypoint "
+                "instead."
+            )
+        else:
+            connecting_hkl = tuple(
+                int(value) for value in np.asarray(band_indices.indices, dtype=int).reshape(-1)
+            )
+            target_label = direction_label(target_indices, spec=spec)
+            waypoints = [
+                {
+                    "uvw": [int(value) for value in np.rint(way.coordinates).astype(int)],
+                    "label": direction_label(
+                        tuple(int(value) for value in np.rint(way.coordinates).astype(int)),
+                        spec=spec,
+                    ),
+                }
+                for way in suggest_waypoints(phase, beam_crystal, target_crystal)
+            ]
+            connecting = {
+                "hkl": list(connecting_hkl),
+                "label": plane_label(connecting_hkl, spec=spec),
+                # The plane as `connecting_band` names it: the lowest-index
+                # member, which in a centred lattice may be a forbidden
+                # reflection. `hkl` above is replaced by the order actually
+                # drawn once the bands are known.
+                "plane_hkl": list(connecting_hkl),
+                "plane_label": plane_label(connecting_hkl, spec=spec),
+                "target_label": target_label,
+                "text": (f"follow {plane_label(connecting_hkl, spec=spec)} toward {target_label}"),
+                "waypoints": waypoints,
+            }
+    return connecting_hkl, connecting_note, connecting
+
+
+def _band_width_px(normal: np.ndarray, theta: float, distance_px: float) -> float:
+    """A band's width in pixels, measured across it along the line to the beam."""
+
+    cosine = float(normal[2])
+    # The two points where the band's own edges cross the line joining them
+    # to the beam: the exact Kossel cones evaluated in the plane containing
+    # the beam and the plane normal, which is where the width is measured.
+    foot = np.array([0.0, 0.0, 1.0]) - cosine * normal
+    foot_norm = float(np.linalg.norm(foot))
+    foot = foot / foot_norm
+    edge_points = []
+    for sign in (1.0, -1.0):
+        direction = math.cos(theta) * foot + sign * math.sin(theta) * normal
+        edge_points.append(
+            np.array([direction[0], direction[1]], dtype=float) / float(direction[2])
+        )
+    return float(np.linalg.norm(edge_points[0] - edge_points[1]) * distance_px)
+
+
+def _band_label_position(
+    endpoints: Any,
+    centre: tuple[float, float],
+    line: tuple[float, float, float],
+    *,
+    width_px: float,
+    width: float,
+    height: float,
+) -> np.ndarray:
+    """Where a band's name goes: most of the way to the frame, clear of its own edge."""
+
+    a, b, c = line
+    # Label out near the frame, and beside the band rather than on it.
+    #
+    # Two collisions to avoid, both of which were visible on the practice
+    # plate before this. Halfway out, a label lands in the middle of the
+    # spot pattern and sits on a reflection — the one thing the overlay must
+    # not obscure, since the spots are what the bands are being checked
+    # against. And near the pole it collides with the beam marker, the
+    # fitted centre and the basis arrows, because at an exact zone axis
+    # every band of the zone crosses at 000. So the label goes most of the
+    # way to the frame, where the spot density has fallen off and the bands
+    # have separated, offset clear of its own band edge.
+    first, second = (np.asarray(point, dtype=float) for point in endpoints)
+    origin_point = np.asarray(centre, dtype=float)
+    towards = (
+        second
+        if np.linalg.norm(second - origin_point) > np.linalg.norm(first - origin_point)
+        else first
+    )
+    anchor = origin_point - np.array([a, b]) * (a * centre[0] + b * centre[1] + c)
+    along = anchor + 0.82 * (towards - anchor)
+    clearance = width_px / 2.0 + 0.035 * min(width, height)
+    label_at = along + np.array([a, b]) * clearance
+    # Offsetting can push the text off the picture, where the clip would eat
+    # it; nudged back inside by the same margin the clearance uses.
+    inset = 0.035 * min(width, height)
+    label_at = np.array(
+        [
+            float(np.clip(label_at[0], inset, width - inset)),
+            float(np.clip(label_at[1], inset, height - inset)),
+        ]
+    )
+    return label_at
+
+
+def _overlay_band(
+    band: Any,
+    *,
+    spec: Any,
+    projection: Any,
+    centre: tuple[float, float],
+    width: float,
+    height: float,
+    half_diagonal: float,
+    distance_px: float,
+    scale: float,
+    connecting_hkl: tuple[int, ...] | None,
+) -> dict[str, Any] | None:
+    """One band as the overlay draws it, in picked pixels; ``None`` if it misses the field."""
+
+    normal = np.asarray(band.plane_normal_lab, dtype=float)
+    in_plane = float(math.hypot(normal[0], normal[1]))
+    if in_plane < 1e-9:
+        # The plane is perpendicular to the beam: its trace is at infinity.
+        # That plane is a spot on this pattern, never a band.
+        return None
+    # a x + b y + c = 0 in picked pixels, normalized so c is a distance.
+    a = float(normal[0]) / in_plane
+    b = float(normal[1]) / in_plane
+    c = float(normal[2]) * distance_px - normal[0] * centre[0] - normal[1] * centre[1]
+    c = float(c) / in_plane
+    offset = abs(a * centre[0] + b * centre[1] + c)
+    if offset > half_diagonal:
+        return None
+    endpoints = _line_through_frame((a, b, c), width, height)
+    if endpoints is None:
+        return None
+
+    theta = float(band.bragg_angle_rad)
+    width_px = _band_width_px(normal, theta, distance_px)
+
+    g_magnitude = 1.0 / float(band.d_spacing_angstrom)
+    indices = tuple(
+        int(value) for value in np.asarray(band.plane.indices, dtype=int).reshape(-1)
+    )
+    centre_trace = np.asarray(band.center_trace(projection), dtype=float)
+    origin = np.asarray(centre, dtype=float)
+    edges = [
+        clipped_runs(np.asarray(edge, dtype=float) * distance_px + origin, width, height)
+        # Sampled finely: only the stretch near the plate survives the clip,
+        # and a coarse polyline would show its vertices on a band edge that
+        # is very nearly straight over a SAED field.
+        for edge in band.edge_traces(projection, samples=1441)
+    ]
+    label_at = _band_label_position(
+        endpoints, centre, (a, b, c), width_px=width_px, width=width, height=height
+    )
+
+    payload = {
+        "hkl": list(indices),
+        "label": plane_label(indices, spec=spec),
+        "d_angstrom": float(band.d_spacing_angstrom),
+        "g_inv_angstrom": g_magnitude,
+        "radius_px": float(g_magnitude * scale),
+        "width_px": width_px,
+        "bragg_angle_deg": float(math.degrees(theta)),
+        "intensity": float(band.intensity),
+        # "In the zone" is a statement about the drawing, and the useful
+        # one: the plane contains the beam closely enough that its band
+        # runs through the transmitted spot. Half a degree off axis already
+        # moves a band tens of pixels, which is exactly the sensitivity
+        # that makes bands worth navigating by.
+        "in_zone": bool(offset <= 1.0),
+        "connecting": bool(connecting_hkl is not None and _same_band(indices, connecting_hkl)),
+        "line_px": [a, b, c],
+        "g_direction_px": [float(normal[0]) / in_plane, float(normal[1]) / in_plane],
+        "centre": [[float(point[0]), float(point[1])] for point in endpoints],
+        "centre_samples": clipped_runs(
+            centre_trace * distance_px + np.asarray(centre), width, height
+        ),
+        "edges": edges,
+        "label_at": [float(label_at[0]), float(label_at[1])],
+    }
+    return payload
+
+
+def _name_drawn_connecting_band(connecting: dict[str, Any], bands: list[dict[str, Any]]) -> None:
+    """Rename the connecting band after the order of it that is actually drawn."""
+
+    # Name the band by the reflection the crystal actually produces. In an
+    # fcc phase the plane joining [001] and [011] is (100), whose first
+    # allowed order is (200); quoting the forbidden one would send the user
+    # looking for a band beside the one that is drawn.
+    drawn = next((band for band in bands if band["connecting"]), None)
+    if drawn is not None:
+        connecting["label"] = drawn["label"]
+        connecting["hkl"] = list(drawn["hkl"])
+        connecting["text"] = f"follow {drawn['label']} toward {connecting['target_label']}"
+
+
 @REGISTRY.operation(
     "tem.kikuchi_overlay",
     title="Superimpose the Kikuchi bands of the accepted solution",
@@ -319,7 +534,6 @@ def _line_through_frame(
 def _kikuchi_overlay(request: dict[str, Any]) -> dict[str, Any]:
     from pytex.core.orientation import Orientation, Rotation
     from pytex.diffraction.kikuchi import GnomonicProjection, simulate_kikuchi_pattern
-    from pytex.tem.path import connecting_band, suggest_waypoints
 
     spec, phase = phase_from_request(request["phase"])
     matrix = _crystal_to_pattern(request.get("orientation"))
@@ -363,156 +577,27 @@ def _kikuchi_overlay(request: dict[str, Any]) -> dict[str, Any]:
     # measured from, and it is read back from the matrix rather than asked for.
     beam_crystal = np.asarray(matrix.T @ np.array([0.0, 0.0, 1.0]), dtype=float)
     target_indices = tuple(int(value) for value in request["target_zone_axis"])
-    connecting_hkl: tuple[int, ...] | None = None
-    connecting_note: str | None = None
-    connecting: dict[str, Any] | None = None
-    if any(target_indices):
-        direct = np.asarray(phase.lattice.direct_basis().matrix, dtype=float)
-        target_crystal = np.asarray(target_indices, dtype=float) @ direct.T
-        band_indices = connecting_band(phase, beam_crystal, target_crystal)
-        if band_indices is None:
-            connecting_note = (
-                "No single band connects these zones: the two axes are parallel, or the plane "
-                "they span is not a low-index one. Travel in two hops through a waypoint "
-                "instead."
-            )
-        else:
-            connecting_hkl = tuple(
-                int(value) for value in np.asarray(band_indices.indices, dtype=int).reshape(-1)
-            )
-            target_label = direction_label(target_indices, spec=spec)
-            waypoints = [
-                {
-                    "uvw": [int(value) for value in np.rint(way.coordinates).astype(int)],
-                    "label": direction_label(
-                        tuple(int(value) for value in np.rint(way.coordinates).astype(int)),
-                        spec=spec,
-                    ),
-                }
-                for way in suggest_waypoints(phase, beam_crystal, target_crystal)
-            ]
-            connecting = {
-                "hkl": list(connecting_hkl),
-                "label": plane_label(connecting_hkl, spec=spec),
-                # The plane as `connecting_band` names it: the lowest-index
-                # member, which in a centred lattice may be a forbidden
-                # reflection. `hkl` above is replaced by the order actually
-                # drawn once the bands are known.
-                "plane_hkl": list(connecting_hkl),
-                "plane_label": plane_label(connecting_hkl, spec=spec),
-                "target_label": target_label,
-                "text": (f"follow {plane_label(connecting_hkl, spec=spec)} toward {target_label}"),
-                "waypoints": waypoints,
-            }
+    connecting_hkl, connecting_note, connecting = _connecting_route(
+        phase, spec, beam_crystal, target_indices
+    )
 
     half_diagonal = 0.5 * math.hypot(width, height)
     bands: list[dict[str, Any]] = []
     for band in pattern.bands:
-        normal = np.asarray(band.plane_normal_lab, dtype=float)
-        in_plane = float(math.hypot(normal[0], normal[1]))
-        if in_plane < 1e-9:
-            # The plane is perpendicular to the beam: its trace is at infinity.
-            # That plane is a spot on this pattern, never a band.
-            continue
-        # a x + b y + c = 0 in picked pixels, normalized so c is a distance.
-        a = float(normal[0]) / in_plane
-        b = float(normal[1]) / in_plane
-        c = float(normal[2]) * distance_px - normal[0] * centre[0] - normal[1] * centre[1]
-        c = float(c) / in_plane
-        offset = abs(a * centre[0] + b * centre[1] + c)
-        if offset > half_diagonal:
-            continue
-        endpoints = _line_through_frame((a, b, c), width, height)
-        if endpoints is None:
-            continue
-
-        theta = float(band.bragg_angle_rad)
-        cosine = float(normal[2])
-        # The two points where the band's own edges cross the line joining them
-        # to the beam: the exact Kossel cones evaluated in the plane containing
-        # the beam and the plane normal, which is where the width is measured.
-        foot = np.array([0.0, 0.0, 1.0]) - cosine * normal
-        foot_norm = float(np.linalg.norm(foot))
-        foot = foot / foot_norm
-        edge_points = []
-        for sign in (1.0, -1.0):
-            direction = math.cos(theta) * foot + sign * math.sin(theta) * normal
-            edge_points.append(
-                np.array([direction[0], direction[1]], dtype=float) / float(direction[2])
-            )
-        width_px = float(np.linalg.norm(edge_points[0] - edge_points[1]) * distance_px)
-
-        g_magnitude = 1.0 / float(band.d_spacing_angstrom)
-        indices = tuple(
-            int(value) for value in np.asarray(band.plane.indices, dtype=int).reshape(-1)
+        payload = _overlay_band(
+            band,
+            spec=spec,
+            projection=projection,
+            centre=centre,
+            width=width,
+            height=height,
+            half_diagonal=half_diagonal,
+            distance_px=distance_px,
+            scale=scale,
+            connecting_hkl=connecting_hkl,
         )
-        centre_trace = np.asarray(band.center_trace(projection), dtype=float)
-        origin = np.asarray(centre, dtype=float)
-        edges = [
-            clipped_runs(np.asarray(edge, dtype=float) * distance_px + origin, width, height)
-            # Sampled finely: only the stretch near the plate survives the clip,
-            # and a coarse polyline would show its vertices on a band edge that
-            # is very nearly straight over a SAED field.
-            for edge in band.edge_traces(projection, samples=1441)
-        ]
-        # Label out near the frame, and beside the band rather than on it.
-        #
-        # Two collisions to avoid, both of which were visible on the practice
-        # plate before this. Halfway out, a label lands in the middle of the
-        # spot pattern and sits on a reflection — the one thing the overlay must
-        # not obscure, since the spots are what the bands are being checked
-        # against. And near the pole it collides with the beam marker, the
-        # fitted centre and the basis arrows, because at an exact zone axis
-        # every band of the zone crosses at 000. So the label goes most of the
-        # way to the frame, where the spot density has fallen off and the bands
-        # have separated, offset clear of its own band edge.
-        first, second = (np.asarray(point, dtype=float) for point in endpoints)
-        origin_point = np.asarray(centre, dtype=float)
-        towards = (
-            second
-            if np.linalg.norm(second - origin_point) > np.linalg.norm(first - origin_point)
-            else first
-        )
-        anchor = origin_point - np.array([a, b]) * (a * centre[0] + b * centre[1] + c)
-        along = anchor + 0.82 * (towards - anchor)
-        clearance = width_px / 2.0 + 0.035 * min(width, height)
-        label_at = along + np.array([a, b]) * clearance
-        # Offsetting can push the text off the picture, where the clip would eat
-        # it; nudged back inside by the same margin the clearance uses.
-        inset = 0.035 * min(width, height)
-        label_at = np.array(
-            [
-                float(np.clip(label_at[0], inset, width - inset)),
-                float(np.clip(label_at[1], inset, height - inset)),
-            ]
-        )
-
-        payload = {
-            "hkl": list(indices),
-            "label": plane_label(indices, spec=spec),
-            "d_angstrom": float(band.d_spacing_angstrom),
-            "g_inv_angstrom": g_magnitude,
-            "radius_px": float(g_magnitude * scale),
-            "width_px": width_px,
-            "bragg_angle_deg": float(math.degrees(theta)),
-            "intensity": float(band.intensity),
-            # "In the zone" is a statement about the drawing, and the useful
-            # one: the plane contains the beam closely enough that its band
-            # runs through the transmitted spot. Half a degree off axis already
-            # moves a band tens of pixels, which is exactly the sensitivity
-            # that makes bands worth navigating by.
-            "in_zone": bool(offset <= 1.0),
-            "connecting": bool(connecting_hkl is not None and _same_band(indices, connecting_hkl)),
-            "line_px": [a, b, c],
-            "g_direction_px": [float(normal[0]) / in_plane, float(normal[1]) / in_plane],
-            "centre": [[float(point[0]), float(point[1])] for point in endpoints],
-            "centre_samples": clipped_runs(
-                centre_trace * distance_px + np.asarray(centre), width, height
-            ),
-            "edges": edges,
-            "label_at": [float(label_at[0]), float(label_at[1])],
-        }
-        bands.append(payload)
+        if payload is not None:
+            bands.append(payload)
 
     # The strongest bands that actually cross the field, in the order they were
     # ranked by |F|.
@@ -531,15 +616,7 @@ def _kikuchi_overlay(request: dict[str, Any]) -> dict[str, Any]:
     ]
 
     if connecting is not None:
-        # Name the band by the reflection the crystal actually produces. In an
-        # fcc phase the plane joining [001] and [011] is (100), whose first
-        # allowed order is (200); quoting the forbidden one would send the user
-        # looking for a band beside the one that is drawn.
-        drawn = next((band for band in bands if band["connecting"]), None)
-        if drawn is not None:
-            connecting["label"] = drawn["label"]
-            connecting["hkl"] = list(drawn["hkl"])
-            connecting["text"] = f"follow {drawn['label']} toward {connecting['target_label']}"
+        _name_drawn_connecting_band(connecting, bands)
 
     if connecting_hkl is not None and not any(band["connecting"] for band in bands):
         connecting_note = (

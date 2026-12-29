@@ -95,6 +95,139 @@ _STAGE_SCORE_COLUMNS = (
 )
 
 
+def _cell_search_rows(
+    candidates: list[Any], search: float
+) -> tuple[list[dict[str, Any]], int]:
+    """Each candidate's cell dilation, whether it hit the search limit, and what it indexed.
+
+    Returns the rows and the number of indexed candidates stretched to the limit.
+    """
+
+    cell_rows = []
+    at_edge_count = 0
+    for candidate in candidates:
+        dilation = float(candidate.cell_scale) - 1.0
+        at_edge = search > 0.0 and abs(dilation) >= 0.98 * search
+        if at_edge and candidate.indexing is not None:
+            at_edge_count += 1
+        unindexed = 0 if candidate.indexing is None else len(candidate.indexing.unindexed_peaks)
+        cell_rows.append(
+            {
+                "phase_name": candidate.phase_name,
+                "cell_dilation_percent": 100.0 * dilation,
+                "at_edge": "yes" if at_edge else "no",
+                "indexed": (
+                    candidate.rejection
+                    if candidate.indexing is None
+                    else f"{candidate.indexed_count} of {candidate.indexed_count + unindexed}"
+                ),
+            }
+        )
+    return cell_rows, at_edge_count
+
+
+def _match_stage(key: str, title: str, candidate: Any, *, spec: Any) -> ResultStage:
+    """One indexed candidate's assignment of the measured peaks, reflection by reflection."""
+
+    indexing = candidate.indexing
+    reflections = list(indexing.reflections)
+    strongest = max(
+        (float(item.peak.integrated_intensity) for item in reflections), default=0.0
+    )
+    unindexed = [float(peak.two_theta_deg) for peak in indexing.unindexed_peaks]
+    merit_m, count_m = indexing.figure_of_merit_m()
+    summary = (
+        f"{candidate.phase_name} indexed {indexing.indexed_count} of "
+        f"{indexing.indexed_count + len(unindexed)} peaks within "
+        f"±{indexing.tolerance_deg:.3f}°, with a mean |Δ2θ| of "
+        f"{1000.0 * indexing.mean_absolute_delta_two_theta_deg:.1f} m° and de Wolff "
+        f"M_{count_m} = {merit_m:.1f}."
+    )
+    if unindexed:
+        summary += (
+            " Unindexed: " + ", ".join(f"{value:.3f}°" for value in unindexed) + "."
+        )
+    if candidate.strongest_unobserved_relative_intensity > 0.0:
+        summary += (
+            f" The strongest predicted line that was not observed has "
+            f"{100.0 * candidate.strongest_unobserved_relative_intensity:.0f} % relative "
+            "intensity."
+        )
+    return ResultStage(
+        key=key,
+        title=title,
+        summary=summary,
+        metrics=(
+            ResultMetric("Peaks indexed", int(indexing.indexed_count)),
+            ResultMetric("Peaks unindexed", len(unindexed)),
+            ResultMetric(
+                "Strongest unexplained peak",
+                100.0 * float(candidate.strongest_unexplained_fraction),
+                "% of strongest",
+                "Near 100 % means the most prominent feature of the scan is unexplained.",
+            ),
+            ResultMetric(
+                "Strongest unobserved line",
+                100.0 * float(candidate.strongest_unobserved_relative_intensity),
+                "% relative",
+                "A strong predicted line that is absent argues against the candidate.",
+            ),
+            ResultMetric(f"de Wolff M_{count_m}", float(merit_m)),
+        ),
+        table=ResultTable(
+            columns=_STAGE_MATCH_COLUMNS,
+            rows=tuple(
+                {
+                    "hkl_label": _powder_label(item.miller_indices, spec=spec),
+                    "two_theta_observed_deg": float(item.peak.two_theta_deg),
+                    "two_theta_calculated_deg": float(item.two_theta_calculated_deg),
+                    "delta_mdeg": 1000.0 * float(item.delta_two_theta_deg),
+                    "intensity_observed": (
+                        float(item.peak.integrated_intensity) / strongest
+                        if strongest > 0.0
+                        else 0.0
+                    ),
+                    "intensity_calculated": float(item.relative_intensity_calculated),
+                }
+                for item in reflections
+            ),
+            caption=f"How {candidate.phase_name}'s dilated cell accounts for the peaks.",
+        ),
+        explanation=(
+            "Peaks are assigned one-to-one to calculated reflections within the tolerance, "
+            "after the cell dilation of the previous stage. Δ2θ that scatters about zero is "
+            "a good match; a trend with angle means the cell or a zero error is still off. "
+            "Compare the two intensity columns row by row: preferred orientation moves "
+            "intensities without moving positions, so disagreement there is weaker evidence "
+            "than a missing strong line."
+        ),
+        status="warning" if unindexed else "ok",
+    )
+
+
+def _score_rows(candidates: list[Any]) -> list[dict[str, Any]]:
+    """Each candidate's weighted contribution per criterion; undefined criteria left empty."""
+
+    score_rows = []
+    for position, candidate in enumerate(candidates, start=1):
+        criteria = dict(candidate.criteria)
+        defined = {
+            name: value for name, value in criteria.items() if np.isfinite(value)
+        }
+        total_weight = sum(float(candidate.weights[name]) for name in defined)
+        row: dict[str, Any] = {"rank": position, "phase_name": candidate.phase_name}
+        for name in _CRITERION_LABELS:
+            if candidate.indexing is None or name not in defined or total_weight <= 0.0:
+                row[f"from_{name}"] = None
+            else:
+                row[f"from_{name}"] = (
+                    float(candidate.weights[name]) * float(defined[name]) / total_weight
+                )
+        row["score"] = float(candidate.score)
+        score_rows.append(row)
+    return score_rows
+
+
 def _identification_stages(
     *,
     request: Mapping[str, Any],
@@ -164,26 +297,7 @@ def _identification_stages(
 
     candidates = list(identification.candidates)
     search = float(request["cell_scale_range"])
-    cell_rows = []
-    at_edge_count = 0
-    for candidate in candidates:
-        dilation = float(candidate.cell_scale) - 1.0
-        at_edge = search > 0.0 and abs(dilation) >= 0.98 * search
-        if at_edge and candidate.indexing is not None:
-            at_edge_count += 1
-        unindexed = 0 if candidate.indexing is None else len(candidate.indexing.unindexed_peaks)
-        cell_rows.append(
-            {
-                "phase_name": candidate.phase_name,
-                "cell_dilation_percent": 100.0 * dilation,
-                "at_edge": "yes" if at_edge else "no",
-                "indexed": (
-                    candidate.rejection
-                    if candidate.indexing is None
-                    else f"{candidate.indexed_count} of {candidate.indexed_count + unindexed}"
-                ),
-            }
-        )
+    cell_rows, at_edge_count = _cell_search_rows(candidates, search)
     stages.append(
         ResultStage(
             key="cell_search",
@@ -219,108 +333,22 @@ def _identification_stages(
         )
     )
 
-    def match_stage(key: str, title: str, candidate: Any) -> ResultStage:
-        indexing = candidate.indexing
-        reflections = list(indexing.reflections)
-        strongest = max(
-            (float(item.peak.integrated_intensity) for item in reflections), default=0.0
-        )
-        unindexed = [float(peak.two_theta_deg) for peak in indexing.unindexed_peaks]
-        merit_m, count_m = indexing.figure_of_merit_m()
-        summary = (
-            f"{candidate.phase_name} indexed {indexing.indexed_count} of "
-            f"{indexing.indexed_count + len(unindexed)} peaks within "
-            f"±{indexing.tolerance_deg:.3f}°, with a mean |Δ2θ| of "
-            f"{1000.0 * indexing.mean_absolute_delta_two_theta_deg:.1f} m° and de Wolff "
-            f"M_{count_m} = {merit_m:.1f}."
-        )
-        if unindexed:
-            summary += (
-                " Unindexed: " + ", ".join(f"{value:.3f}°" for value in unindexed) + "."
-            )
-        if candidate.strongest_unobserved_relative_intensity > 0.0:
-            summary += (
-                f" The strongest predicted line that was not observed has "
-                f"{100.0 * candidate.strongest_unobserved_relative_intensity:.0f} % relative "
-                "intensity."
-            )
-        return ResultStage(
-            key=key,
-            title=title,
-            summary=summary,
-            metrics=(
-                ResultMetric("Peaks indexed", int(indexing.indexed_count)),
-                ResultMetric("Peaks unindexed", len(unindexed)),
-                ResultMetric(
-                    "Strongest unexplained peak",
-                    100.0 * float(candidate.strongest_unexplained_fraction),
-                    "% of strongest",
-                    "Near 100 % means the most prominent feature of the scan is unexplained.",
-                ),
-                ResultMetric(
-                    "Strongest unobserved line",
-                    100.0 * float(candidate.strongest_unobserved_relative_intensity),
-                    "% relative",
-                    "A strong predicted line that is absent argues against the candidate.",
-                ),
-                ResultMetric(f"de Wolff M_{count_m}", float(merit_m)),
-            ),
-            table=ResultTable(
-                columns=_STAGE_MATCH_COLUMNS,
-                rows=tuple(
-                    {
-                        "hkl_label": _powder_label(item.miller_indices, spec=spec),
-                        "two_theta_observed_deg": float(item.peak.two_theta_deg),
-                        "two_theta_calculated_deg": float(item.two_theta_calculated_deg),
-                        "delta_mdeg": 1000.0 * float(item.delta_two_theta_deg),
-                        "intensity_observed": (
-                            float(item.peak.integrated_intensity) / strongest
-                            if strongest > 0.0
-                            else 0.0
-                        ),
-                        "intensity_calculated": float(item.relative_intensity_calculated),
-                    }
-                    for item in reflections
-                ),
-                caption=f"How {candidate.phase_name}'s dilated cell accounts for the peaks.",
-            ),
-            explanation=(
-                "Peaks are assigned one-to-one to calculated reflections within the tolerance, "
-                "after the cell dilation of the previous stage. Δ2θ that scatters about zero is "
-                "a good match; a trend with angle means the cell or a zero error is still off. "
-                "Compare the two intensity columns row by row: preferred orientation moves "
-                "intensities without moving positions, so disagreement there is weaker evidence "
-                "than a missing strong line."
-            ),
-            status="warning" if unindexed else "ok",
-        )
-
     indexed = [candidate for candidate in candidates if candidate.indexing is not None]
     if indexed:
         stages.append(
-            match_stage("best_match", "4. Assignment of the leading candidate", indexed[0])
+            _match_stage(
+                "best_match", "4. Assignment of the leading candidate", indexed[0], spec=spec
+            )
         )
     if len(indexed) > 1:
-        stages.append(match_stage("runner_up_match", "5. Assignment of the runner-up", indexed[1]))
+        stages.append(
+            _match_stage(
+                "runner_up_match", "5. Assignment of the runner-up", indexed[1], spec=spec
+            )
+        )
 
     weights = dict(candidates[0].weights) if candidates else {}
-    score_rows = []
-    for position, candidate in enumerate(candidates, start=1):
-        criteria = dict(candidate.criteria)
-        defined = {
-            name: value for name, value in criteria.items() if np.isfinite(value)
-        }
-        total_weight = sum(float(candidate.weights[name]) for name in defined)
-        row: dict[str, Any] = {"rank": position, "phase_name": candidate.phase_name}
-        for name in _CRITERION_LABELS:
-            if candidate.indexing is None or name not in defined or total_weight <= 0.0:
-                row[f"from_{name}"] = None
-            else:
-                row[f"from_{name}"] = (
-                    float(candidate.weights[name]) * float(defined[name]) / total_weight
-                )
-        row["score"] = float(candidate.score)
-        score_rows.append(row)
+    score_rows = _score_rows(candidates)
     number = len(stages) + 1
     weighting = str(request.get("weighting", "standard"))
     best = identification.best

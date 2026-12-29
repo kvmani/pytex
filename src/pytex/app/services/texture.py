@@ -1155,6 +1155,190 @@ def _measured_odf(
     }
 
 
+def _opened_pole_figure_items(payload: Any) -> list[Any]:
+    """The opened pole-figure files; at least one is required."""
+
+    items = payload.get("items") if isinstance(payload, dict) else None
+    if not isinstance(items, list) or not items:
+        raise InvalidInputError(
+            "No pole-figure file has been opened.",
+            field="files",
+            hint="Open one or more .xrdml files with the control above.",
+        )
+    return items
+
+
+def _read_measured_pole_figure(item: Any) -> tuple[Any, str]:
+    """One opened file read as an XRDML pole-figure measurement, with the file's name."""
+
+    from pytex.adapters.xrdml import read_xrdml_pole_figure
+    from pytex.app.uploads import READER_FAILURES, uploaded_file
+
+    with uploaded_file(item, field="files", suffixes=POLE_FIGURE_SUFFIXES) as (path, name):
+        try:
+            measurement = read_xrdml_pole_figure(path)
+        # The XML reader raises ParseError, ValueError, KeyError or
+        # TypeError depending on which part of the document is wrong, and
+        # each means the same thing to a user; a reader defect is not one
+        # of them and reaches the server's defect handler.
+        except READER_FAILURES as error:
+            raise InvalidInputError(
+                f"{name} could not be read as an XRDML pole figure: {error}",
+                field="files",
+                hint=(
+                    "The file must be a pole-figure measurement rather than a line scan: "
+                    "it needs both a Phi and a Psi (or Chi) axis."
+                ),
+            ) from error
+    return measurement, name
+
+
+def _measured_figure(
+    measurement: Any,
+    name: str,
+    indices: tuple[int, ...],
+    *,
+    spec: PhaseSpec,
+    phase: Any,
+    specimen: Any,
+    normalization: str,
+    method: str,
+) -> tuple[dict[str, Any], list[dict[str, Any]], Any]:
+    """One measured figure: its panel description, its table rows and its pole figure."""
+
+    pole_figure = measurement.to_pole_figure(
+        _crystal_plane(phase, indices),
+        specimen_frame=specimen,
+        intensity_normalization=normalization,
+    )
+    directions = np.asarray(pole_figure.sample_directions, dtype=float)
+    # A pole figure is antipodal, so a point measured below the equator is
+    # the same pole as its reflection above it. Folding here rather than
+    # discarding keeps every measured count in the figure.
+    directions = np.where(directions[:, 2:3] < 0.0, -directions, directions)
+    values = np.asarray(pole_figure.intensities, dtype=float).reshape(-1)
+    projected = _project(directions, method)
+    # A measured pole figure collects the whole symmetry family: the
+    # specimen is rotated through every orientation that puts any member of
+    # {hkl} into the diffraction condition. So it is written {hkl}, not
+    # (hkl) — the notation registry treats that distinction as meaning, not
+    # as style.
+    label = family_label(indices, spec=spec, family="plane")
+    points = [
+        {
+            "mrd": float(values[point]),
+            "x": float(projected[point, 0]),
+            "y": float(projected[point, 1]),
+            "polar_deg": float(
+                math.degrees(math.acos(min(1.0, max(-1.0, float(directions[point, 2])))))
+            ),
+            "azimuth_deg": float(
+                math.degrees(math.atan2(directions[point, 1], directions[point, 0])) % 360.0
+            ),
+        }
+        for point in range(directions.shape[0])
+    ]
+    rows = [{**point, "figure": label, "file": name} for point in points]
+    # The identifier drawn on the figure itself. A plate of six discs is
+    # unreadable without one, and the file name is the only identifier a
+    # measurement always has; the sample name in the file is better when it
+    # is there, which for a lab instrument is most of the time.
+    sample_label = (measurement.sample_name or "").strip() or name.rsplit(".", 1)[0]
+    figure = {
+        "file": name,
+        "sample_label": sample_label,
+        "label": label,
+        "indices": list(indices),
+        "points": points,
+        "minimum": float(values.min()),
+        "maximum": float(values.max()),
+        "mean": float(values.mean()),
+        "count": int(values.size),
+        "two_theta_deg": (
+            float(np.mean(measurement.two_theta_deg))
+            if measurement.two_theta_deg is not None
+            else None
+        ),
+        "sample_name": measurement.sample_name,
+    }
+    return figure, rows, pole_figure
+
+
+def _measured_pole_figure_odf(
+    reconstructed: list[Any], *, phase: Any, request: dict[str, Any]
+) -> dict[str, Any] | None:
+    """The ODF inverted from the measured figures, when one was asked for."""
+
+    if not bool(request["reconstruct_odf"]):
+        return None
+    APP_LOG.info(
+        f"Inverting {len(reconstructed)} pole figure(s) over "
+        f"{int(request['dictionary_count'])} orientations.",
+        source="texture.measured_pole_figures",
+    )
+    if str(request["odf_method"]) == "harmonic":
+        odf = _measured_harmonic_odf(
+            reconstructed,
+            degree_bandlimit=int(request["odf_bandlimit"]),
+            # Coarser than the section grid on purpose: the quadrature is
+            # three-dimensional, so its cost is the cube of the step, and it
+            # only has to resolve the response kernel.
+            quadrature_step_deg=20.0,
+            halfwidth_deg=float(request["odf_halfwidth_deg"]),
+            regularization=float(request["odf_regularization"]),
+            ghost_correction=str(request["ghost_correction"]),
+            resolution_deg=5.0,
+        )
+    else:
+        odf = _measured_odf(
+            reconstructed,
+            phase=phase,
+            dictionary_count=int(request["dictionary_count"]),
+            halfwidth_deg=float(request["odf_halfwidth_deg"]),
+            resolution_deg=5.0,
+        )
+    APP_LOG.notice(
+        f"ODF reconstructed: peak {odf['max_mrd']:.2f} m.r.d., residual {odf['residual']:.4g}.",
+        source="texture.measured_pole_figures",
+        detail={"residual": odf["residual"], "peak_mrd": odf["max_mrd"]},
+    )
+    return odf
+
+
+def _measured_odf_notes(odf: dict[str, Any] | None) -> list[str]:
+    """What the reconstructed ODF cannot claim: an under-determined fit, an inferred odd part."""
+
+    notes: list[str] = []
+    if odf is not None and odf.get("coefficient_count", 0) > int(odf.get("observation_count", 0)):
+        # Stated rather than blocked: an under-determined fit is legitimate when
+        # the regularization is doing the work knowingly, and misleading when it
+        # is not. The reader is the one who can tell the difference.
+        notes.append(
+            f"The harmonic fit solved for {odf['coefficient_count']} coefficients from "
+            f"{odf['observation_count']} measured intensities. There are fewer data than "
+            "unknowns, so the regularization, not the specimen, is deciding the part of the "
+            "answer the data leave free: lower the bandlimit, measure more directions, or read "
+            "the result as a smoothed lower bound on the texture."
+        )
+    if odf is not None and odf.get("ghost") is not None:
+        ghost = odf["ghost"]
+        notes.append(
+            "Ghost correction was requested but did nothing: this symmetry admits no odd-degree "
+            "harmonic term at or below the chosen bandlimit, so the even-only solution already "
+            "spans every function the symmetry allows. For a cubic material the first odd "
+            "invariant is at degree 9."
+            if ghost["odd_basis_size"] == 0
+            else (
+                "The odd part the ghost correction supplied is an inference from positivity, not "
+                "a measurement: no pole-figure experiment can confirm or refute it. It changed "
+                "the pole densities the ODF predicts at the measured directions by at most "
+                f"{ghost['pole_figure_max_change']:.3g} m.r.d., which is the check that it did "
+                "not buy positivity with data agreement."
+            )
+        )
+    return notes
+
+
 @REGISTRY.operation(
     "texture.measured_pole_figures",
     title="Measured pole figures",
@@ -1397,18 +1581,8 @@ def _measured_odf(
     tags=("texture", "pole figure", "XRDML", "measurement", "import", "contour", "m.r.d."),
 )
 def _measured_pole_figures(request: dict[str, Any]) -> dict[str, Any]:
-    from pytex.adapters.xrdml import read_xrdml_pole_figure
-    from pytex.app.uploads import READER_FAILURES, uploaded_file
-
     spec, phase = phase_from_request(request["phase"])
-    payload = request["files"]
-    items = payload.get("items") if isinstance(payload, dict) else None
-    if not isinstance(items, list) or not items:
-        raise InvalidInputError(
-            "No pole-figure file has been opened.",
-            field="files",
-            hint="Open one or more .xrdml files with the control above.",
-        )
+    items = _opened_pole_figure_items(request["files"])
     poles = list(request["poles"]) or [(1, 1, 1)]
     normalization = str(request["intensity_normalization"])
     method = str(request["projection"])
@@ -1419,80 +1593,20 @@ def _measured_pole_figures(request: dict[str, Any]) -> dict[str, Any]:
     reconstructed: list[Any] = []
     for index, item in enumerate(items):
         indices = tuple(int(value) for value in poles[min(index, len(poles) - 1)])
-        with uploaded_file(item, field="files", suffixes=POLE_FIGURE_SUFFIXES) as (path, name):
-            try:
-                measurement = read_xrdml_pole_figure(path)
-            # The XML reader raises ParseError, ValueError, KeyError or
-            # TypeError depending on which part of the document is wrong, and
-            # each means the same thing to a user; a reader defect is not one
-            # of them and reaches the server's defect handler.
-            except READER_FAILURES as error:
-                raise InvalidInputError(
-                    f"{name} could not be read as an XRDML pole figure: {error}",
-                    field="files",
-                    hint=(
-                        "The file must be a pole-figure measurement rather than a line scan: "
-                        "it needs both a Phi and a Psi (or Chi) axis."
-                    ),
-                ) from error
-        pole_figure = measurement.to_pole_figure(
-            _crystal_plane(phase, indices),
-            specimen_frame=specimen,
-            intensity_normalization=normalization,
+        measurement, name = _read_measured_pole_figure(item)
+        figure, points, pole_figure = _measured_figure(
+            measurement,
+            name,
+            indices,
+            spec=spec,
+            phase=phase,
+            specimen=specimen,
+            normalization=normalization,
+            method=method,
         )
-        directions = np.asarray(pole_figure.sample_directions, dtype=float)
-        # A pole figure is antipodal, so a point measured below the equator is
-        # the same pole as its reflection above it. Folding here rather than
-        # discarding keeps every measured count in the figure.
-        directions = np.where(directions[:, 2:3] < 0.0, -directions, directions)
-        values = np.asarray(pole_figure.intensities, dtype=float).reshape(-1)
-        projected = _project(directions, method)
-        # A measured pole figure collects the whole symmetry family: the
-        # specimen is rotated through every orientation that puts any member of
-        # {hkl} into the diffraction condition. So it is written {hkl}, not
-        # (hkl) — the notation registry treats that distinction as meaning, not
-        # as style.
-        label = family_label(indices, spec=spec, family="plane")
-        points = [
-            {
-                "mrd": float(values[point]),
-                "x": float(projected[point, 0]),
-                "y": float(projected[point, 1]),
-                "polar_deg": float(
-                    math.degrees(math.acos(min(1.0, max(-1.0, float(directions[point, 2])))))
-                ),
-                "azimuth_deg": float(
-                    math.degrees(math.atan2(directions[point, 1], directions[point, 0])) % 360.0
-                ),
-            }
-            for point in range(directions.shape[0])
-        ]
-        rows.extend({**point, "figure": label, "file": name} for point in points)
+        rows.extend(points)
         reconstructed.append(pole_figure)
-        # The identifier drawn on the figure itself. A plate of six discs is
-        # unreadable without one, and the file name is the only identifier a
-        # measurement always has; the sample name in the file is better when it
-        # is there, which for a lab instrument is most of the time.
-        sample_label = (measurement.sample_name or "").strip() or name.rsplit(".", 1)[0]
-        figures.append(
-            {
-                "file": name,
-                "sample_label": sample_label,
-                "label": label,
-                "indices": list(indices),
-                "points": points,
-                "minimum": float(values.min()),
-                "maximum": float(values.max()),
-                "mean": float(values.mean()),
-                "count": int(values.size),
-                "two_theta_deg": (
-                    float(np.mean(measurement.two_theta_deg))
-                    if measurement.two_theta_deg is not None
-                    else None
-                ),
-                "sample_name": measurement.sample_name,
-            }
-        )
+        figures.append(figure)
 
     # A label that is the same on every panel identifies nothing. The sample
     # name in the file is the better identifier when it distinguishes the
@@ -1517,39 +1631,7 @@ def _measured_pole_figures(request: dict[str, Any]) -> dict[str, Any]:
             else {"minimum": figure["minimum"], "maximum": figure["maximum"]}
         )
 
-    odf: dict[str, Any] | None = None
-    if bool(request["reconstruct_odf"]):
-        APP_LOG.info(
-            f"Inverting {len(reconstructed)} pole figure(s) over "
-            f"{int(request['dictionary_count'])} orientations.",
-            source="texture.measured_pole_figures",
-        )
-        if str(request["odf_method"]) == "harmonic":
-            odf = _measured_harmonic_odf(
-                reconstructed,
-                degree_bandlimit=int(request["odf_bandlimit"]),
-                # Coarser than the section grid on purpose: the quadrature is
-                # three-dimensional, so its cost is the cube of the step, and it
-                # only has to resolve the response kernel.
-                quadrature_step_deg=20.0,
-                halfwidth_deg=float(request["odf_halfwidth_deg"]),
-                regularization=float(request["odf_regularization"]),
-                ghost_correction=str(request["ghost_correction"]),
-                resolution_deg=5.0,
-            )
-        else:
-            odf = _measured_odf(
-                reconstructed,
-                phase=phase,
-                dictionary_count=int(request["dictionary_count"]),
-                halfwidth_deg=float(request["odf_halfwidth_deg"]),
-                resolution_deg=5.0,
-            )
-        APP_LOG.notice(
-            f"ODF reconstructed: peak {odf['max_mrd']:.2f} m.r.d., residual {odf['residual']:.4g}.",
-            source="texture.measured_pole_figures",
-            detail={"residual": odf["residual"], "peak_mrd": odf["max_mrd"]},
-        )
+    odf = _measured_pole_figure_odf(reconstructed, phase=phase, request=request)
 
     unit = {"mrd": "m.r.d.", "max": "peak = 1", "none": "counts"}[normalization]
     names = ", ".join(figure["label"] for figure in figures)
@@ -1567,33 +1649,7 @@ def _measured_pole_figures(request: dict[str, Any]) -> dict[str, Any]:
         "regularization. Three figures from different planes is the usual minimum, and the "
         "reported residual is what says whether the estimate is worth anything.",
     ]
-    if odf is not None and odf.get("coefficient_count", 0) > int(odf.get("observation_count", 0)):
-        # Stated rather than blocked: an under-determined fit is legitimate when
-        # the regularization is doing the work knowingly, and misleading when it
-        # is not. The reader is the one who can tell the difference.
-        notes.append(
-            f"The harmonic fit solved for {odf['coefficient_count']} coefficients from "
-            f"{odf['observation_count']} measured intensities. There are fewer data than "
-            "unknowns, so the regularization, not the specimen, is deciding the part of the "
-            "answer the data leave free: lower the bandlimit, measure more directions, or read "
-            "the result as a smoothed lower bound on the texture."
-        )
-    if odf is not None and odf.get("ghost") is not None:
-        ghost = odf["ghost"]
-        notes.append(
-            "Ghost correction was requested but did nothing: this symmetry admits no odd-degree "
-            "harmonic term at or below the chosen bandlimit, so the even-only solution already "
-            "spans every function the symmetry allows. For a cubic material the first odd "
-            "invariant is at degree 9."
-            if ghost["odd_basis_size"] == 0
-            else (
-                "The odd part the ghost correction supplied is an inference from positivity, not "
-                "a measurement: no pole-figure experiment can confirm or refute it. It changed "
-                "the pole densities the ODF predicts at the measured directions by at most "
-                f"{ghost['pole_figure_max_change']:.3g} m.r.d., which is the check that it did "
-                "not buy positivity with data agreement."
-            )
-        )
+    notes += _measured_odf_notes(odf)
     result = AppResult(
         title=f"Measured pole figures of {spec.name}: {names}",
         summary=(

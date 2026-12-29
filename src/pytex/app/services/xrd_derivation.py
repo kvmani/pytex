@@ -843,6 +843,240 @@ def _extrapolation_function(function: str) -> mm.Node:
     return mm.mn("0")
 
 
+def _bold(letter: str) -> mm.Node:
+    """A bold letter: the symbol of a matrix or a vector."""
+
+    return mm.mi(letter, font="bold")
+
+
+def _average_system(
+    eq: Equations,
+    *,
+    observed: np.ndarray,
+    quadratic: np.ndarray,
+    wavelength: float,
+    n: int,
+    sin2: mm.Node,
+    lam: mm.Node,
+) -> tuple[ResultStage, np.ndarray, np.ndarray]:
+    """Step 3 of the average method: a*² from each reflection alone, then their mean.
+
+    Returns the stage, the one parameter and its variance.
+    """
+
+    per = observed / (0.25 * wavelength**2 * quadratic[:, 0])
+    mean = float(np.mean(per))
+    eq.add(
+        mm.sup(mm.mi("a"), mm.row(mm.mo("*"), mm.mn("2"))),
+        "=",
+        mm.frac(
+            mm.row(mm.mn("4"), sin2),
+            mm.row(_sq(lam), mm.fenced(mm.from_mathtext("h^2+k^2+l^2"))),
+        ),
+        lead=(
+            "The average method solves each reflection on its own for the one free "
+            "parameter of a cubic cell, a*² = 1/a²,"
+        ),
+    )
+    eq.add(
+        mm.from_mathtext(r"\langle a^{*2} \rangle"),
+        "=",
+        mm.frac(mm.mn("1"), mm.mi("n")),
+        _sum(mm.sup(mm.sub(mm.mi("a"), mm.mi("i")), mm.row(mm.mo("*"), mm.mn("2")))),
+        "=",
+        sig(mean, 8),
+        mm.space(0.17),
+        mm.sup(mm.mi("Å", font="upright"), mm.row(mm.mo(mm.MINUS), mm.mn("2"))),
+        lead=f"and takes the mean over the n = {n} reflections:",
+        note="No systematic error is modelled: a bias shared by every reflection survives "
+        "the averaging untouched.",
+    )
+    system_stage = stage(
+        "derivation-system",
+        "Step 3. One parameter per reflection, averaged",
+        "Each reflection gives its own a*²; their mean is the estimate.",
+        eq,
+        explanation=(
+            "Averaging removes random scatter but not a bias shared by every "
+            "reflection; compare with the Cohen result to see how large that bias is."
+        ),
+    )
+    parameters = np.array([mean])
+    covariance = np.array([[float(np.std(per, ddof=1)) ** 2 / n if n > 1 else float("nan")]])
+    return system_stage, parameters, covariance
+
+
+def _cohen_system(
+    eq: Equations,
+    *,
+    result: Any,
+    system: str,
+    names: tuple[str, ...],
+    quadratic: np.ndarray,
+    observed: np.ndarray,
+    sigma_s2: np.ndarray,
+    angles: np.ndarray,
+    wavelength: float,
+    n: int,
+    theta: mm.Node,
+    lam: mm.Node,
+    two_theta_sym: mm.Node,
+    sin2: mm.Node,
+    gstar: mm.Node,
+    h_vec: mm.Node,
+) -> tuple[ResultStage, np.ndarray, np.ndarray]:
+    """Step 3 of Cohen's method: the weighted least-squares system in sin²θ, written out.
+
+    Returns the stage, the reciprocal-metric parameters and their covariance (the systematic
+    term, when refined, is dropped from both).
+    """
+
+    from pytex.diffraction.xrd_lattice_parameter import extrapolation_values
+
+    extrapolation = str(result.extrapolation)
+    columns = [0.25 * wavelength**2 * quadratic]
+    if extrapolation != "none":
+        drift_column = observed * extrapolation_values(
+            angles, function=cast(Any, extrapolation)
+        )
+        columns.append(drift_column[:, None])
+    design = np.column_stack(columns)
+    weights = 1.0 / sigma_s2
+    solution, *_ = np.linalg.lstsq(design * weights[:, None], observed * weights, rcond=None)
+    residual = observed - design @ solution
+    dof = max(n - design.shape[1], 1)
+    chi2 = float(np.sum(np.square(residual / sigma_s2)) / dof)
+    normal = (design * weights[:, None]).T @ (design * weights[:, None])
+    full_covariance = np.linalg.inv(normal) * chi2
+    free_names = [*names, *(["D"] if extrapolation != "none" else [])]
+    form = _QUADRATIC_FORMS.get(system)
+    drift_terms: list[mm.Node | str] = (
+        ["+", mm.mi("D"), sin2, mm.mi("f"), mm.fenced(theta)] if extrapolation != "none" else []
+    )
+    general = mm.row(
+        sin2,
+        "=",
+        mm.frac(_sq(lam), mm.mn("4")),
+        transpose(h_vec),
+        gstar,
+        h_vec,
+        *drift_terms,
+    )
+    eq.add(
+        general,
+        lead=(
+            "Squaring Bragg's law makes the cell a linear unknown. With G* the reciprocal "
+            "metric tensor and h = (h, k, l),"
+        )
+        + (
+            f" and a systematic-error term D sin²θ f(θ) for the "
+            f"{_EXTRAPOLATION_NAMES.get(extrapolation, extrapolation)} extrapolation,"
+            if extrapolation != "none"
+            else ""
+        ),
+        note=(
+            "f(θ) vanishes at θ = 90°, where the geometric aberrations do; refining D "
+            "removes the systematic error instead of averaging over it."
+            if extrapolation != "none"
+            else "No systematic-error term: any aberration is absorbed into the cell."
+        ),
+    )
+    if form is not None:
+        eq.add(
+            transpose(h_vec),
+            gstar,
+            h_vec,
+            "=",
+            mm.from_mathtext(form),
+            lead=f"The {system} symmetry reduces the quadratic form to",
+        )
+    if extrapolation != "none":
+        eq.add(
+            mm.mi("f"),
+            mm.fenced(theta),
+            "=",
+            _extrapolation_function(extrapolation),
+            lead="with",
+        )
+    parameter_vector = mm.matrix_of([[_parameter_node(name)] for name in free_names])
+    tag_system = eq.add(
+        column_matrix(design.tolist(), figures=6),
+        parameter_vector,
+        "=",
+        column_matrix([[value] for value in observed], figures=7),
+        lead=(
+            f"One row per reflection gives the system Xp = y (n = {n} equations, "
+            f"{design.shape[1]} unknowns); the columns of X are λ²/4 times the "
+            "quadratic-form coefficients"
+            + (" and sin²θ f(θ)" if extrapolation != "none" else "")
+            + ":"
+        ),
+    )
+    eq.add(
+        mm.mi("p", font="bold"),
+        "=",
+        mm.sup(
+            mm.fenced(mm.row(transpose(_bold("X")), _bold("W"), _bold("X"))),
+            mm.row(mm.mo(mm.MINUS), mm.mn("1")),
+        ),
+        transpose(_bold("X")),
+        _bold("W"),
+        _bold("y"),
+        mm.mo(","),
+        mm.space(0.6),
+        mm.sub(mm.mi("W"), mm.row(mm.mi("i"), mm.mi("i"))),
+        "=",
+        mm.frac(mm.mn("1"), _sq(mm.sub(mm.mi("σ"), mm.mi("i")))),
+        mm.mo(","),
+        mm.space(0.6),
+        mm.sub(mm.mi("σ"), mm.mi("i")),
+        "=",
+        mm.frac(mm.mn("1"), mm.mn("2")),
+        _fn("sin", mm.row(mm.mn("2"), mm.sub(theta, mm.mi("i")))),
+        mm.space(0.17),
+        mm.row(mm.mi("u"), mm.fenced(mm.sub(two_theta_sym, mm.mi("i")))),
+        lead=(
+            f"Each equation of Eq. ({tag_system}) is weighted by the inverse variance of its "
+            "sin²θ, propagated from the peak's fitted position uncertainty:"
+        ),
+        note="High-angle reflections, with the smallest σ, dominate — as they should.",
+    )
+    eq.add(
+        parameter_vector,
+        "=",
+        mm.matrix_of(
+            [
+                [mm.row(sig(solution[j], 7), "±", sig(math.sqrt(full_covariance[j, j]), 2))]
+                for j in range(len(free_names))
+            ]
+        ),
+        lead="Solving gives, with standard uncertainties from (XᵀWX)⁻¹ scaled by χ²ν,",
+    )
+    system_stage = stage(
+        "derivation-system",
+        "Step 3. The cell as a weighted least-squares problem",
+        f"{n} reflections, {design.shape[1]} unknowns, {dof} degrees of freedom; "
+        f"χ²ν = {chi2:.3g}.",
+        eq,
+        explanation=(
+            "The solution vector is the whole answer: the cell lives in the reciprocal "
+            "metric parameters, the systematic error in D. A D whose uncertainty is as "
+            "large as D itself was not needed by the data."
+        ),
+        metrics=tuple(
+            ResultMetric(
+                name.replace("*^2", "*²"),
+                float(solution[j]),
+                "Å⁻²" if name.endswith("*^2") else None,
+            )
+            for j, name in enumerate(free_names)
+        ),
+    )
+    parameters = solution[: len(names)]
+    covariance = full_covariance[: len(names), : len(names)]
+    return system_stage, parameters, covariance
+
+
 def lattice_derivation(
     *,
     result: Any,
@@ -869,7 +1103,6 @@ def lattice_derivation(
         _quadratic_rows,
         _reciprocal_tensor,
     )
-    from pytex.diffraction.xrd_lattice_parameter import extrapolation_values
 
     if indexing is None or result.method not in {"cohen", "average"}:
         return ()
@@ -884,9 +1117,6 @@ def lattice_derivation(
     theta = _theta()
     lam = _s("wavelength")
     two_theta_sym = _s("two_theta")
-
-    def bold(letter: str) -> mm.Node:
-        return mm.mi(letter, font="bold")
 
     wavelength = float(radiation.wavelength_angstrom)
     angles = np.asarray(result.two_theta_deg, dtype=float)
@@ -1146,192 +1376,35 @@ def lattice_derivation(
     gstar = mm.sup(mm.mi("G", font="bold"), mm.mo("*"))
     h_vec = mm.mi("h", font="bold")
     if result.method == "average":
-        per = observed / (0.25 * wavelength**2 * quadratic[:, 0])
-        mean = float(np.mean(per))
-        eq.add(
-            mm.sup(mm.mi("a"), mm.row(mm.mo("*"), mm.mn("2"))),
-            "=",
-            mm.frac(
-                mm.row(mm.mn("4"), sin2),
-                mm.row(_sq(lam), mm.fenced(mm.from_mathtext("h^2+k^2+l^2"))),
-            ),
-            lead=(
-                "The average method solves each reflection on its own for the one free "
-                "parameter of a cubic cell, a*² = 1/a²,"
-            ),
+        system_stage, parameters, covariance = _average_system(
+            eq,
+            observed=observed,
+            quadratic=quadratic,
+            wavelength=wavelength,
+            n=n,
+            sin2=sin2,
+            lam=lam,
         )
-        eq.add(
-            mm.from_mathtext(r"\langle a^{*2} \rangle"),
-            "=",
-            mm.frac(mm.mn("1"), mm.mi("n")),
-            _sum(mm.sup(mm.sub(mm.mi("a"), mm.mi("i")), mm.row(mm.mo("*"), mm.mn("2")))),
-            "=",
-            sig(mean, 8),
-            mm.space(0.17),
-            mm.sup(mm.mi("Å", font="upright"), mm.row(mm.mo(mm.MINUS), mm.mn("2"))),
-            lead=f"and takes the mean over the n = {n} reflections:",
-            note="No systematic error is modelled: a bias shared by every reflection survives "
-            "the averaging untouched.",
-        )
-        stages.append(
-            stage(
-                "derivation-system",
-                "Step 3. One parameter per reflection, averaged",
-                "Each reflection gives its own a*²; their mean is the estimate.",
-                eq,
-                explanation=(
-                    "Averaging removes random scatter but not a bias shared by every "
-                    "reflection; compare with the Cohen result to see how large that bias is."
-                ),
-            )
-        )
-        parameters = np.array([mean])
-        covariance = np.array([[float(np.std(per, ddof=1)) ** 2 / n if n > 1 else float("nan")]])
     else:
-        extrapolation = str(result.extrapolation)
-        columns = [0.25 * wavelength**2 * quadratic]
-        if extrapolation != "none":
-            drift_column = observed * extrapolation_values(
-                angles, function=cast(Any, extrapolation)
-            )
-            columns.append(drift_column[:, None])
-        design = np.column_stack(columns)
-        weights = 1.0 / sigma_s2
-        solution, *_ = np.linalg.lstsq(design * weights[:, None], observed * weights, rcond=None)
-        residual = observed - design @ solution
-        dof = max(n - design.shape[1], 1)
-        chi2 = float(np.sum(np.square(residual / sigma_s2)) / dof)
-        normal = (design * weights[:, None]).T @ (design * weights[:, None])
-        full_covariance = np.linalg.inv(normal) * chi2
-        free_names = [*names, *(["D"] if extrapolation != "none" else [])]
-        form = _QUADRATIC_FORMS.get(system)
-        drift_terms: list[mm.Node | str] = (
-            ["+", mm.mi("D"), sin2, mm.mi("f"), mm.fenced(theta)] if extrapolation != "none" else []
+        system_stage, parameters, covariance = _cohen_system(
+            eq,
+            result=result,
+            system=system,
+            names=names,
+            quadratic=quadratic,
+            observed=observed,
+            sigma_s2=sigma_s2,
+            angles=angles,
+            wavelength=wavelength,
+            n=n,
+            theta=theta,
+            lam=lam,
+            two_theta_sym=two_theta_sym,
+            sin2=sin2,
+            gstar=gstar,
+            h_vec=h_vec,
         )
-        general = mm.row(
-            sin2,
-            "=",
-            mm.frac(_sq(lam), mm.mn("4")),
-            transpose(h_vec),
-            gstar,
-            h_vec,
-            *drift_terms,
-        )
-        eq.add(
-            general,
-            lead=(
-                "Squaring Bragg's law makes the cell a linear unknown. With G* the reciprocal "
-                "metric tensor and h = (h, k, l),"
-            )
-            + (
-                f" and a systematic-error term D sin²θ f(θ) for the "
-                f"{_EXTRAPOLATION_NAMES.get(extrapolation, extrapolation)} extrapolation,"
-                if extrapolation != "none"
-                else ""
-            ),
-            note=(
-                "f(θ) vanishes at θ = 90°, where the geometric aberrations do; refining D "
-                "removes the systematic error instead of averaging over it."
-                if extrapolation != "none"
-                else "No systematic-error term: any aberration is absorbed into the cell."
-            ),
-        )
-        if form is not None:
-            eq.add(
-                transpose(h_vec),
-                gstar,
-                h_vec,
-                "=",
-                mm.from_mathtext(form),
-                lead=f"The {system} symmetry reduces the quadratic form to",
-            )
-        if extrapolation != "none":
-            eq.add(
-                mm.mi("f"),
-                mm.fenced(theta),
-                "=",
-                _extrapolation_function(extrapolation),
-                lead="with",
-            )
-        parameter_vector = mm.matrix_of([[_parameter_node(name)] for name in free_names])
-        tag_system = eq.add(
-            column_matrix(design.tolist(), figures=6),
-            parameter_vector,
-            "=",
-            column_matrix([[value] for value in observed], figures=7),
-            lead=(
-                f"One row per reflection gives the system Xp = y (n = {n} equations, "
-                f"{design.shape[1]} unknowns); the columns of X are λ²/4 times the "
-                "quadratic-form coefficients"
-                + (" and sin²θ f(θ)" if extrapolation != "none" else "")
-                + ":"
-            ),
-        )
-        eq.add(
-            mm.mi("p", font="bold"),
-            "=",
-            mm.sup(
-                mm.fenced(mm.row(transpose(bold("X")), bold("W"), bold("X"))),
-                mm.row(mm.mo(mm.MINUS), mm.mn("1")),
-            ),
-            transpose(bold("X")),
-            bold("W"),
-            bold("y"),
-            mm.mo(","),
-            mm.space(0.6),
-            mm.sub(mm.mi("W"), mm.row(mm.mi("i"), mm.mi("i"))),
-            "=",
-            mm.frac(mm.mn("1"), _sq(mm.sub(mm.mi("σ"), mm.mi("i")))),
-            mm.mo(","),
-            mm.space(0.6),
-            mm.sub(mm.mi("σ"), mm.mi("i")),
-            "=",
-            mm.frac(mm.mn("1"), mm.mn("2")),
-            _fn("sin", mm.row(mm.mn("2"), mm.sub(theta, mm.mi("i")))),
-            mm.space(0.17),
-            mm.row(mm.mi("u"), mm.fenced(mm.sub(two_theta_sym, mm.mi("i")))),
-            lead=(
-                f"Each equation of Eq. ({tag_system}) is weighted by the inverse variance of its "
-                "sin²θ, propagated from the peak's fitted position uncertainty:"
-            ),
-            note="High-angle reflections, with the smallest σ, dominate — as they should.",
-        )
-        eq.add(
-            parameter_vector,
-            "=",
-            mm.matrix_of(
-                [
-                    [mm.row(sig(solution[j], 7), "±", sig(math.sqrt(full_covariance[j, j]), 2))]
-                    for j in range(len(free_names))
-                ]
-            ),
-            lead="Solving gives, with standard uncertainties from (XᵀWX)⁻¹ scaled by χ²ν,",
-        )
-        stages.append(
-            stage(
-                "derivation-system",
-                "Step 3. The cell as a weighted least-squares problem",
-                f"{n} reflections, {design.shape[1]} unknowns, {dof} degrees of freedom; "
-                f"χ²ν = {chi2:.3g}.",
-                eq,
-                explanation=(
-                    "The solution vector is the whole answer: the cell lives in the reciprocal "
-                    "metric parameters, the systematic error in D. A D whose uncertainty is as "
-                    "large as D itself was not needed by the data."
-                ),
-                metrics=tuple(
-                    ResultMetric(
-                        name.replace("*^2", "*²"),
-                        float(solution[j]),
-                        "Å⁻²" if name.endswith("*^2") else None,
-                    )
-                    for j, name in enumerate(free_names)
-                ),
-            )
-        )
-        parameters = solution[: len(names)]
-        covariance = full_covariance[: len(names), : len(names)]
-
+    stages.append(system_stage)
     # -- Step 4: the cell ---------------------------------------------------------------
     components = constraint @ parameters
     reciprocal = _reciprocal_tensor(components)
@@ -1465,7 +1538,7 @@ def lattice_derivation(
                             mm.row(
                                 mm.sub(mm.mi("y"), mm.mi("i")),
                                 mm.mo(mm.MINUS),
-                                mm.sub(mm.fenced(mm.row(bold("X"), bold("p"))), mm.mi("i")),
+                                mm.sub(mm.fenced(mm.row(_bold("X"), _bold("p"))), mm.mi("i")),
                             ),
                             mm.sub(mm.mi("σ"), mm.mi("i")),
                         )

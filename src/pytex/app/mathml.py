@@ -418,43 +418,66 @@ class _Parser:
             self.take()
             return _single(nodes)
         if token.startswith("\\"):
-            name = token[1:]
-            if name in _FONT_COMMANDS:
-                return _single(self.group(_FONT_COMMANDS[name]))
-            if name in {"frac", "tfrac"}:
-                numerator = _single(self.group(font))
-                return frac(numerator, _single(self.group(font)))
-            if name in _ACCENTS:
-                return {
-                    "tag": "mover",
-                    "attrs": {"accent": "true"},
-                    "children": [
-                        _single(self.group(font)),
-                        mo(_ACCENTS[name], stretchy=_ACCENT_STRETCH[name]),
-                    ],
-                }
-            if name in {";", ","}:
-                return space(0.28 if name == ";" else 0.17)
-            if name in {"{", "}"}:
-                return mo(name, stretchy="false")
-            if name == "langle":
-                return mo("⟨", stretchy="false")
-            if name == "rangle":
-                return mo("⟩", stretchy="false")
-            if name in _GREEK:
-                glyph = _GREEK[name]
-                upright = glyph.isupper() and font is None
-                return mi(glyph, font="upright" if upright else font)
+            return self.command(token, font)
+        return _plain_atom(token, font)
+
+    def command(self, token: str, font: str | None) -> Node:
+        """A backslash command: a font or accent over a group, a fraction, or a fixed symbol."""
+
+        name = token[1:]
+        if name in _FONT_COMMANDS:
+            return _single(self.group(_FONT_COMMANDS[name]))
+        if name in {"frac", "tfrac"}:
+            numerator = _single(self.group(font))
+            return frac(numerator, _single(self.group(font)))
+        if name in _ACCENTS:
+            return {
+                "tag": "mover",
+                "attrs": {"accent": "true"},
+                "children": [
+                    _single(self.group(font)),
+                    mo(_ACCENTS[name], stretchy=_ACCENT_STRETCH[name]),
+                ],
+            }
+        node = _command_symbol(name, font)
+        if node is None:
             raise ValueError(f"Unsupported mathtext command {token!r}.")
-        if token[0].isdigit():
-            return mn(token)
-        if token.isalpha():
-            return mi(token, font=font)
-        if token == "-":
-            return mo(MINUS)
-        if token == "*":
-            return mo("*")
-        return mo(token, stretchy="false") if token in "()[]<>" else mo(token)
+        return node
+
+
+def _command_symbol(name: str, font: str | None) -> Node | None:
+    """The node of a command that stands alone (a space, brace, angle bracket or Greek letter).
+
+    Returns ``None`` for a command this subset does not know.
+    """
+
+    if name in {";", ","}:
+        return space(0.28 if name == ";" else 0.17)
+    if name in {"{", "}"}:
+        return mo(name, stretchy="false")
+    if name == "langle":
+        return mo("⟨", stretchy="false")
+    if name == "rangle":
+        return mo("⟩", stretchy="false")
+    if name in _GREEK:
+        glyph = _GREEK[name]
+        upright = glyph.isupper() and font is None
+        return mi(glyph, font="upright" if upright else font)
+    return None
+
+
+def _plain_atom(token: str, font: str | None) -> Node:
+    """A number, a letter, or an operator (a hyphen is a true minus; brackets do not stretch)."""
+
+    if token[0].isdigit():
+        return mn(token)
+    if token.isalpha():
+        return mi(token, font=font)
+    if token == "-":
+        return mo(MINUS)
+    if token == "*":
+        return mo("*")
+    return mo(token, stretchy="false") if token in "()[]<>" else mo(token)
 
 
 def _single(nodes: list[Node]) -> Node:
@@ -499,10 +522,9 @@ def miller(indices: Sequence[int], *, family: str = "plane", scope: str = "speci
 # -- validation and the two printed forms ----------------------------------------
 
 
-def validate(node: Mapping[str, Any]) -> None:
-    """Refuse a tree with an unknown tag, attribute or font, or a malformed node."""
+def _validate_node_fields(node: Mapping[str, Any], tag: Any) -> None:
+    """The tag, every key, every attribute and the font are ones a result may carry."""
 
-    tag = node.get("tag")
     if tag not in ALLOWED_TAGS:
         raise ValueError(f"MathML tag {tag!r} is not allowed in a result.")
     for key in node:
@@ -514,6 +536,13 @@ def validate(node: Mapping[str, Any]) -> None:
     font = node.get("font")
     if font is not None and font not in FONTS:
         raise ValueError(f"Unknown font {font!r}.")
+
+
+def validate(node: Mapping[str, Any]) -> None:
+    """Refuse a tree with an unknown tag, attribute or font, or a malformed node."""
+
+    tag = node.get("tag")
+    _validate_node_fields(node, tag)
     if tag in _LEAVES:
         if not isinstance(node.get("text"), str) or "children" in node:
             raise ValueError(f"<{tag}> holds text and no children.")

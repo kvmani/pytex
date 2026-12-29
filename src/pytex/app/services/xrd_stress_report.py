@@ -46,6 +46,7 @@ from pytex.diffraction.xrd_residual_stress import (
     DiffractionElasticConstants,
     ResidualStressResult,
     Sin2PsiMeasurement,
+    Sin2PsiRegression,
     StressTensorFit,
     lpa_factor,
     strain_design_matrix,
@@ -256,60 +257,64 @@ def stress_highlights(result: ResidualStressResult) -> tuple[ResultMetric, ...]:
     return tuple(metrics)
 
 
-def stress_warnings(
-    result: ResidualStressResult,
-    *,
-    measurement: Sin2PsiMeasurement | None,
-    stress_state: str,
-) -> tuple[str, ...]:
-    """Reasons, found by the evaluation itself, to distrust this result."""
+def _correlation_warnings(fit: StressTensorFit) -> list[str]:
+    """Pairs of components the measured directions barely separate."""
+
+    # Whether the measured directions separate two components is a property
+    # of the design, so it is judged on the statistical covariance. The
+    # combined covariance also carries d0 and the elastic constants, which
+    # shift components together by construction and would make every pair
+    # look inseparable whenever u(d0) dominates.
+    warnings: list[str] = []
+    internal = fit.covariance_internal_mpa2
+    scale = np.sqrt(np.diag(internal))
+    correlation = internal / np.outer(scale, scale)
+    names = fit.component_names
+    for i in range(len(names)):
+        for j in range(i + 1, len(names)):
+            if abs(correlation[i, j]) > CORRELATION_LIMIT:
+                warnings.append(
+                    f"{COMPONENT_LABELS[names[i]]} and {COMPONENT_LABELS[names[j]]} are "
+                    f"correlated at {correlation[i, j]:+.3f} by the measurement itself: the "
+                    "measured directions barely separate them, and only their combination is "
+                    "well determined. More azimuths, or tilts further out, separate them."
+                )
+    return warnings
+
+
+def _fit_warnings(fit: StressTensorFit) -> list[str]:
+    """The strain fit's χ²ν out of range, inseparable components, and a d₀-dominated budget."""
 
     warnings: list[str] = []
-    fit = result.tensor
-    if fit is None:
+    if fit.reduced_chi_squared > CHI_SQUARED_HIGH:
         warnings.append(
-            "No stress tensor: " + (result.tensor_unavailable_reason or "it is not determined.")
+            f"The strain-fit χ²ν is {fit.reduced_chi_squared:.1f}: the spacings scatter "
+            "about the stress model by more than the peak-position uncertainties allow. "
+            "The statistical uncertainty has been widened by √χ²ν, but look at the "
+            "residuals for structure — curvature or oscillation of d against sin²ψ means "
+            "texture or a stress gradient, which the model does not describe."
         )
-    else:
-        if fit.reduced_chi_squared > CHI_SQUARED_HIGH:
-            warnings.append(
-                f"The strain-fit χ²ν is {fit.reduced_chi_squared:.1f}: the spacings scatter "
-                "about the stress model by more than the peak-position uncertainties allow. "
-                "The statistical uncertainty has been widened by √χ²ν, but look at the "
-                "residuals for structure — curvature or oscillation of d against sin²ψ means "
-                "texture or a stress gradient, which the model does not describe."
-            )
-        elif fit.reduced_chi_squared < CHI_SQUARED_LOW and fit.degrees_of_freedom >= 3:
-            warnings.append(
-                f"The strain-fit χ²ν is {fit.reduced_chi_squared:.2f}: the peak-position "
-                "uncertainties look overstated, so the statistical uncertainty is conservative."
-            )
-        # Whether the measured directions separate two components is a property
-        # of the design, so it is judged on the statistical covariance. The
-        # combined covariance also carries d0 and the elastic constants, which
-        # shift components together by construction and would make every pair
-        # look inseparable whenever u(d0) dominates.
-        internal = fit.covariance_internal_mpa2
-        scale = np.sqrt(np.diag(internal))
-        correlation = internal / np.outer(scale, scale)
-        names = fit.component_names
-        for i in range(len(names)):
-            for j in range(i + 1, len(names)):
-                if abs(correlation[i, j]) > CORRELATION_LIMIT:
-                    warnings.append(
-                        f"{COMPONENT_LABELS[names[i]]} and {COMPONENT_LABELS[names[j]]} are "
-                        f"correlated at {correlation[i, j]:+.3f} by the measurement itself: the "
-                        "measured directions barely separate them, and only their combination is "
-                        "well determined. More azimuths, or tilts further out, separate them."
-                    )
-        budget = fit.budget_mpa
-        if "d0" in budget and np.any(budget["d0"] > 2.0 * budget["statistical"]):
-            warnings.append(
-                "The uncertainty of d₀ dominates the budget. Through S₁ it moves σ11 + σ22 "
-                "together; the slopes — the per-azimuth stresses — are nearly immune to it. "
-                "Measure d₀ on stress-free material (powder, or a cut-free coupon) of the same "
-                "composition, or refine it under the plane-stress assumption."
-            )
+    elif fit.reduced_chi_squared < CHI_SQUARED_LOW and fit.degrees_of_freedom >= 3:
+        warnings.append(
+            f"The strain-fit χ²ν is {fit.reduced_chi_squared:.2f}: the peak-position "
+            "uncertainties look overstated, so the statistical uncertainty is conservative."
+        )
+    warnings += _correlation_warnings(fit)
+    budget = fit.budget_mpa
+    if "d0" in budget and np.any(budget["d0"] > 2.0 * budget["statistical"]):
+        warnings.append(
+            "The uncertainty of d₀ dominates the budget. Through S₁ it moves σ11 + σ22 "
+            "together; the slopes — the per-azimuth stresses — are nearly immune to it. "
+            "Measure d₀ on stress-free material (powder, or a cut-free coupon) of the same "
+            "composition, or refine it under the plane-stress assumption."
+        )
+    return warnings
+
+
+def _regression_warnings(result: ResidualStressResult, *, stress_state: str) -> list[str]:
+    """Per azimuth: d curved in sin²ψ, or (biaxial) ψ branches split by shear."""
+
+    warnings: list[str] = []
     for line in result.regressions:
         if math.isfinite(line.curvature_t) and abs(line.curvature_t) > CURVATURE_T_LIMIT:
             warnings.append(
@@ -330,6 +335,13 @@ def stress_warnings(
                 "A biaxial evaluation assumes no out-of-plane shear; choose the evaluation with "
                 "shear components."
             )
+    return warnings
+
+
+def _design_warnings(result: ResidualStressResult) -> list[str]:
+    """A short sin²ψ lever arm, and a reflection at low angle where strain sensitivity is poor."""
+
+    warnings: list[str] = []
     tilts = np.abs(result.psi_deg)
     top = float(np.max(np.sin(np.deg2rad(tilts)) ** 2)) if tilts.size else 0.0
     if top < 0.3:
@@ -347,6 +359,27 @@ def stress_warnings(
             "is counting statistics, a higher-index reflection, and χ-tilting, since ω-tilting "
             "soon takes the beam below the surface."
         )
+    return warnings
+
+
+def stress_warnings(
+    result: ResidualStressResult,
+    *,
+    measurement: Sin2PsiMeasurement | None,
+    stress_state: str,
+) -> tuple[str, ...]:
+    """Reasons, found by the evaluation itself, to distrust this result."""
+
+    warnings: list[str] = []
+    fit = result.tensor
+    if fit is None:
+        warnings.append(
+            "No stress tensor: " + (result.tensor_unavailable_reason or "it is not determined.")
+        )
+    else:
+        warnings += _fit_warnings(fit)
+    warnings += _regression_warnings(result, stress_state=stress_state)
+    warnings += _design_warnings(result)
     failed = [peak for peak in result.peaks if not peak.converged]
     if failed:
         warnings.append(
@@ -572,6 +605,135 @@ def peak_shift_figure(
     )
 
 
+def _plot_measured_branches(axes: Any, line: Sin2PsiRegression, color: Any) -> None:
+    """The spacings at one azimuth: filled markers for ψ ≥ 0, open ones for ψ < 0."""
+
+    positive = line.psi_deg >= 0.0
+    axes.errorbar(
+        line.sin2psi[positive],
+        line.d_angstrom[positive],
+        yerr=line.d_uncertainty_angstrom[positive],
+        fmt="o",
+        ms=4,
+        color=color,
+        capsize=2,
+        label=f"{_psi()} ≥ 0",
+    )
+    if np.any(~positive):
+        axes.errorbar(
+            line.sin2psi[~positive],
+            line.d_angstrom[~positive],
+            yerr=line.d_uncertainty_angstrom[~positive],
+            fmt="o",
+            ms=4,
+            mfc="white",
+            color=color,
+            capsize=2,
+            label=f"{_psi()} < 0",
+        )
+
+
+def _plot_line_fit(
+    axes: Any, line: Sin2PsiRegression, psi_grid: np.ndarray, grid_x: np.ndarray
+) -> None:
+    """The straight line at one azimuth, and its two branches when a splitting term was fitted."""
+
+    axes.plot(
+        grid_x,
+        line.intercept_angstrom + line.slope_angstrom * grid_x,
+        lw=1.1,
+        color=COLORS["model"],
+        label="Line fit at this azimuth",
+    )
+    if line.has_splitting_term:
+        for sign in (1.0, -1.0):
+            axes.plot(
+                grid_x,
+                line.fitted_d(sign * psi_grid),
+                lw=0.7,
+                ls=":",
+                color=COLORS["model"],
+            )
+
+
+def _plot_tensor_model(
+    axes: Any,
+    result: ResidualStressResult,
+    line: Sin2PsiRegression,
+    psi_grid: np.ndarray,
+    grid_x: np.ndarray,
+) -> None:
+    """What the jointly fitted stress tensor predicts at one azimuth, branch by branch."""
+
+    # With out-of-plane shear the tensor predicts two branches; they
+    # coincide without it, so drawing both costs nothing then.
+    signs = (1.0, -1.0) if np.any(line.psi_deg < 0.0) else (1.0,)
+    for sign in signs:
+        model = _tensor_d_curve(result, line.phi_deg, sign * psi_grid)
+        axes.plot(
+            grid_x,
+            model,
+            lw=0.9,
+            ls="--" if sign > 0 else "-.",
+            color=COLORS["accent"],
+            label=(
+                f"Stress tensor, {_psi()} > 0"
+                if sign > 0
+                else f"Stress tensor, {_psi()} < 0"
+            )
+            if len(signs) > 1
+            else "Stress tensor",
+        )
+
+
+def _draw_sin2psi_panel(
+    axes: Any,
+    result: ResidualStressResult,
+    line: Sin2PsiRegression,
+    *,
+    slot: int,
+    columns: int,
+    with_tensor: bool,
+) -> None:
+    """One azimuth's panel: the points, those left out, the line fit, the tensor, the labels."""
+
+    _plot_measured_branches(axes, line, _azimuth_color(slot))
+    left_out = _excluded_at(result, line.phi_deg)
+    if left_out.size:
+        axes.errorbar(
+            result.sin2psi[left_out],
+            result.d_angstrom[left_out],
+            yerr=result.d_uncertainty_angstrom[left_out],
+            fmt="x",
+            ms=6,
+            mew=1.4,
+            color=COLORS["warning"],
+            capsize=2,
+            label="Excluded by the analyst",
+        )
+    top = float(np.max(line.sin2psi))
+    psi_grid = np.rad2deg(np.arcsin(np.sqrt(np.linspace(0.0, top, 60))))
+    grid_x = np.sin(np.deg2rad(psi_grid)) ** 2
+    _plot_line_fit(axes, line, psi_grid, grid_x)
+    if with_tensor:
+        _plot_tensor_model(axes, result, line, psi_grid, grid_x)
+    axes.set_title(f"{_phi()} = {line.phi_deg:g}°", fontsize=8)
+    axes.text(
+        0.03,
+        0.04,
+        f"slope = {line.slope_angstrom * 1e3:.4f} mÅ\n"
+        f"σ{_phi()} = {line.sigma_phi_mpa:.0f} ± {line.sigma_phi_uncertainty_mpa:.0f} MPa",
+        transform=axes.transAxes,
+        fontsize=6.5,
+        va="bottom",
+    )
+    axes.set_xlabel(_sin2psi_label())
+    axes.ticklabel_format(axis="y", useOffset=False)
+    axes.tick_params(labelsize=7)
+    if slot % columns == 0:
+        axes.set_ylabel("d (Å)")
+
+
 def sin2psi_figure(result: ResidualStressResult) -> ResultFigure:
     """The d against sin²ψ lines: the picture the method is named for."""
 
@@ -588,98 +750,9 @@ def sin2psi_figure(result: ResidualStressResult) -> ResultFigure:
             if slot >= len(lines):
                 axes.set_visible(False)
                 continue
-            line = lines[slot]
-            color = _azimuth_color(slot)
-            positive = line.psi_deg >= 0.0
-            axes.errorbar(
-                line.sin2psi[positive],
-                line.d_angstrom[positive],
-                yerr=line.d_uncertainty_angstrom[positive],
-                fmt="o",
-                ms=4,
-                color=color,
-                capsize=2,
-                label=f"{_psi()} ≥ 0",
+            _draw_sin2psi_panel(
+                axes, result, lines[slot], slot=slot, columns=columns, with_tensor=fit is not None
             )
-            if np.any(~positive):
-                axes.errorbar(
-                    line.sin2psi[~positive],
-                    line.d_angstrom[~positive],
-                    yerr=line.d_uncertainty_angstrom[~positive],
-                    fmt="o",
-                    ms=4,
-                    mfc="white",
-                    color=color,
-                    capsize=2,
-                    label=f"{_psi()} < 0",
-                )
-            left_out = _excluded_at(result, line.phi_deg)
-            if left_out.size:
-                axes.errorbar(
-                    result.sin2psi[left_out],
-                    result.d_angstrom[left_out],
-                    yerr=result.d_uncertainty_angstrom[left_out],
-                    fmt="x",
-                    ms=6,
-                    mew=1.4,
-                    color=COLORS["warning"],
-                    capsize=2,
-                    label="Excluded by the analyst",
-                )
-            top = float(np.max(line.sin2psi))
-            psi_grid = np.rad2deg(np.arcsin(np.sqrt(np.linspace(0.0, top, 60))))
-            grid_x = np.sin(np.deg2rad(psi_grid)) ** 2
-            axes.plot(
-                grid_x,
-                line.intercept_angstrom + line.slope_angstrom * grid_x,
-                lw=1.1,
-                color=COLORS["model"],
-                label="Line fit at this azimuth",
-            )
-            if line.has_splitting_term:
-                for sign in (1.0, -1.0):
-                    axes.plot(
-                        grid_x,
-                        line.fitted_d(sign * psi_grid),
-                        lw=0.7,
-                        ls=":",
-                        color=COLORS["model"],
-                    )
-            if fit is not None:
-                # With out-of-plane shear the tensor predicts two branches; they
-                # coincide without it, so drawing both costs nothing then.
-                signs = (1.0, -1.0) if np.any(line.psi_deg < 0.0) else (1.0,)
-                for sign in signs:
-                    model = _tensor_d_curve(result, line.phi_deg, sign * psi_grid)
-                    axes.plot(
-                        grid_x,
-                        model,
-                        lw=0.9,
-                        ls="--" if sign > 0 else "-.",
-                        color=COLORS["accent"],
-                        label=(
-                            f"Stress tensor, {_psi()} > 0"
-                            if sign > 0
-                            else f"Stress tensor, {_psi()} < 0"
-                        )
-                        if len(signs) > 1
-                        else "Stress tensor",
-                    )
-            axes.set_title(f"{_phi()} = {line.phi_deg:g}°", fontsize=8)
-            axes.text(
-                0.03,
-                0.04,
-                f"slope = {line.slope_angstrom * 1e3:.4f} mÅ\n"
-                f"σ{_phi()} = {line.sigma_phi_mpa:.0f} ± {line.sigma_phi_uncertainty_mpa:.0f} MPa",
-                transform=axes.transAxes,
-                fontsize=6.5,
-                va="bottom",
-            )
-            axes.set_xlabel(_sin2psi_label())
-            axes.ticklabel_format(axis="y", useOffset=False)
-            axes.tick_params(labelsize=7)
-            if slot % columns == 0:
-                axes.set_ylabel("d (Å)")
             for handle, name in zip(*axes.get_legend_handles_labels(), strict=True):
                 if name not in names:
                     handles.append(handle)

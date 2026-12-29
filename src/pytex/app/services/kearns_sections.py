@@ -505,6 +505,79 @@ _QUADRATURE_COLUMNS = (
 )
 
 
+def _section_sources(
+    request: dict[str, Any], *, phase: Any, radiation: Any, expected: Any
+) -> tuple[dict[str, Any], dict[str, float] | None, str, bool]:
+    """The three section scans: all opened by the user, or a generated demonstration triad.
+
+    Returns the file name and pattern per section, the model's exact values (demonstration
+    only), the demonstration texture's name, and whether it is a demonstration.
+    """
+
+    files = request.get("scan_files") or {}
+    if not isinstance(files, dict):
+        raise InvalidInputError(
+            "The section scans arrived in an unexpected shape.", field="scan_files"
+        )
+    opened: dict[str, dict[str, Any]] = {
+        key: dict(files[key]) for key, *_ in _SECTIONS if isinstance(files.get(key), dict)
+    }
+    truth: dict[str, float] | None = None
+    if not opened:
+        sources, truth, texture_name = _demonstration_patterns(phase, radiation, expected, request)
+        return sources, truth, texture_name, True
+    missing = [key for key, *_ in _SECTIONS if key not in opened]
+    if missing:
+        raise InvalidInputError(
+            "A triad needs all three sections; no scan was opened for "
+            + ", ".join(missing)
+            + ".",
+            field="scan_files",
+            hint="Open one scan per section. The single-scan route computes one direction.",
+        )
+    sources = {
+        key: {
+            "file": str(opened[key].get("name", key)),
+            "pattern": _read_pattern(opened[key], field="scan_files", radiation=radiation),
+        }
+        for key in opened
+    }
+    return sources, truth, "", False
+
+
+def _random_reference(
+    request: dict[str, Any], *, radiation: Any, expected: Any
+) -> tuple[dict[int, float] | None, str]:
+    """The random-texture intensities each section is divided by, and where they came from.
+
+    ``None`` means calculated from the structure; a measured random standard gives one value
+    per matched expected reflection.
+    """
+
+    random_values: dict[int, float] | None = None
+    random_note = "calculated from the structure (multiplicity, |F|² and Lorentz-polarisation)"
+    if str(request["random_source"]) == "measured":
+        random_item = request.get("random_file")
+        if not random_item:
+            raise InvalidInputError(
+                "Measured random intensities were chosen, but no random standard scan is open.",
+                field="random_file",
+                hint="Open the random standard, or use intensities calculated from the structure.",
+            )
+        random_pattern = _read_pattern(random_item, field="random_file", radiation=radiation)
+        random_peaks = _fit_peaks(
+            random_pattern, radiation=radiation, request=request, field="random_file"
+        )
+        random_match = _match(random_peaks, expected, float(request["match_tolerance_deg"]))
+        random_values = {
+            index: _peak_value(random_peaks[m], str(request["intensity_measure"]))
+            for index, m in random_match.items()
+            if m is not None and m >= 0
+        }
+        random_note = f"measured on the random standard {random_item.get('name', '')}"
+    return random_values, random_note
+
+
 @REGISTRY.operation(
     "kearns.from_three_sections",
     title="Kearns f from three measured scans",
@@ -744,59 +817,12 @@ def _from_three_sections(request: dict[str, Any]) -> dict[str, Any]:
         )
     geometry = str(request["geometry"])
 
-    files = request.get("scan_files") or {}
-    if not isinstance(files, dict):
-        raise InvalidInputError(
-            "The section scans arrived in an unexpected shape.", field="scan_files"
-        )
-    opened: dict[str, dict[str, Any]] = {
-        key: dict(files[key]) for key, *_ in _SECTIONS if isinstance(files.get(key), dict)
-    }
-    truth: dict[str, float] | None = None
-    if not opened:
-        sources, truth, texture_name = _demonstration_patterns(phase, radiation, expected, request)
-        demonstration = True
-    else:
-        missing = [key for key, *_ in _SECTIONS if key not in opened]
-        if missing:
-            raise InvalidInputError(
-                "A triad needs all three sections; no scan was opened for "
-                + ", ".join(missing)
-                + ".",
-                field="scan_files",
-                hint="Open one scan per section. The single-scan route computes one direction.",
-            )
-        sources = {
-            key: {
-                "file": str(opened[key].get("name", key)),
-                "pattern": _read_pattern(opened[key], field="scan_files", radiation=radiation),
-            }
-            for key in opened
-        }
-        texture_name = ""
-        demonstration = False
-
-    random_values: dict[int, float] | None = None
-    random_note = "calculated from the structure (multiplicity, |F|² and Lorentz-polarisation)"
-    if str(request["random_source"]) == "measured":
-        random_item = request.get("random_file")
-        if not random_item:
-            raise InvalidInputError(
-                "Measured random intensities were chosen, but no random standard scan is open.",
-                field="random_file",
-                hint="Open the random standard, or use intensities calculated from the structure.",
-            )
-        random_pattern = _read_pattern(random_item, field="random_file", radiation=radiation)
-        random_peaks = _fit_peaks(
-            random_pattern, radiation=radiation, request=request, field="random_file"
-        )
-        random_match = _match(random_peaks, expected, float(request["match_tolerance_deg"]))
-        random_values = {
-            index: _peak_value(random_peaks[m], str(request["intensity_measure"]))
-            for index, m in random_match.items()
-            if m is not None and m >= 0
-        }
-        random_note = f"measured on the random standard {random_item.get('name', '')}"
+    sources, truth, texture_name, demonstration = _section_sources(
+        request, phase=phase, radiation=radiation, expected=expected
+    )
+    random_values, random_note = _random_reference(
+        request, radiation=radiation, expected=expected
+    )
 
     sections = []
     for key, sub, tube_name, plate_name, vector in _SECTIONS:

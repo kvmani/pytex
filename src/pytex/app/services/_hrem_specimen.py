@@ -33,6 +33,127 @@ STRUCTURE_FILE_SUFFIXES = (".xyz", ".extxyz")
 MAX_SPECIMEN_ATOMS = 20000
 
 
+def _require_element_species(snapshot: AtomicSnapshot, name: str) -> None:
+    """Every species of an imported structure is an element symbol."""
+
+    unknown = []
+    for species in sorted(set(snapshot.species)):
+        try:
+            atomic_number(species)
+        except ValueError:
+            unknown.append(species)
+    if unknown:
+        raise InvalidInputError(
+            f"{name} names species that are not elements: {', '.join(unknown)}.",
+            field="structure_file",
+            hint=(
+                "Write element symbols in the first column. A molecular-dynamics dump that "
+                "numbers atom types needs them mapped to elements before export."
+            ),
+        )
+
+
+def _imported_specimen(request: Mapping[str, Any], info: dict[str, Any]) -> AtomicSnapshot:
+    """An uploaded XYZ structure, prepared for imaging; records the file in ``info``."""
+
+    name, text = uploaded_name_and_text(
+        request.get("structure_file"), field="structure_file", suffixes=STRUCTURE_FILE_SUFFIXES
+    )
+    lines = text.splitlines()
+    if len(lines) < 3:
+        raise InvalidInputError(
+            f"{name} is too short to be an XYZ structure.",
+            field="structure_file",
+            hint="An XYZ file holds an atom count, a comment line, then one line per atom.",
+        )
+    try:
+        # Rejoined with newlines so the reader always receives content: a
+        # single-line upload must never be mistaken for a path on the server.
+        snapshot = AtomicSnapshot.from_xyz("\n".join(lines) + "\n").prepared_for_imaging(
+            periodic_xy="lattice=" in lines[1].lower()
+        )
+    except ValueError as error:
+        raise InvalidInputError(
+            f"{name} could not be read as an XYZ structure: {error}",
+            field="structure_file",
+            hint=(
+                "Check the atom count on the first line, one 'element x y z' line per atom, "
+                "and an orthogonal Lattice entry if the comment line carries one."
+            ),
+        ) from error
+    _require_element_species(snapshot, name)
+    label = snapshot.label if snapshot.label != "Imported XYZ snapshot" else ""
+    snapshot = replace(snapshot, label=f"{name}: {label}" if label else name)
+    info["structure_file"] = describe_upload(name, text)
+    info["slab_thickness_angstrom"] = float(np.ptp(snapshot.positions[:, 2]))
+    return snapshot
+
+
+def _with_central_vacancy(snapshot: AtomicSnapshot) -> AtomicSnapshot:
+    """The slab without the atom nearest its centre."""
+
+    centre = 0.5 * np.diag(snapshot.cell)
+    nearest = int(np.argmin(np.linalg.norm(snapshot.positions - centre, axis=1)))
+    keep = np.arange(snapshot.natoms) != nearest
+    return replace(
+        snapshot,
+        species=tuple(s for s, k in zip(snapshot.species, keep, strict=True) if k),
+        positions=snapshot.positions[keep],
+        label=f"{snapshot.label} with one vacancy",
+    )
+
+
+def _crystal_specimen(
+    phase: Any,
+    *,
+    sample_type: str,
+    zone_axis: tuple[int, int, int],
+    lateral: int,
+    thickness: float,
+    info: dict[str, Any],
+) -> AtomicSnapshot:
+    """A lattice-periodic slab: perfect, with a vacancy, or with an edge dislocation.
+
+    Records the repeats, the delivered thickness and (except for the dislocation) the
+    zone-axis cell in ``info``.
+    """
+
+    # A crystal is built in an exact lattice-periodic box: the multislice
+    # grid is periodic, and a box that is not a lattice period puts a seam at
+    # every edge and a forbidden reflection in every pattern.
+    slab_axis = (0, 0, 1) if sample_type == "dislocation" else zone_axis
+    try:
+        if sample_type == "dislocation":
+            repeats_abc, slab = AtomicSnapshot.repeats_for_thickness(
+                phase, slab_axis, thickness, lateral
+            )
+            snapshot = AtomicSnapshot.crystalline_with_dislocation(
+                phase, supercell=repeats_abc, dislocation_type="edge"
+            )
+            repeats: tuple[int, ...] = repeats_abc
+        else:
+            snapshot, cell, repeats = periodic_slab(
+                phase, zone_axis, (lateral, lateral), thickness_angstrom=thickness
+            )
+            slab = float(snapshot.cell[2, 2])
+            info["zone_axis_cell"] = cell.describe()
+            info["_zone_axis_cell"] = cell
+            if sample_type == "vacancy":
+                snapshot = _with_central_vacancy(snapshot)
+    except ValueError as error:
+        raise InvalidInputError(
+            f"The specimen could not be built: {error}",
+            field="zone_axis",
+            hint=(
+                "Give a non-zero, low-index zone axis and a positive thickness. A zone axis "
+                "with no perpendicular lattice vectors cannot be put in a periodic box."
+            ),
+        ) from error
+    info["unit_cell_repeats"] = list(repeats)
+    info["slab_thickness_angstrom"] = slab
+    return snapshot
+
+
 def _specimen_from_request(
     request: Mapping[str, Any], phase: Any
 ) -> tuple[AtomicSnapshot, dict[str, Any]]:
@@ -60,50 +181,7 @@ def _specimen_from_request(
     }
 
     if sample_type == "imported":
-        name, text = uploaded_name_and_text(
-            request.get("structure_file"), field="structure_file", suffixes=STRUCTURE_FILE_SUFFIXES
-        )
-        lines = text.splitlines()
-        if len(lines) < 3:
-            raise InvalidInputError(
-                f"{name} is too short to be an XYZ structure.",
-                field="structure_file",
-                hint="An XYZ file holds an atom count, a comment line, then one line per atom.",
-            )
-        try:
-            # Rejoined with newlines so the reader always receives content: a
-            # single-line upload must never be mistaken for a path on the server.
-            snapshot = AtomicSnapshot.from_xyz("\n".join(lines) + "\n").prepared_for_imaging(
-                periodic_xy="lattice=" in lines[1].lower()
-            )
-        except ValueError as error:
-            raise InvalidInputError(
-                f"{name} could not be read as an XYZ structure: {error}",
-                field="structure_file",
-                hint=(
-                    "Check the atom count on the first line, one 'element x y z' line per atom, "
-                    "and an orthogonal Lattice entry if the comment line carries one."
-                ),
-            ) from error
-        unknown = []
-        for species in sorted(set(snapshot.species)):
-            try:
-                atomic_number(species)
-            except ValueError:
-                unknown.append(species)
-        if unknown:
-            raise InvalidInputError(
-                f"{name} names species that are not elements: {', '.join(unknown)}.",
-                field="structure_file",
-                hint=(
-                    "Write element symbols in the first column. A molecular-dynamics dump that "
-                    "numbers atom types needs them mapped to elements before export."
-                ),
-            )
-        label = snapshot.label if snapshot.label != "Imported XYZ snapshot" else ""
-        snapshot = replace(snapshot, label=f"{name}: {label}" if label else name)
-        info["structure_file"] = describe_upload(name, text)
-        info["slab_thickness_angstrom"] = float(np.ptp(snapshot.positions[:, 2]))
+        snapshot = _imported_specimen(request, info)
     elif sample_type == "amorphous":
         snapshot = AtomicSnapshot.amorphous_sample(
             species="C",
@@ -113,47 +191,14 @@ def _specimen_from_request(
         )
         info["slab_thickness_angstrom"] = thickness
     else:
-        # A crystal is built in an exact lattice-periodic box: the multislice
-        # grid is periodic, and a box that is not a lattice period puts a seam at
-        # every edge and a forbidden reflection in every pattern.
-        slab_axis = (0, 0, 1) if sample_type == "dislocation" else zone_axis
-        try:
-            if sample_type == "dislocation":
-                repeats_abc, slab = AtomicSnapshot.repeats_for_thickness(
-                    phase, slab_axis, thickness, lateral
-                )
-                snapshot = AtomicSnapshot.crystalline_with_dislocation(
-                    phase, supercell=repeats_abc, dislocation_type="edge"
-                )
-                repeats: tuple[int, ...] = repeats_abc
-            else:
-                snapshot, cell, repeats = periodic_slab(
-                    phase, zone_axis, (lateral, lateral), thickness_angstrom=thickness
-                )
-                slab = float(snapshot.cell[2, 2])
-                info["zone_axis_cell"] = cell.describe()
-                info["_zone_axis_cell"] = cell
-                if sample_type == "vacancy":
-                    centre = 0.5 * np.diag(snapshot.cell)
-                    nearest = int(np.argmin(np.linalg.norm(snapshot.positions - centre, axis=1)))
-                    keep = np.arange(snapshot.natoms) != nearest
-                    snapshot = replace(
-                        snapshot,
-                        species=tuple(s for s, k in zip(snapshot.species, keep, strict=True) if k),
-                        positions=snapshot.positions[keep],
-                        label=f"{snapshot.label} with one vacancy",
-                    )
-        except ValueError as error:
-            raise InvalidInputError(
-                f"The specimen could not be built: {error}",
-                field="zone_axis",
-                hint=(
-                    "Give a non-zero, low-index zone axis and a positive thickness. A zone axis "
-                    "with no perpendicular lattice vectors cannot be put in a periodic box."
-                ),
-            ) from error
-        info["unit_cell_repeats"] = list(repeats)
-        info["slab_thickness_angstrom"] = slab
+        snapshot = _crystal_specimen(
+            phase,
+            sample_type=sample_type,
+            zone_axis=zone_axis,
+            lateral=lateral,
+            thickness=thickness,
+            info=info,
+        )
 
     if snapshot.natoms > MAX_SPECIMEN_ATOMS:
         imported = sample_type == "imported"

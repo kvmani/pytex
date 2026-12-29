@@ -6,6 +6,7 @@ Private part of :mod:`pytex.app.services.xrd`, which imports it.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any, Literal, cast
 
 import numpy as np
@@ -48,15 +49,18 @@ from pytex.app.services.xrd_lattice_report import (
     normalized_residuals,
 )
 from pytex.diffraction.xrd_corrections import specimen_displacement_shift_deg
+from pytex.diffraction.xrd_indexing import PeakIndexing
 from pytex.diffraction.xrd_instrument import (
     InstrumentBroadening,
 )
 from pytex.diffraction.xrd_lattice_parameter import (
+    LatticeParameterResult,
     crystal_system_of,
     extrapolation_values,
     lattice_parameter_pipeline,
 )
 from pytex.diffraction.xrd_measurement import MeasuredPowderPattern
+from pytex.diffraction.xrd_peaks import PeakTable
 
 _CITATION_COHEN_LS = "Cohen, Rev. Sci. Instrum. 6 (1935) 68, doi:10.1063/1.1751937."
 
@@ -142,6 +146,314 @@ _LATTICE_COLUMNS = (
         digits=6,
     ),
 )
+
+
+def _displaced_demonstration(
+    measured: MeasuredPowderPattern, radiation: Any, displacement: float
+) -> MeasuredPowderPattern:
+    """The generated scan with a specimen displacement (240 mm goniometer) added to its angles."""
+
+    axis = np.asarray(measured.two_theta_deg, dtype=float)
+    return MeasuredPowderPattern(
+        name=measured.name,
+        two_theta_deg=axis
+        + specimen_displacement_shift_deg(
+            axis, displacement_mm=displacement, goniometer_radius_mm=240.0
+        ),
+        intensity=measured.intensity,
+        radiation=radiation,
+        synthetic=True,
+    )
+
+
+def _cell_system(phase: Any) -> str:
+    """The crystal system that decides which cell parameters are free."""
+
+    try:
+        return crystal_system_of(phase)
+    except ValueError as error:
+        raise InvalidInputError(
+            f"This phase has no cell parameterization here: {error}",
+            field="phase",
+            hint="Choose a phase in one of the seven crystal systems.",
+        ) from error
+
+
+def _lattice_failure_field(message: str) -> tuple[str, str]:
+    """The request field a failed determination points at, and what to change there."""
+
+    if "cubic cell" in message:
+        field, hint = (
+            "method",
+            "The average method needs a cubic phase; every other cell needs a joint "
+            "solution, so choose Cohen least squares or Le Bail.",
+        )
+    elif "detected" in message or "fitted" in message:
+        field, hint = (
+            "prominence_sigma",
+            "Lower the detection threshold, or check the expected peak width.",
+        )
+    elif "angular restriction" in message:
+        field, hint = (
+            "minimum_two_theta_deg",
+            "Lower the angular floor so more reflections survive.",
+        )
+    else:
+        field, hint = (
+            "tolerance_deg",
+            "Widen the indexing tolerance, or check that the phase and radiation are right.",
+        )
+    return field, hint
+
+
+def _determined_cell(
+    measured: Any,
+    phase: Any,
+    *,
+    request: dict[str, Any],
+    method: Literal["cohen", "average", "le_bail"],
+    extrapolation: Any,
+    radiation: Any,
+    instrument: InstrumentBroadening,
+    phase_name: str,
+) -> tuple[
+    LatticeParameterResult,
+    PeakIndexing | None,
+    PeakTable | None,
+    tuple[Mapping[str, float | bool], ...],
+]:
+    """The lattice-parameter determination, its failure reported against the field to change.
+
+    Returns the pipeline's result, indexing, peak table and fit passes.
+    """
+
+    floor = float(request["minimum_two_theta_deg"])
+    try:
+        return lattice_parameter_pipeline(
+            measured,
+            phase,
+            method=method,
+            extrapolation=extrapolation,
+            radiation=radiation,
+            instrument=instrument,
+            systematic=cast(Any, request["systematic"]),
+            tolerance_deg=float(request["tolerance_deg"]),
+            max_index=int(request["max_index"]),
+            prominence_sigma=float(request["prominence_sigma"]),
+            minimum_two_theta_deg=floor if floor > 0.0 else None,
+            phase_name=phase_name,
+        )
+    except ValueError as error:
+        message = str(error)
+        field, hint = _lattice_failure_field(message)
+        raise InvalidInputError(
+            f"The lattice parameters could not be determined: {message}",
+            field=field,
+            hint=hint,
+        ) from error
+
+
+def _lattice_plot(
+    result: LatticeParameterResult,
+    *,
+    system: str,
+    wavelength: float,
+    sigma_mdeg: np.ndarray,
+    figure_labels: list[str],
+) -> tuple[dict[str, Any], Any]:
+    """The diagnostic plot's data, and the extrapolation figure when the method has one."""
+
+    # The plot each method deserves. The whole-pattern branch is tested first
+    # and not last: a Le Bail fit measures no individual peak position, so a
+    # per-reflection lattice parameter computed from its output would be
+    # computed from the *calculated* angles -- a plot of the model against
+    # itself, which would look convincing and mean nothing. Its diagnostic is
+    # the difference curve. A cubic cell determined from fitted positions gets
+    # the classical extrapolation, where a lattice parameter per reflection
+    # does exist and the intercept is the answer. Everything else gets the
+    # residual against angle, which works in every crystal system.
+    extrapolation_plot = None
+    if result.profile_two_theta_deg is not None:
+        assert result.profile_observed is not None
+        assert result.profile_calculated is not None
+        keep = _decimate(int(result.profile_two_theta_deg.size))
+        plot = {
+            "plot_kind": "profile",
+            "abscissa": result.profile_two_theta_deg[keep].tolist(),
+            "ordinate": result.profile_observed[keep].tolist(),
+            "calculated": result.profile_calculated[keep].tolist(),
+            "difference": (
+                result.profile_observed[keep] - result.profile_calculated[keep]
+            ).tolist(),
+            "abscissa_label": "2\u03b8 (\u00b0)",
+            "ordinate_label": "intensity, background removed",
+            "line_slope": 0.0,
+            "line_intercept": 0.0,
+            "determined": float(result.a),
+        }
+    elif system == "cubic" and result.two_theta_deg.size >= 2:
+        sums = np.array(
+            [sum(value**2 for value in indices) for indices in result.miller_indices],
+            dtype=float,
+        )
+        spacings = wavelength / (2.0 * np.sin(np.deg2rad(0.5 * result.two_theta_deg)))
+        per_reflection = spacings * np.sqrt(sums)
+        function = (
+            "nelson_riley" if result.extrapolation == "none" else result.extrapolation
+        )
+        abscissa = extrapolation_values(result.two_theta_deg, function=cast(Any, function))
+        slope, intercept = np.polyfit(abscissa, per_reflection, 1)
+        plot = {
+            "plot_kind": "extrapolation",
+            "abscissa": abscissa.tolist(),
+            "ordinate": per_reflection.tolist(),
+            "abscissa_label": _EXTRAPOLATION_LABELS[function],
+            "ordinate_label": "a from each reflection (\u00c5)",
+            "line_slope": float(slope),
+            "line_intercept": float(intercept),
+            "determined": float(result.a),
+        }
+        # sigma(a_i) / a_i = cot(theta) sigma(theta), with sigma(theta) half of
+        # sigma(2 theta): the first-order propagation of Bragg's law.
+        half_angle = np.deg2rad(0.5 * result.two_theta_deg)
+        per_sigma = per_reflection * np.abs(np.cos(half_angle) / np.sin(half_angle)) * (
+            np.deg2rad(0.5 * sigma_mdeg / 1000.0)
+        )
+        extrapolation_plot = extrapolation_figure(
+            abscissa=abscissa,
+            per_reflection=per_reflection,
+            per_reflection_sigma=per_sigma,
+            labels=figure_labels,
+            slope=float(slope),
+            intercept=float(intercept),
+            reported=float(result.a),
+            reported_sigma=float(result.a_standard_uncertainty),
+            function_label=_EXTRAPOLATION_LABELS[function],
+        )
+    else:
+        plot = {
+            "plot_kind": "residual",
+            "abscissa": result.two_theta_deg.tolist(),
+            "ordinate": (1000.0 * result.residual_two_theta_deg).tolist(),
+            "abscissa_label": "2\u03b8 (\u00b0)",
+            "ordinate_label": "observed \u2212 calculated (m\u00b0)",
+            "line_slope": 0.0,
+            "line_intercept": 0.0,
+            "determined": float(result.a),
+        }
+    return plot, extrapolation_plot
+
+
+def _lattice_notes(
+    result: LatticeParameterResult, *, phase: Any, generated: bool, displacement: float
+) -> list[str]:
+    """What the reader must know besides the numbers.
+
+    The demonstration's true cell and any displacement added to it, precision versus accuracy,
+    and that a lattice parameter is not a stress.
+    """
+
+    notes: list[str] = []
+    if generated:
+        notes.extend(_demonstration_notes(phase.lattice.a))
+        if displacement != 0.0:
+            lowest = float(result.two_theta_deg[0])
+            worst = 1000.0 * abs(
+                float(
+                    specimen_displacement_shift_deg(
+                        [lowest], displacement_mm=displacement, goniometer_radius_mm=240.0
+                    )[0]
+                )
+            )
+            notes.append(
+                f"A specimen displacement of {1000.0 * displacement:.0f} \u00b5m (240 mm "
+                f"goniometer radius) was added to the demonstration scan. It moves the "
+                f"lowest-angle reflection by {worst:.0f} m\u00b0 and higher-angle ones by less. "
+                "The scan also carries a constant zero offset. The two errors have different "
+                "angular forms, so no single correction function removes both exactly; careful "
+                "work calibrates the zero against a standard first."
+            )
+        notes.append(
+            "The true cell of the demonstration scan is a = "
+            f"{phase.lattice.a * _DEMO_LATTICE_SCALE:.5f} \u00c5. Compare the reported value "
+            "with it, then change the method and see how it moves."
+        )
+    notes.append(
+        "The \u00b1 values are precision: the standard uncertainty of this fit on this scan. "
+        "Accuracy also needs the instrument calibrated against a certified standard such as "
+        "NIST SRM 640 (silicon) or SRM 660 (LaB\u2086)."
+    )
+    notes.append(
+        "This is a lattice parameter, not a stress. A symmetric \u03b8\u20132\u03b8 scan "
+        "measures only planes parallel to the specimen surface; a stress needs measurements at "
+        "several specimen tilts and the X-ray elastic constants of the reflection used."
+    )
+    return notes
+
+
+def _lattice_table(
+    result: LatticeParameterResult, rows: tuple[dict[str, Any], ...], *, method: str
+) -> tuple[tuple[Column, ...], tuple[dict[str, Any], ...], str]:
+    """The table's columns, rows and caption: narrower for a whole-pattern fit."""
+
+    if method == "le_bail":
+        # A whole-pattern decomposition never fits an individual peak position,
+        # so it has no observed angle, no position uncertainty and no residual
+        # to report per reflection. Printing zeros in those columns would be a
+        # claim; the narrower column set is the honest one.
+        columns: tuple[Column, ...] = _LE_BAIL_COLUMNS
+        rows = tuple(
+            {
+                key: row[key]
+                for key in ("hkl_label", "two_theta_calculated_deg", "d_observed_angstrom")
+            }
+            for row in rows
+        )
+        caption = (
+            f"{result.reflection_count} reflections modelled by the whole-pattern fit, at the "
+            "angles the determined cell puts them. A Le Bail fit measures no individual peak "
+            "position, so it reports none."
+        )
+    else:
+        columns = _LATTICE_COLUMNS
+        caption = (
+            f"The {result.reflection_count} reflections behind the determined cell: observed "
+            "and calculated position, the residual in m\u00b0 and in units of \u03c3, and the "
+            "systematic correction at each."
+        )
+    return columns, rows, caption
+
+
+def _lattice_method_text(
+    result: LatticeParameterResult, *, method: str, profile_points: int | None
+) -> str:
+    """How the cell was determined, with its degrees of freedom and reduced χ², in a clause."""
+
+    if method == "le_bail":
+        how = (
+            f"from a Le Bail whole-pattern fit of {profile_points} profile points modelling "
+            f"{result.reflection_count} reflections (profile reduced \u03c7\u00b2 = "
+            f"{result.reduced_chi_squared:.2f})"
+        )
+    else:
+        if method == "average":
+            technique = "by averaging the value from each reflection"
+        elif result.extrapolation == "none":
+            technique = "by Cohen least squares without a systematic correction"
+        else:
+            technique = (
+                "by Cohen least squares with a "
+                f"{EXTRAPOLATION_NAMES[result.extrapolation]} systematic correction"
+            )
+        free = len(result.free_parameter_names) + (
+            0 if method == "average" or result.extrapolation == "none" else 1
+        )
+        how = (
+            f"from {result.reflection_count} reflections {technique}, leaving "
+            f"{result.reflection_count - free} degrees of freedom and a lattice-fit reduced "
+            f"\u03c7\u00b2 of {result.reduced_chi_squared:.2f}"
+        )
+    return how
 
 
 @REGISTRY.operation(
@@ -391,75 +703,23 @@ def _lattice_parameters(request: dict[str, Any]) -> dict[str, Any]:
 
     displacement = float(request["specimen_displacement_mm"])
     if generated and displacement != 0.0:
-        axis = np.asarray(measured.two_theta_deg, dtype=float)
-        measured = MeasuredPowderPattern(
-            name=measured.name,
-            two_theta_deg=axis
-            + specimen_displacement_shift_deg(
-                axis, displacement_mm=displacement, goniometer_radius_mm=240.0
-            ),
-            intensity=measured.intensity,
-            radiation=radiation,
-            synthetic=True,
-        )
+        measured = _displaced_demonstration(measured, radiation, displacement)
 
     method = cast(Literal["cohen", "average", "le_bail"], request["method"])
     extrapolation = cast(Any, request["extrapolation"])
     instrument = InstrumentBroadening.ideal(float(request["expected_fwhm_deg"]))
 
-    try:
-        system = crystal_system_of(phase)
-    except ValueError as error:
-        raise InvalidInputError(
-            f"This phase has no cell parameterization here: {error}",
-            field="phase",
-            hint="Choose a phase in one of the seven crystal systems.",
-        ) from error
-
-    floor = float(request["minimum_two_theta_deg"])
-    try:
-        result, indexing, peak_table, passes = lattice_parameter_pipeline(
-            measured,
-            phase,
-            method=method,
-            extrapolation=extrapolation,
-            radiation=radiation,
-            instrument=instrument,
-            systematic=cast(Any, request["systematic"]),
-            tolerance_deg=float(request["tolerance_deg"]),
-            max_index=int(request["max_index"]),
-            prominence_sigma=float(request["prominence_sigma"]),
-            minimum_two_theta_deg=floor if floor > 0.0 else None,
-            phase_name=spec.name,
-        )
-    except ValueError as error:
-        message = str(error)
-        if "cubic cell" in message:
-            field, hint = (
-                "method",
-                "The average method needs a cubic phase; every other cell needs a joint "
-                "solution, so choose Cohen least squares or Le Bail.",
-            )
-        elif "detected" in message or "fitted" in message:
-            field, hint = (
-                "prominence_sigma",
-                "Lower the detection threshold, or check the expected peak width.",
-            )
-        elif "angular restriction" in message:
-            field, hint = (
-                "minimum_two_theta_deg",
-                "Lower the angular floor so more reflections survive.",
-            )
-        else:
-            field, hint = (
-                "tolerance_deg",
-                "Widen the indexing tolerance, or check that the phase and radiation are right.",
-            )
-        raise InvalidInputError(
-            f"The lattice parameters could not be determined: {message}",
-            field=field,
-            hint=hint,
-        ) from error
+    system = _cell_system(phase)
+    result, indexing, peak_table, passes = _determined_cell(
+        measured,
+        phase,
+        request=request,
+        method=method,
+        extrapolation=extrapolation,
+        radiation=radiation,
+        instrument=instrument,
+        phase_name=spec.name,
+    )
 
     shifts = result.systematic_shift_deg
     calculated = result.two_theta_deg - result.residual_two_theta_deg
@@ -512,146 +772,18 @@ def _lattice_parameters(request: dict[str, Any]) -> dict[str, Any]:
         for index, angle in enumerate(result.two_theta_deg)
     )
 
-    # The plot each method deserves. The whole-pattern branch is tested first
-    # and not last: a Le Bail fit measures no individual peak position, so a
-    # per-reflection lattice parameter computed from its output would be
-    # computed from the *calculated* angles -- a plot of the model against
-    # itself, which would look convincing and mean nothing. Its diagnostic is
-    # the difference curve. A cubic cell determined from fitted positions gets
-    # the classical extrapolation, where a lattice parameter per reflection
-    # does exist and the intercept is the answer. Everything else gets the
-    # residual against angle, which works in every crystal system.
-    extrapolation_plot = None
-    if result.profile_two_theta_deg is not None:
-        assert result.profile_observed is not None
-        assert result.profile_calculated is not None
-        keep = _decimate(int(result.profile_two_theta_deg.size))
-        plot = {
-            "plot_kind": "profile",
-            "abscissa": result.profile_two_theta_deg[keep].tolist(),
-            "ordinate": result.profile_observed[keep].tolist(),
-            "calculated": result.profile_calculated[keep].tolist(),
-            "difference": (
-                result.profile_observed[keep] - result.profile_calculated[keep]
-            ).tolist(),
-            "abscissa_label": "2\u03b8 (\u00b0)",
-            "ordinate_label": "intensity, background removed",
-            "line_slope": 0.0,
-            "line_intercept": 0.0,
-            "determined": float(result.a),
-        }
-    elif system == "cubic" and result.two_theta_deg.size >= 2:
-        sums = np.array(
-            [sum(value**2 for value in indices) for indices in result.miller_indices],
-            dtype=float,
-        )
-        spacings = wavelength / (2.0 * np.sin(np.deg2rad(0.5 * result.two_theta_deg)))
-        per_reflection = spacings * np.sqrt(sums)
-        function = (
-            "nelson_riley" if result.extrapolation == "none" else result.extrapolation
-        )
-        abscissa = extrapolation_values(result.two_theta_deg, function=cast(Any, function))
-        slope, intercept = np.polyfit(abscissa, per_reflection, 1)
-        plot = {
-            "plot_kind": "extrapolation",
-            "abscissa": abscissa.tolist(),
-            "ordinate": per_reflection.tolist(),
-            "abscissa_label": _EXTRAPOLATION_LABELS[function],
-            "ordinate_label": "a from each reflection (\u00c5)",
-            "line_slope": float(slope),
-            "line_intercept": float(intercept),
-            "determined": float(result.a),
-        }
-        # sigma(a_i) / a_i = cot(theta) sigma(theta), with sigma(theta) half of
-        # sigma(2 theta): the first-order propagation of Bragg's law.
-        half_angle = np.deg2rad(0.5 * result.two_theta_deg)
-        per_sigma = per_reflection * np.abs(np.cos(half_angle) / np.sin(half_angle)) * (
-            np.deg2rad(0.5 * sigma_mdeg / 1000.0)
-        )
-        extrapolation_plot = extrapolation_figure(
-            abscissa=abscissa,
-            per_reflection=per_reflection,
-            per_reflection_sigma=per_sigma,
-            labels=figure_labels,
-            slope=float(slope),
-            intercept=float(intercept),
-            reported=float(result.a),
-            reported_sigma=float(result.a_standard_uncertainty),
-            function_label=_EXTRAPOLATION_LABELS[function],
-        )
-    else:
-        plot = {
-            "plot_kind": "residual",
-            "abscissa": result.two_theta_deg.tolist(),
-            "ordinate": (1000.0 * result.residual_two_theta_deg).tolist(),
-            "abscissa_label": "2\u03b8 (\u00b0)",
-            "ordinate_label": "observed \u2212 calculated (m\u00b0)",
-            "line_slope": 0.0,
-            "line_intercept": 0.0,
-            "determined": float(result.a),
-        }
-
-    notes: list[str] = []
-    if generated:
-        notes.extend(_demonstration_notes(phase.lattice.a))
-        if displacement != 0.0:
-            lowest = float(result.two_theta_deg[0])
-            worst = 1000.0 * abs(
-                float(
-                    specimen_displacement_shift_deg(
-                        [lowest], displacement_mm=displacement, goniometer_radius_mm=240.0
-                    )[0]
-                )
-            )
-            notes.append(
-                f"A specimen displacement of {1000.0 * displacement:.0f} \u00b5m (240 mm "
-                f"goniometer radius) was added to the demonstration scan. It moves the "
-                f"lowest-angle reflection by {worst:.0f} m\u00b0 and higher-angle ones by less. "
-                "The scan also carries a constant zero offset. The two errors have different "
-                "angular forms, so no single correction function removes both exactly; careful "
-                "work calibrates the zero against a standard first."
-            )
-        notes.append(
-            "The true cell of the demonstration scan is a = "
-            f"{phase.lattice.a * _DEMO_LATTICE_SCALE:.5f} \u00c5. Compare the reported value "
-            "with it, then change the method and see how it moves."
-        )
-    notes.append(
-        "The \u00b1 values are precision: the standard uncertainty of this fit on this scan. "
-        "Accuracy also needs the instrument calibrated against a certified standard such as "
-        "NIST SRM 640 (silicon) or SRM 660 (LaB\u2086)."
-    )
-    notes.append(
-        "This is a lattice parameter, not a stress. A symmetric \u03b8\u20132\u03b8 scan "
-        "measures only planes parallel to the specimen surface; a stress needs measurements at "
-        "several specimen tilts and the X-ray elastic constants of the reflection used."
+    # The plot each method deserves (see _lattice_plot).
+    plot, extrapolation_plot = _lattice_plot(
+        result,
+        system=system,
+        wavelength=wavelength,
+        sigma_mdeg=sigma_mdeg,
+        figure_labels=figure_labels,
     )
 
-    if method == "le_bail":
-        # A whole-pattern decomposition never fits an individual peak position,
-        # so it has no observed angle, no position uncertainty and no residual
-        # to report per reflection. Printing zeros in those columns would be a
-        # claim; the narrower column set is the honest one.
-        columns: tuple[Column, ...] = _LE_BAIL_COLUMNS
-        rows = tuple(
-            {
-                key: row[key]
-                for key in ("hkl_label", "two_theta_calculated_deg", "d_observed_angstrom")
-            }
-            for row in rows
-        )
-        caption = (
-            f"{result.reflection_count} reflections modelled by the whole-pattern fit, at the "
-            "angles the determined cell puts them. A Le Bail fit measures no individual peak "
-            "position, so it reports none."
-        )
-    else:
-        columns = _LATTICE_COLUMNS
-        caption = (
-            f"The {result.reflection_count} reflections behind the determined cell: observed "
-            "and calculated position, the residual in m\u00b0 and in units of \u03c3, and the "
-            "systematic correction at each."
-        )
+    notes = _lattice_notes(result, phase=phase, generated=generated, displacement=displacement)
+
+    columns, rows, caption = _lattice_table(result, rows, method=method)
 
     used_angles = {round(float(angle), 9) for angle in result.two_theta_deg}
     used_peaks = (
@@ -682,30 +814,7 @@ def _lattice_parameters(request: dict[str, Any]) -> dict[str, Any]:
         else f", c = {result.c:.6f} \u00b1 {result.c_standard_uncertainty:.6f} \u00c5 "
         f"(c/a = {result.axial_ratio:.6f})"
     )
-    if method == "le_bail":
-        how = (
-            f"from a Le Bail whole-pattern fit of {profile_points} profile points modelling "
-            f"{result.reflection_count} reflections (profile reduced \u03c7\u00b2 = "
-            f"{result.reduced_chi_squared:.2f})"
-        )
-    else:
-        if method == "average":
-            technique = "by averaging the value from each reflection"
-        elif result.extrapolation == "none":
-            technique = "by Cohen least squares without a systematic correction"
-        else:
-            technique = (
-                "by Cohen least squares with a "
-                f"{EXTRAPOLATION_NAMES[result.extrapolation]} systematic correction"
-            )
-        free = len(result.free_parameter_names) + (
-            0 if method == "average" or result.extrapolation == "none" else 1
-        )
-        how = (
-            f"from {result.reflection_count} reflections {technique}, leaving "
-            f"{result.reflection_count - free} degrees of freedom and a lattice-fit reduced "
-            f"\u03c7\u00b2 of {result.reduced_chi_squared:.2f}"
-        )
+    how = _lattice_method_text(result, method=method, profile_points=profile_points)
     summary = (
         f"{cell_text}, {how}. The \u00b1 values are one standard uncertainty: the precision "
         f"of this fit (relative precision {result.relative_uncertainty:.1e}), not its accuracy."

@@ -49,6 +49,7 @@ from pytex.app.services._xrd_stress_result import _build_result
 from pytex.app.services.calculator import phase_parameter, plane_label
 from pytex.diffraction.xrd_residual_stress import (
     SINGLE_CRYSTAL_STIFFNESS_GPA,
+    ResidualStressResult,
     Sin2PsiMeasurement,
     determine_residual_stress,
     parse_stress_peak_positions,
@@ -56,6 +57,152 @@ from pytex.diffraction.xrd_residual_stress import (
     residual_stress_pipeline,
     simulate_sin2psi_measurement,
 )
+
+
+def _stress_reflection(request: dict[str, Any]) -> tuple[int, int, int]:
+    """The (hkl) whose spacing is measured: exactly three Miller indices."""
+
+    hkl = tuple(int(value) for value in request["reflection"])
+    if len(hkl) != 3:
+        raise InvalidInputError(
+            "The stress reflection needs three Miller indices.", field="reflection"
+        )
+    return (hkl[0], hkl[1], hkl[2])
+
+
+def _stress_free_spacing(
+    request: dict[str, Any],
+    lattice: Any,
+    reflection: tuple[int, int, int],
+    *,
+    cubic: bool,
+    radiation: Any,
+    label: str,
+) -> tuple[float, float, float, float]:
+    """The stress-free spacing d₀ of the reflection, from the given or tabulated cell.
+
+    Returns d₀, the spacing of the tabulated cell, u(d₀), and the Bragg angle 2θ at d₀.
+    """
+
+    a0 = request.get("a0_angstrom")
+    c0 = request.get("c0_angstrom")
+    scale_a = 1.0 if a0 is None else float(a0) / lattice.a
+    scale_c = scale_a if c0 is None else float(c0) / lattice.c
+    if cubic:
+        scale_c = scale_a
+    stress_free = replace(
+        lattice, a=lattice.a * scale_a, b=lattice.b * scale_a, c=lattice.c * scale_c
+    )
+    reciprocal = stress_free.reciprocal_basis().matrix @ np.asarray(reflection, dtype=float)
+    magnitude = float(np.linalg.norm(reciprocal))
+    if magnitude == 0.0:
+        raise InvalidInputError("The reflection (0 0 0) has no spacing.", field="reflection")
+    d0 = 1.0 / magnitude
+    tabulated_reciprocal = lattice.reciprocal_basis().matrix @ np.asarray(reflection, dtype=float)
+    d0_tabulated = 1.0 / float(np.linalg.norm(tabulated_reciprocal))
+    u_d0 = d0 * float(request["a0_uncertainty_angstrom"]) / stress_free.a
+    if radiation.wavelength_angstrom >= 2.0 * d0:
+        raise InvalidInputError(
+            f"The {label} reflection (d₀ = {d0:.4f} Å) cannot diffract "
+            f"{radiation.name} (λ = {radiation.wavelength_angstrom:.4f} Å): λ > 2d.",
+            field="reflection",
+            hint="Choose a lower-index reflection or a shorter wavelength.",
+        )
+    bragg = float(np.rad2deg(2.0 * np.arcsin(radiation.wavelength_angstrom / (2.0 * d0))))
+    return d0, d0_tabulated, u_d0, bragg
+
+
+def _stress_determination(
+    request: dict[str, Any],
+    *,
+    source: str,
+    geometry: Any,
+    radiation: Any,
+    d0: float,
+    d0_tabulated: float,
+    bragg: float,
+    pairs: Any,
+    common: dict[str, Any],
+    name: str,
+) -> tuple[ResidualStressResult, Sin2PsiMeasurement | None, np.ndarray | None]:
+    """The stress from pasted peak positions, pasted scans, or a generated demonstration.
+
+    Returns the result, the scans it was measured from (none for positions), and the
+    demonstration's true stress (none for a measurement).
+    """
+
+    measurement: Sin2PsiMeasurement | None = None
+    true_stress: np.ndarray | None = None
+    if source == "positions":
+        peaks = parse_stress_peak_positions(str(request.get("measurement") or ""))
+        result = determine_residual_stress(
+            peaks,
+            wavelength_angstrom=radiation.wavelength_angstrom,
+            d0_angstrom=d0,
+            excluded=_excluded_indices(peaks, pairs),
+            **common,
+        )
+        return result, measurement, true_stress
+    if source == "demonstration":
+        true_stress = _demonstration_stress(request)
+        measurement = simulate_sin2psi_measurement(
+            d0_angstrom=d0_tabulated,
+            stress_mpa=true_stress,
+            dec=common["dec"],
+            phi_deg=_angles(request["demo_azimuths"], field="demo_azimuths"),
+            psi_deg=_angles(request["demo_tilts"], field="demo_tilts"),
+            radiation=radiation,
+            fwhm_deg=float(request["demo_fwhm_deg"]),
+            geometry=geometry,
+            apply_lpa=True,
+            seed=int(request["demo_seed"]),
+            name=name,
+            corrupted=_orientation_pairs(
+                request.get("demo_bad_points"), field="demo_bad_points"
+            ),
+        )
+    else:
+        measurement = parse_stress_scans(
+            str(request.get("measurement") or ""),
+            radiation=radiation,
+            geometry=geometry,
+            name="pasted measurement",
+        )
+    result = residual_stress_pipeline(
+        measurement,
+        d0_angstrom=d0,
+        excluded=_excluded_indices(measurement.scans, pairs),
+        expected_two_theta_deg=bragg,
+        window_deg=float(request["window_deg"]),
+        peak_method=cast(Any, request["peak_method"]),
+        expected_fwhm_deg=float(request["expected_fwhm_deg"]),
+        lpa_correction=bool(request["lpa_correction"]),
+        **common,
+    )
+    return result, measurement, true_stress
+
+
+def _stress_failure_field(message: str, *, source: str, bragg: float) -> tuple[str, str]:
+    """The request field a failed determination points at, and what to change there."""
+
+    field = "measurement" if source != "demonstration" else "demo_tilts"
+    hint = (
+        "Check the table: angles in degrees, one row per point (scans) or per tilt "
+        "(positions), at least three tilts."
+    )
+    if "below the" in message:
+        field, hint = "geometry", "Use χ-tilting or smaller tilts for this reflection."
+    elif "triaxial" in message:
+        field, hint = "refine_d0", "Switch off the d₀ refinement for a triaxial evaluation."
+    elif "remain after the exclusions" in message:
+        field, hint = "excluded_points", "Include some of the excluded measurements again."
+    elif "cover the reflection" in message:
+        field, hint = (
+            "window_deg",
+            f"The scans must include the reflection near 2θ = {bragg:.2f}°; check the "
+            "reflection, the radiation and the stress-free lattice parameter.",
+        )
+    return field, hint
 
 
 @REGISTRY.operation(
@@ -629,42 +776,14 @@ from pytex.diffraction.xrd_residual_stress import (
 def _residual_stress(request: dict[str, Any]) -> dict[str, Any]:
     spec, phase = phase_from_request(request["phase"])
     radiation = radiation_from_request(request)
-    hkl = tuple(int(value) for value in request["reflection"])
-    if len(hkl) != 3:
-        raise InvalidInputError(
-            "The stress reflection needs three Miller indices.", field="reflection"
-        )
-    reflection = (hkl[0], hkl[1], hkl[2])
+    reflection = _stress_reflection(request)
     label = plane_label(reflection, spec=spec)
 
     # -- the stress-free spacing -------------------------------------------
-    lattice = phase.lattice
-    a0 = request.get("a0_angstrom")
-    c0 = request.get("c0_angstrom")
-    scale_a = 1.0 if a0 is None else float(a0) / lattice.a
-    scale_c = scale_a if c0 is None else float(c0) / lattice.c
     cubic = spec.crystal_system == "cubic"
-    if cubic:
-        scale_c = scale_a
-    stress_free = replace(
-        lattice, a=lattice.a * scale_a, b=lattice.b * scale_a, c=lattice.c * scale_c
+    d0, d0_tabulated, u_d0, bragg = _stress_free_spacing(
+        request, phase.lattice, reflection, cubic=cubic, radiation=radiation, label=label
     )
-    reciprocal = stress_free.reciprocal_basis().matrix @ np.asarray(reflection, dtype=float)
-    magnitude = float(np.linalg.norm(reciprocal))
-    if magnitude == 0.0:
-        raise InvalidInputError("The reflection (0 0 0) has no spacing.", field="reflection")
-    d0 = 1.0 / magnitude
-    tabulated_reciprocal = lattice.reciprocal_basis().matrix @ np.asarray(reflection, dtype=float)
-    d0_tabulated = 1.0 / float(np.linalg.norm(tabulated_reciprocal))
-    u_d0 = d0 * float(request["a0_uncertainty_angstrom"]) / stress_free.a
-    if radiation.wavelength_angstrom >= 2.0 * d0:
-        raise InvalidInputError(
-            f"The {label} reflection (d₀ = {d0:.4f} Å) cannot diffract "
-            f"{radiation.name} (λ = {radiation.wavelength_angstrom:.4f} Å): λ > 2d.",
-            field="reflection",
-            hint="Choose a lower-index reflection or a shorter wavelength.",
-        )
-    bragg = float(np.rad2deg(2.0 * np.arcsin(radiation.wavelength_angstrom / (2.0 * d0))))
 
     # -- the elastic constants ---------------------------------------------
     dec, stiffness, stiffness_note = _elastic_constants(request, spec, phase, reflection, label)
@@ -672,8 +791,6 @@ def _residual_stress(request: dict[str, Any]) -> dict[str, Any]:
     # -- the measurement ---------------------------------------------------
     source = str(request["data_source"])
     geometry = cast(Any, request["geometry"])
-    measurement: Sin2PsiMeasurement | None = None
-    true_stress: np.ndarray | None = None
     stress_state = cast(Any, request["stress_state"])
     common = {
         "dec": dec,
@@ -687,71 +804,21 @@ def _residual_stress(request: dict[str, Any]) -> dict[str, Any]:
     }
     pairs = _orientation_pairs(request.get("excluded_points"))
     try:
-        if source == "positions":
-            peaks = parse_stress_peak_positions(str(request.get("measurement") or ""))
-            result = determine_residual_stress(
-                peaks,
-                wavelength_angstrom=radiation.wavelength_angstrom,
-                d0_angstrom=d0,
-                excluded=_excluded_indices(peaks, pairs),
-                **common,
-            )
-        else:
-            if source == "demonstration":
-                true_stress = _demonstration_stress(request)
-                measurement = simulate_sin2psi_measurement(
-                    d0_angstrom=d0_tabulated,
-                    stress_mpa=true_stress,
-                    dec=dec,
-                    phi_deg=_angles(request["demo_azimuths"], field="demo_azimuths"),
-                    psi_deg=_angles(request["demo_tilts"], field="demo_tilts"),
-                    radiation=radiation,
-                    fwhm_deg=float(request["demo_fwhm_deg"]),
-                    geometry=geometry,
-                    apply_lpa=True,
-                    seed=int(request["demo_seed"]),
-                    name=f"demonstration: {spec.name} {label}",
-                    corrupted=_orientation_pairs(
-                        request.get("demo_bad_points"), field="demo_bad_points"
-                    ),
-                )
-            else:
-                measurement = parse_stress_scans(
-                    str(request.get("measurement") or ""),
-                    radiation=radiation,
-                    geometry=geometry,
-                    name="pasted measurement",
-                )
-            result = residual_stress_pipeline(
-                measurement,
-                d0_angstrom=d0,
-                excluded=_excluded_indices(measurement.scans, pairs),
-                expected_two_theta_deg=bragg,
-                window_deg=float(request["window_deg"]),
-                peak_method=cast(Any, request["peak_method"]),
-                expected_fwhm_deg=float(request["expected_fwhm_deg"]),
-                lpa_correction=bool(request["lpa_correction"]),
-                **common,
-            )
+        result, measurement, true_stress = _stress_determination(
+            request,
+            source=source,
+            geometry=geometry,
+            radiation=radiation,
+            d0=d0,
+            d0_tabulated=d0_tabulated,
+            bragg=bragg,
+            pairs=pairs,
+            common=common,
+            name=f"demonstration: {spec.name} {label}",
+        )
     except ValueError as error:
         message = str(error)
-        field = "measurement" if source != "demonstration" else "demo_tilts"
-        hint = (
-            "Check the table: angles in degrees, one row per point (scans) or per tilt "
-            "(positions), at least three tilts."
-        )
-        if "below the" in message:
-            field, hint = "geometry", "Use χ-tilting or smaller tilts for this reflection."
-        elif "triaxial" in message:
-            field, hint = "refine_d0", "Switch off the d₀ refinement for a triaxial evaluation."
-        elif "remain after the exclusions" in message:
-            field, hint = "excluded_points", "Include some of the excluded measurements again."
-        elif "cover the reflection" in message:
-            field, hint = (
-                "window_deg",
-                f"The scans must include the reflection near 2θ = {bragg:.2f}°; check the "
-                "reflection, the radiation and the stress-free lattice parameter.",
-            )
+        field, hint = _stress_failure_field(message, source=source, bragg=bragg)
         raise InvalidInputError(
             f"The residual stress could not be determined: {message}", field=field, hint=hint
         ) from error

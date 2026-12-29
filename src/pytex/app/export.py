@@ -622,6 +622,41 @@ def _html_opening(result: Mapping[str, Any]) -> list[str]:
     return parts
 
 
+def _html_stage_group(heading: str, stages: list[Any]) -> list[str]:
+    """A heading (already markup) followed by each stage in turn."""
+
+    parts = [heading]
+    for stage in stages:
+        parts += _html_stage(stage)
+    return parts
+
+
+def _html_report_sections(
+    stages: list[Any], data_table: list[str], *, has_highlights: bool
+) -> tuple[list[str], list[str]]:
+    """The stages under each report section that has any, the data table with the audit.
+
+    Returns the parts and the data table still to place: empty once the audit section has
+    taken it.
+    """
+
+    parts: list[str] = []
+    for section, heading in REPORT_SECTIONS.items():
+        members = [stage for stage in stages if stage.get("section") == section]
+        extra = data_table if section == "audit" else []
+        if section == "audit":
+            data_table = []
+        if not members and not extra:
+            continue
+        if section == "result" and has_highlights:
+            heading = "Result in detail"
+        parts.append(f"<h2>{_html_text(heading)}</h2>")
+        for stage in members:
+            parts += _html_stage(stage)
+        parts += extra
+    return parts, data_table
+
+
 def _html_stages(result: Mapping[str, Any]) -> list[str]:
     """The stages, grouped under the report sections when the stages name them.
 
@@ -636,30 +671,13 @@ def _html_stages(result: Mapping[str, Any]) -> list[str]:
     if not any(stage.get("section") for stage in stages):
         parts = list(data_table)
         if stages:
-            parts.append("<h2>How the result was reached</h2>")
-            for stage in stages:
-                parts += _html_stage(stage)
+            parts += _html_stage_group("<h2>How the result was reached</h2>", stages)
         return parts
-    parts = []
     has_highlights = bool(list(result.get("highlights") or ()))
-    for section, heading in REPORT_SECTIONS.items():
-        members = [stage for stage in stages if stage.get("section") == section]
-        extra = data_table if section == "audit" else []
-        if section == "audit":
-            data_table = []
-        if not members and not extra:
-            continue
-        if section == "result" and has_highlights:
-            heading = "Result in detail"
-        parts.append(f"<h2>{_html_text(heading)}</h2>")
-        for stage in members:
-            parts += _html_stage(stage)
-        parts += extra
+    parts, data_table = _html_report_sections(stages, data_table, has_highlights=has_highlights)
     loose = [stage for stage in stages if not stage.get("section")]
     if loose:
-        parts.append("<h2>Further stages</h2>")
-        for stage in loose:
-            parts += _html_stage(stage)
+        parts += _html_stage_group("<h2>Further stages</h2>", loose)
     return parts + data_table
 
 

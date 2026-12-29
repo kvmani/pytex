@@ -6,6 +6,7 @@ Private part of :mod:`pytex.app.services.ebsd`, which imports it.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -124,6 +125,126 @@ _DISTRIBUTION_QUANTITIES = {
 }
 
 
+@dataclass(frozen=True)
+class _DistributionSample:
+    """The values a distribution histograms, what they are values of, and how to weight them."""
+
+    values: np.ndarray
+    weights: np.ndarray | None
+    population: str
+    reference: dict[str, Any] | None
+    kam_inputs: dict[str, Any]
+
+
+def _scalar_channel_values(crystal_map: Any, quantity: str, label: str) -> np.ndarray:
+    """A per-point channel the scan's own file carries, flattened."""
+
+    channel = _SCALAR_CHANNELS[quantity][0]
+    if channel not in crystal_map.property_names:
+        raise InvalidInputError(
+            f"This scan carries no {label.lower()} channel.",
+            details={"field": "quantity"},
+            hint=(
+                "The channels a scan has come from its own file. Choose a quantity the "
+                "scan actually measured, or a computed one such as KAM or GROD."
+            ),
+        )
+    return np.asarray(crystal_map.get_property(channel), dtype=float).reshape(-1)
+
+
+def _distribution_sample(
+    crystal_map: Any,
+    request: dict[str, Any],
+    *,
+    quantity: str,
+    label: str,
+    threshold: float,
+    bins: int,
+) -> _DistributionSample:
+    """The quantity's values over its population: grains, boundary segments or points."""
+
+    weights: np.ndarray | None = None
+    reference: dict[str, Any] | None = None
+    kam_inputs: dict[str, Any] = {}
+
+    if quantity in {"grain_diameter", "grain_area", "grain_aspect_ratio"}:
+        segmentation = crystal_map.segment_grains(max_misorientation_deg=threshold)
+        source = {
+            "grain_diameter": segmentation.grain_equivalent_diameters,
+            "grain_area": segmentation.grain_areas,
+            "grain_aspect_ratio": segmentation.grain_aspect_ratios,
+        }[quantity]()
+        values = np.asarray(list(source.values()), dtype=float)
+        population = "grains"
+    elif quantity == "misorientation_angle":
+        segmentation = crystal_map.segment_grains(max_misorientation_deg=threshold)
+        network = segmentation.boundary_network()
+        values = np.asarray(
+            [segment.misorientation_deg for segment in network.segments], dtype=float
+        )
+        weights = np.asarray([segment.length for segment in network.segments], dtype=float)
+        population = "boundary segments"
+        reference = _random_pair_reference(crystal_map, bins=bins)
+    elif quantity == "kam":
+        values = _workbench_kam(crystal_map, request)
+        kam_inputs = {
+            "kam_threshold_deg": float(request["kam_threshold_deg"]),
+            "kam_order": int(request["kam_order"]),
+        }
+        population = "points"
+    elif quantity == "grod":
+        segmentation = crystal_map.segment_grains(max_misorientation_deg=threshold)
+        values = np.asarray(segmentation.grod_map_deg(), dtype=float).reshape(-1)
+        population = "points"
+    else:
+        values = _scalar_channel_values(crystal_map, quantity, label)
+        population = "points"
+    return _DistributionSample(
+        values=values,
+        weights=weights,
+        population=population,
+        reference=reference,
+        kam_inputs=kam_inputs,
+    )
+
+
+def _distribution_statistics(
+    values: np.ndarray,
+    *,
+    bins: int,
+    weights: np.ndarray | None,
+    population: str,
+    unit_text: str,
+) -> tuple[np.ndarray, np.ndarray, dict[str, float | None], str]:
+    """The histogram, its summary statistics and a one-sentence summary; empty for no values."""
+
+    statistics: dict[str, float | None]
+    if values.size:
+        counts, edges = _histogram(values, bins=bins, weights=weights)
+        statistics = {
+            "count": int(values.size),
+            "mean": float(np.average(values, weights=weights)),
+            "median": float(np.median(values)),
+            "std": float(np.std(values)),
+            "minimum": float(np.min(values)),
+            "maximum": float(np.max(values)),
+            "p10": float(np.percentile(values, 10.0)),
+            "p90": float(np.percentile(values, 90.0)),
+        }
+        summary = (
+            f"{values.size:,} {population}, mean {statistics['mean']:.4g}{unit_text}, "
+            f"median {statistics['median']:.4g}{unit_text}, spanning "
+            f"{statistics['minimum']:.4g} to {statistics['maximum']:.4g}{unit_text} in "
+            f"{bins} bins."
+        )
+    else:
+        counts = edges = np.empty(0, dtype=float)
+        statistics = dict.fromkeys(("mean", "median", "std", "minimum", "maximum", "p10", "p90"))
+        statistics["count"] = 0
+        summary = "No KAM estimates are available."
+    return counts, edges, statistics, summary
+
+
 @REGISTRY.operation(
     "ebsd.distribution",
     title="Distribution of a scan quantity",
@@ -220,53 +341,12 @@ def _distribution(request: dict[str, Any]) -> dict[str, Any]:
     threshold = float(request["grain_threshold_deg"])
     bins = int(request["bins"])
 
-    weights: np.ndarray | None = None
-    reference: dict[str, Any] | None = None
+    sample = _distribution_sample(
+        crystal_map, request, quantity=quantity, label=label, threshold=threshold, bins=bins
+    )
+    values, weights, population = sample.values, sample.weights, sample.population
+    reference, kam_inputs = sample.reference, sample.kam_inputs
     kam_data: dict[str, Any] = {}
-    kam_inputs: dict[str, Any] = {}
-
-    if quantity in {"grain_diameter", "grain_area", "grain_aspect_ratio"}:
-        segmentation = crystal_map.segment_grains(max_misorientation_deg=threshold)
-        source = {
-            "grain_diameter": segmentation.grain_equivalent_diameters,
-            "grain_area": segmentation.grain_areas,
-            "grain_aspect_ratio": segmentation.grain_aspect_ratios,
-        }[quantity]()
-        values = np.asarray(list(source.values()), dtype=float)
-        population = "grains"
-    elif quantity == "misorientation_angle":
-        segmentation = crystal_map.segment_grains(max_misorientation_deg=threshold)
-        network = segmentation.boundary_network()
-        values = np.asarray(
-            [segment.misorientation_deg for segment in network.segments], dtype=float
-        )
-        weights = np.asarray([segment.length for segment in network.segments], dtype=float)
-        population = "boundary segments"
-        reference = _random_pair_reference(crystal_map, bins=bins)
-    elif quantity == "kam":
-        values = _workbench_kam(crystal_map, request)
-        kam_inputs = {
-            "kam_threshold_deg": float(request["kam_threshold_deg"]),
-            "kam_order": int(request["kam_order"]),
-        }
-        population = "points"
-    elif quantity == "grod":
-        segmentation = crystal_map.segment_grains(max_misorientation_deg=threshold)
-        values = np.asarray(segmentation.grod_map_deg(), dtype=float).reshape(-1)
-        population = "points"
-    else:
-        channel = _SCALAR_CHANNELS[quantity][0]
-        if channel not in crystal_map.property_names:
-            raise InvalidInputError(
-                f"This scan carries no {label.lower()} channel.",
-                details={"field": "quantity"},
-                hint=(
-                    "The channels a scan has come from its own file. Choose a quantity the "
-                    "scan actually measured, or a computed one such as KAM or GROD."
-                ),
-            )
-        values = np.asarray(crystal_map.get_property(channel), dtype=float).reshape(-1)
-        population = "points"
 
     finite = np.isfinite(values)
     values = values[finite]
@@ -287,30 +367,9 @@ def _distribution(request: dict[str, Any]) -> dict[str, Any]:
         )
 
     unit_text = f" {units}" if units else ""
-    statistics: dict[str, float | None]
-    if values.size:
-        counts, edges = _histogram(values, bins=bins, weights=weights)
-        statistics = {
-            "count": int(values.size),
-            "mean": float(np.average(values, weights=weights)),
-            "median": float(np.median(values)),
-            "std": float(np.std(values)),
-            "minimum": float(np.min(values)),
-            "maximum": float(np.max(values)),
-            "p10": float(np.percentile(values, 10.0)),
-            "p90": float(np.percentile(values, 90.0)),
-        }
-        summary = (
-            f"{values.size:,} {population}, mean {statistics['mean']:.4g}{unit_text}, "
-            f"median {statistics['median']:.4g}{unit_text}, spanning "
-            f"{statistics['minimum']:.4g} to {statistics['maximum']:.4g}{unit_text} in "
-            f"{bins} bins."
-        )
-    else:
-        counts = edges = np.empty(0, dtype=float)
-        statistics = dict.fromkeys(("mean", "median", "std", "minimum", "maximum", "p10", "p90"))
-        statistics["count"] = 0
-        summary = "No KAM estimates are available."
+    counts, edges, statistics, summary = _distribution_statistics(
+        values, bins=bins, weights=weights, population=population, unit_text=unit_text
+    )
     if undefined_count:
         summary += f" KAM is undefined at {undefined_count:,} points without admissible neighbours."
     if reference:

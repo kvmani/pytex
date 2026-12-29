@@ -177,6 +177,63 @@ class SiteSpec:
         )
 
 
+def _payload_sites(sites_payload: Any) -> tuple[SiteSpec, ...] | None:
+    """The atomic sites of a phase payload; ``None`` when it gives none.
+
+    Entries that are not objects are skipped.
+    """
+
+    if sites_payload is None:
+        return None
+    if not isinstance(sites_payload, Sequence) or isinstance(sites_payload, str):
+        raise InvalidInputError("Atomic sites must be a list.", field="phase.sites")
+    return tuple(
+        SiteSpec.from_json(entry, index=index)
+        for index, entry in enumerate(sites_payload)
+        if isinstance(entry, Mapping)
+    )
+
+
+#: The fields a payload may change on a built-in phase, besides its sites.
+_BUILTIN_OVERRIDES = frozenset(
+    {
+        "name",
+        "a",
+        "b",
+        "c",
+        "alpha",
+        "beta",
+        "gamma",
+        "point_group",
+        "space_group_symbol",
+        "space_group_number",
+        "source",
+    }
+)
+
+
+def _overridden_builtin(
+    base: PhaseSpec, overrides: dict[str, Any], sites: tuple[SiteSpec, ...] | None
+) -> PhaseSpec:
+    """A built-in phase with the payload's known fields (and sites, if given) replaced."""
+
+    known = set(_BUILTIN_OVERRIDES)
+    unexpected = sorted(set(overrides) - known)
+    if unexpected:
+        raise InvalidInputError(
+            f"Unknown phase field(s): {', '.join(unexpected)}.",
+            field="phase",
+            hint=f"Accepted fields: {', '.join(sorted(known | {'sites'}))}.",
+        )
+    changes: dict[str, Any] = {key: overrides[key] for key in overrides}
+    for key in ("a", "b", "c", "alpha", "beta", "gamma"):
+        if key in changes:
+            changes[key] = _require_float(changes[key], field=f"phase.{key}")
+    if sites is not None:
+        changes["sites"] = sites
+    return replace(base, **changes)
+
+
 @dataclass(frozen=True)
 class PhaseSpec:
     """A phase as the user describes it: parameters, symmetry, optional basis.
@@ -519,44 +576,17 @@ class PhaseSpec:
             if not overrides:
                 return base
         overrides.pop("crystal_system", None)
-        sites_payload = overrides.pop("sites", None)
-        sites: tuple[SiteSpec, ...] | None = None
-        if sites_payload is not None:
-            if not isinstance(sites_payload, Sequence) or isinstance(sites_payload, str):
-                raise InvalidInputError("Atomic sites must be a list.", field="phase.sites")
-            sites = tuple(
-                SiteSpec.from_json(entry, index=index)
-                for index, entry in enumerate(sites_payload)
-                if isinstance(entry, Mapping)
-            )
+        sites = _payload_sites(overrides.pop("sites", None))
         if base is not None:
-            known = {
-                "name",
-                "a",
-                "b",
-                "c",
-                "alpha",
-                "beta",
-                "gamma",
-                "point_group",
-                "space_group_symbol",
-                "space_group_number",
-                "source",
-            }
-            unexpected = sorted(set(overrides) - known)
-            if unexpected:
-                raise InvalidInputError(
-                    f"Unknown phase field(s): {', '.join(unexpected)}.",
-                    field="phase",
-                    hint=f"Accepted fields: {', '.join(sorted(known | {'sites'}))}.",
-                )
-            changes: dict[str, Any] = {key: overrides[key] for key in overrides}
-            for key in ("a", "b", "c", "alpha", "beta", "gamma"):
-                if key in changes:
-                    changes[key] = _require_float(changes[key], field=f"phase.{key}")
-            if sites is not None:
-                changes["sites"] = sites
-            return replace(base, **changes)
+            return _overridden_builtin(base, overrides, sites)
+        return cls._from_description(overrides, sites)
+
+    @classmethod
+    def _from_description(
+        cls, overrides: dict[str, Any], sites: tuple[SiteSpec, ...] | None
+    ) -> PhaseSpec:
+        """A phase described in full: six cell parameters and a point group, at the least."""
+
         missing = [
             key
             for key in ("a", "b", "c", "alpha", "beta", "gamma", "point_group")
