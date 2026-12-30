@@ -24,7 +24,7 @@ Baseline (2026-12-29; `python scripts/quality_metrics.py`, coverage at `0415246`
 - 1 property-test file;
 - full suite about 54 minutes.
 
-### Q2.7 phase lattice and symmetry compatibility (2026-12-30, Codex, claimed)
+### Q2.7 phase lattice and symmetry compatibility (2026-12-30, Codex, phase step done)
 
 - Scope this session to `Phase.__post_init__`. Pin the incompatible monoclinic setting
   and mirror first, then check all operations in the supplied basis. Exercise rounded
@@ -33,6 +33,47 @@ Baseline (2026-12-29; `python scripts/quality_metrics.py`, coverage at `0415246`
 - Clean baseline `5e41cb4`: `python scripts/quality_metrics.py` matches Q2.5a.
   `python -m pytest -q -p no:cacheprovider tests/unit/test_quality_ratchets.py` 11 passed.
   `ruff check src tests scripts`, `mypy src` (315 files), `python scripts/check_repo_integrity.py` passed.
+- Claim `214a683`. `python -m pytest -o addopts='' -q tests/unit/test_core_phase_and_or_validation.py`
+  gave 4 failed and 18 passed before the guard. Both c-unique operations on the beta=100
+  degree cell, a JSON setting incompatible with a cubic basis and an edge ratio outside
+  tolerance were accepted. The new guard checks the full point group including mirrors
+  after the existing frame and stamp checks. In the International Tables settings used in
+  `docs/standards/notation_and_conventions.md`, the b-unique choice is `12/m1`.
+- Match the existing `PhaseSpec.to_phase` fractional operator check (maximum distance to
+  an integer 1e-4). It allows rounding, preserves inputs and does not infer measurement
+  error. The workbench separately checks conventional cell parameters. Verified all three
+  monoclinic axes, a threefold cycling cubic axes around a body diagonal and fractional
+  mismatches of 9e-5 versus 1.1e-4. A lower symmetry need not swap unequal axes.
+- Initial downstream probes: 5 failed and 125 passed in the phase, orientation utilities
+  and TEM navigation files. The EBSD performance fixture also failed on its first test
+  with `-x`. Corrected only inputs: gamma=120 degrees for the trigonal and hexagonal
+  settings and b-unique zirconia. No assertions removed.
+- `python -m pytest -o addopts='' -q -ra tests/unit/test_{lattice,point_group_settings,phase_fixtures,json_contracts,app_cif,kinematic_engine,ebsd_adapter_phase_binding,ebsd_multiphase,point_group_families,orix_miller_adapter}.py tests/unit/test_app_server.py::TestApiRoutes::test_a_unique_monoclinic_plane_angle_via_the_workbench`
+  361 passed including conventional and primitive imports, physical FCC spot and HTTP.
+  Synthetic pymatgen cells with a=4, c=6 and b=4.00002 or 4.002, one Si at origin,
+  symprec 0.001 or 0.0001 respectively, resolved as 4/mmm or mmm and kept b through JSON.
+- `python -m pytest -o addopts='' -q -ra tests/unit/test_{documentation_policy,repo_integrity,miller_objects,xrd_powder_families}.py tests/parity/test_mtex_{rotation,ebsd}_parity.py`
+  72 passed. Executed the new core model snippet and compared `render_group(GROUP)`
+  from `core_crystal_geometry` (nine examples) byte-for-byte with the gallery. No
+  changed numerical example outputs, names, fields or modules to regenerate.
+- `python -m pytest -o addopts='' -q -ra tests/unit/test_{core_phase_and_or_validation,orientation_utilities,tem_tilt_navigation,ebsd_performance_equivalence,ebsd_grain_geometry_review,transformation,parent_grain_reconstruction,texture_properties}.py`
+  340 passed. Total 773 passed with no skips across those three targeted runs.
+  `python -m pytest -o addopts='' -q -p no:cacheprovider tests/unit/test_quality_ratchets.py`
+  11 passed. Opening metrics and static checks repeated successfully, no metric changes
+  or baseline changes. `git diff --check` passed. Targeted scope, no full suite, browser,
+  Sphinx, CI or coverage run.
+
+Handoff (Codex, 2026-12-30, claim `214a683` and following `[Q2.7]` fix):
+
+- Phase compatibility step verified. Claim released. Q2.7 remains open for the wider audit.
+  Next claim Q2.7 and characterize direct `SymmetrySpec.__post_init__` in
+  `src/pytex/core/symmetry.py` for empty and inconsistent operator sets. Check custom
+  and specimen symmetry uses before imposing any group-order rules. Start with
+  `python -m pytest tests/unit/test_{symmetry_properties,point_group_settings}.py`.
+- The guard assumes a basis on which the supplied point operations act integrally.
+  It cannot infer missing translations in nonstandard supercells or verify atomic sites.
+  Preserve primitive and rotated settings. Q9.1 unchanged. Q9.2 remains blocked on
+  registered measurements and independent landmarks, including for twin recovery.
 
 ### Q2.5a narrow texture kernels (2026-12-30, Codex, done)
 

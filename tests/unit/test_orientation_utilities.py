@@ -221,7 +221,8 @@ def test_orientation_projection_is_idempotent_across_supported_point_groups(
         if specimen_point_group is None
         else SymmetrySpec.from_point_group(specimen_point_group, reference_frame=specimen)
     )
-    lattice = Lattice(3.6, 3.6, 3.6, 90.0, 90.0, 90.0, crystal_frame=crystal)
+    gamma = 120.0 if point_group in {"3", "32", "6", "622"} else 90.0
+    lattice = Lattice(3.6, 3.6, 3.6, 90.0, 90.0, gamma, crystal_frame=crystal)
     phase = Phase("phase", lattice=lattice, symmetry=crystal_symmetry, crystal_frame=crystal)
     orientation = Orientation.from_euler(
         35.0,

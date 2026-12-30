@@ -15,7 +15,7 @@ from typing import Any
 import numpy as np
 import pytest
 
-from pytex import characterize_orientation_relationship
+from pytex import characterize_orientation_relationship, from_json_contract, to_json_contract
 from pytex.app.phases import builtin_phase
 from pytex.core.frame_catalog import CRYSTAL_FRAME, SPECIMEN_FRAME
 from pytex.core.frames import ReferenceFrame
@@ -100,6 +100,59 @@ def test_a_phase_reports_its_frames_before_its_stamps() -> None:
 def test_a_phase_reports_a_space_group_disagreement_before_an_impossible_stamp() -> None:
     with pytest.raises(ValueError, match=r"must match Phase\.space_group\.number"):
         dataclasses.replace(_nickel(), space_group_number=231, chemical_formula="")
+
+
+@pytest.mark.parametrize("symbol", ["2/m", "m"])
+def test_phase_refuses_wrong_monoclinic_setting(symbol: str) -> None:
+    # A c-axis half-turn sends c to c - 2 c_x e_x. The mirror gives its negative.
+    # Both have a nonintegral a component. The mirror has no nonidentity rotation.
+    lattice = Lattice(5, 6, 7, 90, 100, 90, crystal_frame=CRYSTAL_FRAME)
+    assert 0.48 < -2 * 7 * np.cos(np.deg2rad(100)) / 5 < 0.49
+    with pytest.raises(ValueError, match=r"Phase\.symmetry.*lattice"):
+        _bare_phase(lattice=lattice, symmetry=SymmetrySpec.from_point_group(symbol))
+
+
+@pytest.mark.parametrize(("symbol", "axis"), [("2/m11", 0), ("12/m1", 1), ("2/m", 2)])
+def test_phase_half_turn_preserves_only_the_unique_edge(symbol: str, axis: int) -> None:
+    angles = [90, 90, 90]
+    angles[axis] = 100
+    lattice = Lattice(5, 6, 7, *angles, crystal_frame=CRYSTAL_FRAME)
+    phase = _bare_phase(lattice=lattice, symmetry=SymmetrySpec.from_point_group(symbol))
+    basis = lattice.direct_basis().matrix
+    expected = -basis.copy()
+    expected[:, axis] *= -1
+    assert any(np.allclose(op @ basis, expected) for op in phase.symmetry.operators)
+
+
+def test_phase_threefold_about_cubic_body_diagonal_and_json_setting() -> None:
+    # Right-handed frame with z along [111]. A third turn cycles the cube edges.
+    setting = np.column_stack((
+        np.array([1, -1, 0]) / np.sqrt(2),
+        np.array([1, 1, -2]) / np.sqrt(6),
+        np.ones(3) / np.sqrt(3),
+    ))
+    symmetry = SymmetrySpec.from_point_group("3", setting_rotation=setting)
+    phase = _bare_phase(symmetry=symmetry)
+    payload = to_json_contract(phase)
+    restored = from_json_contract(payload)
+    cycle = np.eye(3)[:, [1, 2, 0]]
+    assert any(np.allclose(op, cycle) for op in restored.symmetry.operators)
+    # A canonical threefold around z cannot preserve this same cubic basis.
+    payload["symmetry"] = to_json_contract(SymmetrySpec.from_point_group("3"))
+    with pytest.raises(ValueError, match=r"Phase\.symmetry.*lattice"):
+        from_json_contract(payload)
+
+
+def test_phase_allows_small_cell_rounding_without_changing_the_measurement() -> None:
+    # A quarter turn maps a onto (a/b) b and b onto -(b/a) a.
+    symmetry = SymmetrySpec.from_point_group("4")
+    rounded = Lattice(4, 4.00036, 6, 90, 90, 90, crystal_frame=CRYSTAL_FRAME)
+    assert _bare_phase(lattice=rounded, symmetry=symmetry).lattice.b == 4.00036
+    outside = dataclasses.replace(rounded, b=4.00044)
+    with pytest.raises(ValueError, match=r"Phase\.symmetry.*lattice"):
+        _bare_phase(lattice=outside, symmetry=symmetry)
+    # A lower-symmetry group need not exchange unequal edges.
+    _bare_phase(lattice=outside, symmetry=SymmetrySpec.from_point_group("222"))
 
 
 # -- the OR characterization ---------------------------------------------------------------

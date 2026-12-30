@@ -713,6 +713,13 @@ class Phase:
     cell, and space group must all agree on the crystal frame and on each
     other, and a mismatch raises rather than propagating.
 
+    Each point operation, including mirrors, must map the direct basis onto
+    integer combinations of its vectors within a fractional tolerance of
+    1e-4 (see :meth:`Lattice.symmetry_mismatch`). This accommodates small
+    rounding errors without adjusting the cell or inferring a setting.
+    For a monoclinic cell with beta non-right use ``12/m1`` for a two-fold
+    and mirror with unique axis b. Bare ``2/m`` has unique axis c.
+
     Attributes
     ----------
     name : str
@@ -754,6 +761,15 @@ class Phase:
         _require_phase_frames(self)
         _settle_space_group_stamps(self)
         _require_phase_stamps(self)
+        # Match the fractional-coordinate tolerance of PhaseSpec.to_phase.
+        # Use the actual setting, including primitive and rotated bases.
+        mismatch = self.lattice.symmetry_mismatch(self.symmetry.point_group_operators)
+        if not np.isfinite(mismatch) or mismatch > 1e-4:
+            raise ValueError(
+                f"Phase.symmetry ({self.symmetry.point_group}) does not preserve the lattice "
+                f"(fractional mismatch {mismatch:.6g}, limit 1e-4). Check the cell parameters "
+                "and point-group setting, for example 12/m1 for b-unique monoclinic 2/m."
+            )
 
     @classmethod
     def from_pymatgen_structure(

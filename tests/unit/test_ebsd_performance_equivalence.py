@@ -46,7 +46,8 @@ def _frames() -> tuple[ReferenceFrame, ReferenceFrame]:
 def _phase(name: str, point_group: str) -> Phase:
     crystal, _ = _frames()
     symmetry = SymmetrySpec.from_point_group(point_group, reference_frame=crystal)
-    lattice = Lattice(3.0, 3.0, 3.0, 90.0, 90.0, 90.0, crystal_frame=crystal)
+    gamma = 120.0 if point_group == "6/mmm" else 90.0
+    lattice = Lattice(3.0, 3.0, 3.0, 90.0, 90.0, gamma, crystal_frame=crystal)
     return Phase(name=name, lattice=lattice, symmetry=symmetry, crystal_frame=crystal)
 
 

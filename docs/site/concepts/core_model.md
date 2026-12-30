@@ -55,6 +55,41 @@ The figure above fixes the repository-wide frame vocabulary.
 
 That separation is deliberate. It prevents later algorithms from inventing private coordinate systems that silently disagree.
 
+## Matching a phase to its lattice
+
+When constructing a `Phase` directly, choose the setting that puts the symmetry
+elements along the physical axes. For example, take a monoclinic cell with
+$\beta=100^\circ$. The half-turn about **b** leaves **b** fixed and reverses
+**a** and **c**. In the International Tables extended setting symbols used by
+PyTex, this is `12/m1`. Bare `2/m` selects **c** in the Python constructor.
+The workbench can infer the unique axis from the angles for a bare symbol.
+
+```python
+import numpy as np
+from pytex import Lattice, Phase, SymmetrySpec
+from pytex.core.frame_catalog import CRYSTAL_FRAME
+
+cell = Lattice(5, 6, 7, 90, 100, 90, crystal_frame=CRYSTAL_FRAME)
+group = SymmetrySpec.from_point_group("12/m1", reference_frame=CRYSTAL_FRAME)
+phase = Phase("monoclinic", cell, group, CRYSTAL_FRAME)
+basis = phase.lattice.direct_basis().matrix
+expected = basis @ np.diag([-1, 1, -1])
+assert any(np.allclose(op @ basis, expected) for op in phase.symmetry.operators)
+```
+
+Construction and JSON loading check every point operation, including mirrors.
+With direct basis $A$ and Cartesian operation $S$, each entry of $A^{-1} S A$
+must be within 0.0001 of an integer. This dimensionless rounding allowance
+matches the workbench's operator check. It does not estimate experimental
+uncertainty or replace the workbench's additional cell-parameter checks.
+PyTex keeps the supplied lengths and angles. If a measured cell fails, verify
+the setting and use a justified symmetry-constrained refinement or a compatible
+lower symmetry. Record that choice separately from the measured parameters.
+
+The check uses the supplied cell, including rotated and primitive bases.
+It tests lattice compatibility only. It cannot establish the symmetry of an
+atomic motif or infer extra translations missing from a supercell description.
+
 ## Practical Consequences For Users
 
 - Construct `ReferenceFrame` objects early and reuse them.

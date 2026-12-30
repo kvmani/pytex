@@ -64,6 +64,11 @@ downstream analyses depend on them.
 
 ### Fixed
 
+- `Phase` construction and JSON loading now raise `ValueError` for point operations
+  incompatible with the supplied lattice. Check older manually constructed phases
+  for setting errors. For example, use `12/m1` for b-unique monoclinic symmetry.
+  Compatible settings and stored cell parameters are preserved.
+
 - Narrow von Mises–Fisher texture kernels now use the analytic random pole level.
   Fixed-grid integration could miss the peak and greatly inflate preferred-orientation
   factors or prevent normalization. Recompute affected pole figures and powder

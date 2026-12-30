@@ -122,7 +122,7 @@ def monoclinic_phase() -> Phase:
     return Phase(
         "zirconia-monoclinic",
         lattice=lattice,
-        symmetry=SymmetrySpec.from_point_group("2/m", reference_frame=frame),
+        symmetry=SymmetrySpec.from_point_group("12/m1", reference_frame=frame),
         crystal_frame=frame,
     )
 
