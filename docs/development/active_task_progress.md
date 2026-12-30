@@ -24,6 +24,20 @@ Baseline (2026-12-29; `python scripts/quality_metrics.py`, coverage at `0415246`
 - 1 property-test file;
 - full suite about 54 minutes.
 
+### Q2.5a narrow texture kernels (2026-12-30, Codex, claimed)
+
+- Handoff audit at `f7eda52`. High severity for narrow kernels. The public
+  `random_pole_density(KernelSpec("von_mises_fisher", 0.01))` gives 3.65e-223.
+  The powder correction divides by that number. At 0.0002 degrees normalization fails.
+- Plan: pin the failure with independent scaled angular quadrature and an aligned cubic
+  powder reflection. Derive the random level from the orientation integral and the fibre
+  peak. Check ordinary and extreme widths, downstream texture and diffraction callers.
+- Starting gates: `python scripts/quality_metrics.py` reproduces the Q3.6 row, maximum 10.
+  `python -m pytest -q -p no:cacheprovider tests/unit/test_quality_ratchets.py` 11 passed.
+  `ruff check src tests scripts`, `mypy src` (315 files), `python scripts/check_repo_integrity.py`
+  passed. Workbench `REGISTRY.manifest()` serialized identically with unsorted JSON keys at
+  `d98123e` and `f7eda52` (66 operations, 108 examples). Focused baseline in progress.
+
 ### Q3.6 the McCabe 10-15 band: no function in `src` above 10 (2026-12-29, Claude; done)
 
 - Owner's instruction (2026-12-29): reduce the 59 functions above McCabe 10, the band the

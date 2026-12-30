@@ -102,6 +102,7 @@ may take any open WP.
 | Q2.3 | Properties: lattice metric and reciprocal duality, Miller and Miller-Bravais transforms, notation round trips | none | Q0 | Codex | open |
 | Q2.4 | Properties: diffraction (Friedel law, origin-shift invariance of intensities, Bragg identities, centring absences) | none | Q0 | Codex | open |
 | Q2.5 | Properties: texture (ODF normalization, pole-figure integrals, kernel and harmonic agreement) | none | Q0 | Claude | done (commit tagged `[Q2.5]`; found the von Mises-Fisher pole-figure defect, fixed; a `Phase` lattice-compatibility gap handed to Q2.7) |
+| Q2.5a | Correct narrow von Mises–Fisher ODF and pole normalization | `texture/_texture_densities.py` | Q2.5 | Codex | claimed Codex 2026-12-30 |
 | Q2.6 | Properties: EBSD (segmentation invariance under relabelling and translation, grain statistics additivity) | none | Q0 | Claude | done (commit tagged `[Q2.6]`; exploration found the half-turn hemisphere defect, fixed in the same commit) |
 | Q2.7 | Sanity-check audit: construction-time validation of every public dataclass (finite values, unit norms, shapes, frames); fuzzing shows that invalid input raises `ValueError` early. Start with `Phase`: it accepts a symmetry that is not a symmetry of its lattice (ledger, Q2.5 entry) | the dataclasses' `__post_init__` | Q0 | Codex | open |
 | Q2.8 | Mutation testing of core rotation and symmetry (mutmut or cosmic-ray), run on request and not in CI; close the surviving mutants with tests | none | Q2.1, Q2.2 | either | open |
