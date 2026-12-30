@@ -24,6 +24,20 @@ Baseline (2026-12-29; `python scripts/quality_metrics.py`, coverage at `0415246`
 - 1 property-test file;
 - full suite about 54 minutes.
 
+### Q2.7 symmetry operator validation and 0.14.0 preparation (2026-12-30, Codex)
+
+- Claim Q2.7 for direct `SymmetrySpec` validation. Characterize custom, specimen,
+  rotated and serialized sets. Reject absent or inconsistent named rotations. Check the
+  two callers that rebuild the dataclass (sample averaging and JSON) for setting loss.
+  Release Q2.7 after this slice. The remaining dataclass audit is separate.
+- Then prepare 0.14.0 on main (latest tag v0.13.0). Freeze and test the candidate
+  locally including the full Python suite, browser, Sphinx, wheel and installed app.
+  No hosted workflow, tagging, release publication or deployment authorized.
+- At `46f2687`, `ruff check src tests scripts`, `mypy src` (315 files),
+  `python scripts/check_repo_integrity.py` passed. `python scripts/quality_metrics.py`
+  matches the prior scoreboard and `python -m pytest -q -p no:cacheprovider tests/unit/test_quality_ratchets.py`
+  passed all 11.
+
 ### Q2.7 phase lattice and symmetry compatibility (2026-12-30, Codex, phase step done)
 
 - Scope this session to `Phase.__post_init__`. Pin the incompatible monoclinic setting
