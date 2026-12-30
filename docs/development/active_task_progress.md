@@ -24,6 +24,16 @@ Baseline (2026-12-29; `python scripts/quality_metrics.py`, coverage at `0415246`
 - 1 property-test file;
 - full suite about 54 minutes.
 
+### Q2.7 phase lattice and symmetry compatibility (2026-12-30, Codex, claimed)
+
+- Scope this session to `Phase.__post_init__`. Pin the incompatible monoclinic setting
+  and mirror first, then check all operations in the supplied basis. Exercise rounded
+  metrics, arbitrary settings, JSON, primitive CIF import and downstream calculations.
+  Leave the remaining dataclass audit open. No centring or measured-data work here.
+- Clean baseline `5e41cb4`: `python scripts/quality_metrics.py` matches Q2.5a.
+  `python -m pytest -q -p no:cacheprovider tests/unit/test_quality_ratchets.py` 11 passed.
+  `ruff check src tests scripts`, `mypy src` (315 files), `python scripts/check_repo_integrity.py` passed.
+
 ### Q2.5a narrow texture kernels (2026-12-30, Codex, done)
 
 - Handoff audit at `f7eda52`. High severity for narrow kernels. The public
