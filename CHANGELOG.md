@@ -77,6 +77,10 @@ the version that produced each result, since older readers may lose settings.
 
 ### Fixed
 
+- Installed wheels now include the workbench browser support script and favicon.
+  The offline distribution check requests these resources and the main application
+  assets so a working documentation site cannot mask a broken workbench install.
+
 - `SymmetrySpec` now rejects empty operators and incomplete, duplicated or
   incorrectly oriented rotation sets for recognized crystallographic groups.
   Use `from_point_group` to generate the full proper subgroup. Pole-figure

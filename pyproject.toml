@@ -148,6 +148,8 @@ version = {attr = "pytex._version.__version__"}
 "pytex.app" = [
   "static/*.html",
   "static/*.css",
+  "static/*.js",
+  "static/*.svg",
   "static/js/*.js",
   "static/js/**/*.js",
   # The bundled math font (STIX Two Math, SIL OFL 1.1) and its licence: equations

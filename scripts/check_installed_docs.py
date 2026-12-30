@@ -25,8 +25,8 @@ What it checks
 2. With ``PYTEX_DOCS_ROOT`` unset, the docs resolve to the bundle inside the
    package, not to any checkout build.
 3. A server started from the installed package answers ``/api/health`` with the
-   installed version, and ``/api/manifest``, the documentation index, a theory
-   page and the vendored MathJax with HTTP 200.
+   installed version, and serves the workbench shell, its scripts, icon and stylesheet,
+   the manifest, documentation index, theory pages and vendored MathJax with HTTP 200.
 4. No served page loads a script, stylesheet or image from the network.
 5. Every public schema path resolves to a readable schema inside the wheel.
 """
@@ -44,6 +44,11 @@ from urllib.request import urlopen
 
 #: Pages fetched through the running server, relative to its root.
 REQUIRED_PATHS = (
+    "/",
+    "/browser_support.js",
+    "/favicon.svg",
+    "/app.css",
+    "/js/main.js",
     "/api/manifest",
     "/docs/",
     "/docs/theory/index.html",

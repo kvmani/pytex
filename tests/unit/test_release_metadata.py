@@ -355,6 +355,19 @@ def test_the_documentation_bundle_is_not_committed() -> None:
     )
 
 
+def test_workbench_shell_assets_are_in_package_data() -> None:
+    from scripts.check_installed_docs import REQUIRED_PATHS
+
+    metadata = tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))
+    globs = metadata["tool"]["setuptools"]["package-data"]["pytex.app"]
+    app = SOURCE_ROOT / "app"
+    shipped = {path for pattern in globs for path in app.glob(pattern)}
+    assets = {"/browser_support.js", "/favicon.svg", "/app.css", "/js/main.js"}
+    missing = {url for url in assets if app / "static" / url.lstrip("/") not in shipped}
+    assert not missing, f"Missing workbench assets in wheel: {sorted(missing)}"
+    assert assets.issubset(REQUIRED_PATHS)
+
+
 def test_the_bundled_math_font_is_shipped_with_its_licence() -> None:
     """Typeset equations depend on the bundled math font; it must be in the wheel.
 

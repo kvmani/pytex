@@ -40,6 +40,26 @@ Baseline (2026-12-29; `python scripts/quality_metrics.py`, coverage at `0415246`
   341 passed. `ruff check src tests scripts`, `mypy src`, `python scripts/check_repo_integrity.py`
   and `git diff --check` passed. Full local acceptance pending on this commit.
 
+- First candidate `f4e52b7` passed full Python and Sphinx. Wheel browser verification
+  then identified missing `/browser_support.js` and `/favicon.svg` despite a passing
+  six-route offline check. Do not distribute that first wheel. Add a packaging regression,
+  ship both assets, check shell routes on the installed wheel and retest Chromium.
+
+- On `f4e52b73fe612e111b1eb11283465473e62dd3ae`:
+  `python -m pytest -o addopts='' -q -ra --durations=20` 10,560 passed, 15 skipped
+  (nine optional abTEM/ASE, six manifest operations needing files, picks or orientation).
+  This includes the quality ratchets and worked examples. Strict Sphinx
+  `python -m sphinx -E -W --keep-going -b html -D nb_execution_timeout=900 -d "$D/doctrees" docs/site "$D/html"`
+  passed. `python scripts/build_docs_bundle.py --clean --output "$D/bundle"` passed,
+  477 files. Both used 37 cached notebook executions. D is an isolated scratch directory.
+  Checkout Chromium 156, one worker and isolated feedback, 78 passed and 7 timed out.
+  Three of seven passed with tracing off, four long journeys still exceeded deadlines.
+- Packaging fix after full Python: `test_workbench_shell_assets_are_in_package_data` failed
+  before adding the two globs, and the expanded installed check reproduced both 404s.
+  `python -m pytest -o addopts='' -q -ra tests/unit/test_{release_metadata,ci_policy,app_server,repo_integrity}.py`
+  437 passed after. Ruff, mypy, integrity passed. No library, frontend or Sphinx source
+  changes after the full suite. Rebuild and verify the replacement wheel before publishing main.
+
 ### Q2.7 symmetry operator validation and 0.14.0 preparation (2026-12-30, Codex)
 
 - Claim Q2.7 for direct `SymmetrySpec` validation. Characterize custom, specimen,
