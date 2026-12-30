@@ -24,7 +24,7 @@ Baseline (2026-12-29; `python scripts/quality_metrics.py`, coverage at `0415246`
 - 1 property-test file;
 - full suite about 54 minutes.
 
-### Deployment candidate 0.14.0 (2026-12-30, Codex, local verification)
+### Deployment candidate 0.14.0 (2026-12-30, Codex, local checks complete with browser retry)
 
 - Owner requested a version bump for deployment. Scientific baseline `b6636bc`.
   Latest published tag v0.13.0. Minor bump for point-group settings, public quaternion
@@ -59,6 +59,24 @@ Baseline (2026-12-29; `python scripts/quality_metrics.py`, coverage at `0415246`
   `python -m pytest -o addopts='' -q -ra tests/unit/test_{release_metadata,ci_policy,app_server,repo_integrity}.py`
   437 passed after. Ruff, mypy, integrity passed. No library, frontend or Sphinx source
   changes after the full suite. Rebuild and verify the replacement wheel before publishing main.
+
+- Replacement wheel built offline from clean `4a089aed602efe9eeabd81195e22ec3c6c729693`
+  with the verified docs bundle. SHA256 of this local pytex-0.14.0-py3-none-any.whl
+  `45c77cd51907a44f2ba5ac7668d696a696164e99f2faf9c9e553228207075a1a`.
+  Offline isolated install outside checkout, no Sphinx. `pip check` and
+  `python scripts/check_installed_docs.py` passed (342 pages, 11 routes including both
+  previously missing assets). Package metadata, CLI, docs and health agree on 0.14.0.
+  Workbench HTTP calc.plane_angles returned 79 degrees for the known unique-a
+  monoclinic case with alpha 101 degrees.
+- Installed Chromium 156 run against the isolated wheel server via PYTEX_BASE_URL,
+  `npm run test:browser -- --config="$D/installed.config.ts" --workers=1 --trace=off --timeout=180000`
+  (scratch config selects system Chromium and repository tests). 84 passed, one
+  five-second startup timeout waiting for tabs at workbench.spec.js:146. Retried
+  `tests/browser/workbench.spec.js:2670` alone unchanged, passed in 14.1 seconds.
+  Every journey passed at least once. Default-timeout stability remains unresolved.
+  No repository timeout or assertion changed. Stopped local server.
+- Next gate for the owner is hosted verification of main before tagging or publication.
+  No deployment performed. Q9.2 remains blocked on registered measured inputs.
 
 ### Q2.7 symmetry operator validation and 0.14.0 preparation (2026-12-30, Codex)
 
