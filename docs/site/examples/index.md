@@ -67,6 +67,7 @@ The complete set of computed-versus-expected values at a glance:
 | `diffraction-cbed-silicon-200-is-extinguished-by-the-diamond-glide` | [2.288e-15, 1.000e+00] | [0.000e+00, 1.000e+00] | &mdash; | ✅ |
 | `diffraction-cbed-the-zone-axis-is-part-of-the-silicon-measurement` | [1, 1, 1, 1, 1, 1] | [1, 1, 1, 1, 1, 1] | &mdash; | ✅ |
 | `texture-gaussian-kernel-normalization-and-halfwidth` | [1.000000, 0.500000] | [1.000000, 0.500000] | &mdash; | ✅ |
+| `texture-narrow-vmf-random-level` | 1.00000000 | 1.00000000 | &mdash; | ✅ |
 | `texture-uniform-odf-pole-density-is-one-mrd` | [1.000013, 1.000248, 0.999713] | [1.000000, 1.000000, 1.000000] | m.r.d. | ✅ |
 | `texture-odf-named-component-fit-recovers-exact-mixture` | [0.700000000, 0.300000000, 0.000000000] | [0.700000000, 0.300000000, 0.000000000] | volume fraction | ✅ |
 | `ipf-cubic-sector-corners-are-primaries` | [1.000000, 0.000000, 0.000000, 0.000000, 1.000000, 0.000000, 0.000000, 0.000000, 1.000000] | [1.000000, 0.000000, 0.000000, 0.000000, 1.000000, 0.000000, 0.000000, 0.000000, 1.000000] | &mdash; | ✅ |

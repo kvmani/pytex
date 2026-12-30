@@ -59,6 +59,15 @@ A diffraction pole figure cannot tell $\mathbf{h}$ from $-\mathbf{h}$
 $\tfrac{1}{2}\left[R_K(\theta) + R_K(\pi - \theta)\right]$, which annihilates every odd-degree term
 and leaves the random level, `random_pole_density`, unchanged.
 
+The random level of the peak-one von Mises–Fisher response is the integral of the
+orientation kernel divided by its fibre average at zero tilt. With
+$x=\sin^2(\omega/2)$ the normalized Haar angle density becomes
+$2\sqrt{x/(1-x)}/\pi$. Integrating $e^{-2\kappa x}$ against this density gives
+${}_1F_1(3/2;2;-2\kappa)$, so the random level is
+${}_1F_1(3/2;2;-2\kappa)/\tilde I_0(\kappa)$.
+A fixed grid can miss a sharp peak entirely. The
+[texture examples](../examples/generated/texture.md) check the small-angle limit independently.
+
 ## Discrete Pole-Figure Inversion
 
 The current inversion path is deliberately explicit. Given measurement directions $\mathbf{s}_m$, an orientation dictionary $\{g_j\}$, a pole family $\mathcal{H}$, and an angular kernel $K$, PyTex builds

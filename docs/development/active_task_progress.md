@@ -24,7 +24,7 @@ Baseline (2026-12-29; `python scripts/quality_metrics.py`, coverage at `0415246`
 - 1 property-test file;
 - full suite about 54 minutes.
 
-### Q2.5a narrow texture kernels (2026-12-30, Codex, claimed)
+### Q2.5a narrow texture kernels (2026-12-30, Codex, done)
 
 - Handoff audit at `f7eda52`. High severity for narrow kernels. The public
   `random_pole_density(KernelSpec("von_mises_fisher", 0.01))` gives 3.65e-223.
@@ -36,7 +36,61 @@ Baseline (2026-12-29; `python scripts/quality_metrics.py`, coverage at `0415246`
   `python -m pytest -q -p no:cacheprovider tests/unit/test_quality_ratchets.py` 11 passed.
   `ruff check src tests scripts`, `mypy src` (315 files), `python scripts/check_repo_integrity.py`
   passed. Workbench `REGISTRY.manifest()` serialized identically with unsorted JSON keys at
-  `d98123e` and `f7eda52` (66 operations, 108 examples). Focused baseline in progress.
+  `d98123e` and `f7eda52` (66 operations, 108 examples). An AST comparison of public top-level
+  function and class names with definitions and re-exports on the new tree found no losses.
+  Neither comparison proves that every callable behaves identically.
+- Independent probes on the handoff: 512 half-turns (normal axes, RNG seed 3001)
+  agree with twice the axis outer product minus identity, with identical canonical signs
+  for opposite quaternions. 361 integer-degree cubic equator directions preserve absolute
+  component multisets under sector reduction and the antipodes pass membership. A line
+  of z rotations 0, 90, 25, 115 degrees at a 5 degree threshold gives two pairs under
+  cubic symmetry and four singletons under identity, as expected.
+- Claim `b9bd014`. Regression command
+  `python -m pytest -o addopts='' -q tests/unit/test_{texture_kernel_breadth,preferred_orientation}.py -k vmf`
+  gave 4 failed, 3 passed before and 7 passed after. Independent angular integrals in
+  units of the halfwidth resolve 0.0002 through 179 degrees. The random level at 0.01
+  degrees is now 1.09867510548e-8. The aligned cubic powder factor was 4.56e221 and
+  now agrees with the Gaussian cap limit of 1.517e7 to 1 ppm.
+- The Q2.5 fibre transform is correct at ordinary widths. Fixed-node integration missed
+  narrow peaks. Use the exact Haar integral over a beta distribution divided by the
+  fibre average at the pole, half-angle identities and a scaled order-zero Bessel function.
+  The public API is unchanged. No new class or import path needs an atlas or snapshot update.
+- `python -m pytest -o addopts='' -q -ra tests/unit/test_{texture_kernel_breadth,preferred_orientation,texture,texture_inversion_validation,xrdml_texture}.py tests/unit/test_texture_properties.py::test_a_pole_figure_is_the_fibre_mean_of_the_density`
+  passed 137. The seven new cases were rerun after moving SciPy imports inside the
+  functions.
+- Baseline started on `f7eda52` before the fix. The single pytest process had already
+  imported the old kernels before source edits. Command
+  `python -m pytest -o addopts='' -q tests/unit/test_{symmetry_properties,texture_properties,ebsd_segmentation_properties,quaternion_hemisphere,json_contracts,app_manifest,refactoring_tools,core_phase_and_or_validation,labotex_reader_edges,scan_files_edges,xrdml_powder_edges}.py`
+  gave 970 passed, 6 skipped. Manifest defaults lack files for `kearns.from_odf`,
+  `kearns.from_pole_figure`, `texture.measured_pole_figures`, picks for `tem.fit_lattice`
+  and `tem.solve_pattern`, and orientation for `tem.kikuchi_overlay`.
+- Final `ruff check src tests scripts worked_examples`, `mypy src` (315 files),
+  `python scripts/check_repo_integrity.py`, `git diff --check` passed.
+  `python -m pytest -o addopts='' -q -p no:cacheprovider tests/unit/test_quality_ratchets.py`
+  11 passed. `python -m pytest -o addopts='' -q -ra tests/unit/test_documentation_policy.py tests/unit/test_repo_integrity.py`
+  41 passed. `python scripts/quality_metrics.py` unchanged from the opening run, including
+  2,720 documented definitions, 4 broad catches and 1,970 lines in the largest module.
+  No ceilings to lower. No coverage measurement, browser, full suite, CI or release in this
+  targeted numerical step.
+- `python scripts/generate_worked_examples.py` regenerated the texture page and index.
+  `python -m pytest -o addopts='' -q -ra tests/unit/test_worked_examples.py` 184 passed.
+
+Handoff (Codex, 2026-12-30, claim `b9bd014` and following `[Q2.5a]` fix):
+
+- Q2.5a complete. No active Codex claim. For sharp von Mises-Fisher textures recompute
+  powder factors and pole figures. Numerical validation does not establish measurement resolution.
+- Next claim Q2.7. In `tests/unit/test_core_phase_and_or_validation.py`, pin the
+  inconsistent direct `Phase` construction from the Q2.5 note before adding a check in
+  `core/lattice.py`. Confirmed a fractional entry of 0.48621 in the transformed two-fold
+  for bare `2/m` on the beta=100 degree example, versus integral entries for `12/m1`.
+  Check tolerance against the workbench's 1e-4 and real distorted-cell import semantics
+  before enforcing a global cutoff. Keep compatible lower symmetries and primitive settings.
+- Q9.1 remains open. Q9.2 needs authorized registered maps and independent landmarks.
+  No new data, measured twin recovery or external parent parity in this step.
+- Performance note for Q7.1: `_qualified_name` in `scripts/quality_metrics.py` reparses
+  the module for every diagnostic. Consider one parse per file per scan, preserving
+  decorated, nested and duplicate names. The final ratchets took 548 s with other tests
+  sharing two CPUs. This is not an isolated benchmark.
 
 ### Q3.6 the McCabe 10-15 band: no function in `src` above 10 (2026-12-29, Claude; done)
 

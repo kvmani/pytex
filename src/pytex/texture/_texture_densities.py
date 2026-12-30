@@ -56,10 +56,23 @@ _RESAMPLING_ESTIMATORS = ("density", "interpolate")
 DEFAULT_RESAMPLING_HALFWIDTH_DEG = 5.0
 
 
-#: Gauss-Legendre nodes used to integrate a kernel over the sphere. The
-#: integrand is smooth in ``cos(omega)``, so this is far more accuracy than any
-#: kernel halfwidth in use requires.
+#: Gauss-Legendre nodes for kernels evaluated through their character series.
 _KERNEL_MEAN_NODES = 512
+
+
+def _vmf_concentration(halfwidth_deg: float) -> float:
+    """Use the half-angle identity to avoid rounding cos(h) to one."""
+    sine = np.sin(np.deg2rad(halfwidth_deg) / 2)
+    return float(np.log(2.0) / (2 * sine**2))
+
+
+def _vmf_mass(kappa: float) -> float:
+    """Haar integral of the peak-one kernel, without subtracting nearly equal Bessels."""
+    from scipy.special import hyp1f1
+
+    # x = sin²(omega/2) has the Beta(3/2, 1/2) law under normalized Haar measure.
+    # Its mean of exp(-2 kappa x) is Kummer's integral.
+    return float(hyp1f1(1.5, 2.0, -2 * kappa))
 
 
 def random_pole_density(kernel: KernelSpec, *, antipodal: bool = False) -> float:
@@ -92,6 +105,9 @@ def random_pole_density(kernel: KernelSpec, *, antipodal: bool = False) -> float
     .. math:: c = \tfrac{1}{2}\int_{-1}^{1} k(\arccos u)\, \mathrm{d}u ,
 
     For de la Vallee Poussin the integral is exactly :math:`1/(1+\kappa)`.
+    For von Mises-Fisher it is the SO(3) integral divided by the fibre
+    average at the pole, :math:`{}_1F_1(3/2;2;-2\kappa)/\tilde I_0(\kappa)`.
+    This resolves peaks narrower than the spacing of the quadrature nodes.
     Other kernels use Gauss-Legendre quadrature in :math:`u = \cos\omega`.
 
     Parameters
@@ -116,6 +132,11 @@ def random_pole_density(kernel: KernelSpec, *, antipodal: bool = False) -> float
 
     if kernel.name == "de_la_vallee_poussin":
         return 1.0 / (1.0 + DeLaValleePoussinKernel(kernel.halfwidth_deg).kappa)
+    if kernel.name == "von_mises_fisher":
+        from scipy.special import i0e
+
+        kappa = _vmf_concentration(kernel.halfwidth_deg)
+        return _vmf_mass(kappa) / float(i0e(kappa))
     nodes, weights = np.polynomial.legendre.leggauss(_KERNEL_MEAN_NODES)
     angles = np.arccos(np.clip(nodes, -1.0, 1.0))
     values = np.asarray(kernel.pole_response(angles), dtype=np.float64)
@@ -454,22 +475,16 @@ class KernelSpec:
         """
 
         angle_array = np.asarray(angles_rad, dtype=np.float64)
-        halfwidth_rad = np.deg2rad(self.halfwidth_deg)
         if self.name == "de_la_vallee_poussin":
             dvp = DeLaValleePoussinKernel(self.halfwidth_deg)
             values = dvp._profile(angle_array)
             if normalized:
                 values = values * dvp.normalization
         elif self.name == "von_mises_fisher":
-            kappa = float(np.log(2.0) / (1.0 - np.cos(halfwidth_rad)))
-            values = np.exp(kappa * (np.cos(angle_array) - 1.0))
+            kappa = _vmf_concentration(self.halfwidth_deg)
+            values = np.exp(-2 * kappa * np.sin(angle_array / 2) ** 2)
             if normalized:
-                # Over SO(3) with the normalized Haar measure the angle density
-                # is (2/pi) sin^2(omega/2), so the integral of
-                # exp(kappa (cos omega - 1)) is exp(-kappa) (I_0 - I_1)(kappa).
-                from scipy.special import ive
-
-                values = values / float(ive(0, kappa) - ive(1, kappa))
+                values = values / _vmf_mass(kappa)
         else:
             kernel = self.as_so3_kernel()
             values = np.asarray(kernel.evaluate(angle_array), dtype=np.float64)
@@ -558,14 +573,13 @@ class KernelSpec:
 
         angle_array = np.asarray(angles_rad, dtype=np.float64)
         if self.name == "von_mises_fisher":
-            from scipy.special import ive
+            from scipy.special import i0e
 
-            kappa = float(np.log(2.0) / (1.0 - np.cos(np.deg2rad(self.halfwidth_deg))))
-            cosines = np.clip(np.cos(angle_array), -1.0, 1.0)
+            kappa = _vmf_concentration(self.halfwidth_deg)
             values = (
-                np.exp(kappa * (cosines - 1.0))
-                * ive(0, kappa * (1.0 + cosines) / 2.0)
-                / float(ive(0, kappa))
+                np.exp(-2 * kappa * np.sin(angle_array / 2) ** 2)
+                * i0e(kappa * np.cos(angle_array / 2) ** 2)
+                / float(i0e(kappa))
             )
             return np.ascontiguousarray(np.asarray(values, dtype=np.float64))
         if self.name not in {"gaussian", "abel_poisson"}:

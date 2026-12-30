@@ -108,6 +108,37 @@ GAUSSIAN_KERNEL_IDENTITIES = WorkedExample(
 )
 
 
+NARROW_RANDOM_LEVEL = WorkedExample(
+    id="texture-narrow-vmf-random-level",
+    title="A narrow von Mises\u2013Fisher pole response has a small, positive random level",
+    domain="texture",
+    scenario=(
+        "Check the scale used to convert a pole response to multiples of random. "
+        "A halfwidth of 0.01 degrees tests numerical resolution. Choose an experimental "
+        "halfwidth from the measurement resolution."
+    ),
+    setup="import numpy as np\nfrom pytex import KernelSpec, random_pole_density",
+    code=(
+        "kernel = KernelSpec('von_mises_fisher', 0.01)\n"
+        "h = np.deg2rad(kernel.halfwidth_deg)\n"
+        "cap_mean = h**2 / (4 * np.log(2))\n"
+        "result = random_pole_density(kernel) / cap_mean"
+    ),
+    expected=1.0,
+    unit="",
+    tolerance=1e-6,
+    reference=(
+        "For small halfwidth h in radians, the pole profile tends to "
+        "exp(-log(2) (theta/h)^2). Integrating with spherical weight theta/2 gives "
+        "h²/(4 log(2)), with relative corrections of order h²."
+    ),
+    citation="Analytic small-angle limit of the fibre integral in Discrete ODF and Pole Figures.",
+    symbols=(_POLE_DENSITY,),
+    see_also=(_TEXTURE_CONCEPT, _API),
+    result_format="{:.8f}",
+)
+
+
 UNIFORM_ODF_POLE_DENSITY = WorkedExample(
     id="texture-uniform-odf-pole-density-is-one-mrd",
     title="A uniform ODF gives a pole figure flat at one m.r.d.",
@@ -221,5 +252,10 @@ GROUP = ExampleGroup(
         "scale on which pole densities are reported, plus an exactly identifiable named-component "
         "mixture, all computed live."
     ),
-    examples=(GAUSSIAN_KERNEL_IDENTITIES, UNIFORM_ODF_POLE_DENSITY, NAMED_COMPONENT_FIT),
+    examples=(
+        GAUSSIAN_KERNEL_IDENTITIES,
+        NARROW_RANDOM_LEVEL,
+        UNIFORM_ODF_POLE_DENSITY,
+        NAMED_COMPONENT_FIT,
+    ),
 )

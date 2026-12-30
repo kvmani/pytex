@@ -67,3 +67,33 @@ def test_kernel_spec_routes_new_kernel_names() -> None:
     assert values[1] == pytest.approx(0.5, abs=1e-6)
     with pytest.raises(ValueError, match="Kernel name must be one of"):
         KernelSpec(name="bogus", halfwidth_deg=10.0)
+
+
+@pytest.mark.parametrize("width", [0.0002, 0.01, 0.1, 1.0, 40.0, 179.0])
+def test_vmf_random_level_from_angular_integrals(width: float) -> None:
+    """Integrate in halfwidths to resolve the peak even for very sharp textures."""
+    from scipy.integrate import quad
+
+    from pytex import random_pole_density
+
+    kernel = KernelSpec("von_mises_fisher", width)
+    h = np.deg2rad(width)
+    stop = min(np.pi / h, 16.0)
+
+    def response(t: float) -> float:
+        return float(2.0 ** -((np.sin(t * h / 2) / np.sin(h / 2)) ** 2))
+
+    # Haar angle density (2/pi) sin²(w/2), versus uniform spin about a fixed pole.
+    # Pull the small powers of h outside the quadrature for relative precision.
+    mass = (2 * h**3 / np.pi) * quad(
+        lambda t: response(t) * (np.sin(t * h / 2) / h) ** 2, 0, stop
+    )[0]
+    peak = (h / np.pi) * quad(response, 0, stop)[0]
+    for antipodal in (False, True):
+        assert random_pole_density(kernel, antipodal=antipodal) == pytest.approx(
+            mass / peak, rel=2e-11, abs=0
+        )
+    np.testing.assert_allclose(
+        kernel.evaluate([0, h], normalized=True) * mass, [1, 0.5], rtol=2e-11
+    )
+    assert kernel.pole_response([0])[0] == pytest.approx(1.0)

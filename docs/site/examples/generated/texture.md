@@ -52,6 +52,45 @@ result = np.array([a0, ratio])
 
 **See also**: {doc}`Orientations and texture <../../concepts/orientation_texture>`, {doc}`Texture API <../../api/index>`
 
+## A narrow von Mises–Fisher pole response has a small, positive random level
+
+Check the scale used to convert a pole response to multiples of random. A halfwidth of 0.01 degrees tests numerical resolution. Choose an experimental halfwidth from the measurement resolution.
+
+**Symbols**
+
+- $P_{\mathbf{h}}(\mathbf{y})$ &mdash; Pole density of plane normal h along specimen direction y, in multiples of a random distribution.
+
+
+:::{dropdown} Setup (imports and object construction)
+
+```python
+import numpy as np
+from pytex import KernelSpec, random_pole_density
+```
+
+:::
+
+**Compute**
+
+```python
+kernel = KernelSpec('von_mises_fisher', 0.01)
+h = np.deg2rad(kernel.halfwidth_deg)
+cap_mean = h**2 / (4 * np.log(2))
+result = random_pole_density(kernel) / cap_mean
+```
+
+**Result**
+
+| Quantity | Computed (live) | Expected (reference) | Unit | Deviation | Tolerance | Status |
+| --- | --- | --- | --- | --- | --- | --- |
+| `texture-narrow-vmf-random-level` | 1.00000000 | 1.00000000 | &mdash; | < 1e-08 | 1e-06 | ✅ pass |
+
+**Why this value**: For small halfwidth h in radians, the pole profile tends to exp(-log(2) (theta/h)^2). Integrating with spherical weight theta/2 gives h²/(4 log(2)), with relative corrections of order h².
+
+**Citation**: Analytic small-angle limit of the fibre integral in Discrete ODF and Pole Figures.
+
+**See also**: {doc}`Orientations and texture <../../concepts/orientation_texture>`, {doc}`Texture API <../../api/index>`
+
 ## A uniform ODF gives a pole figure flat at one m.r.d.
 
 Build an ODF from an equispaced grid over the cubic fundamental region with equal weights - a texture-free aggregate - and evaluate its {111} pole density along three unrelated specimen directions. A discrete ODF's evaluate_pole_density returns a kernel-weighted response, whose peak is one rather than whose integral is one, so converting it to multiples of a random distribution means dividing by random_pole_density: the response a random texture produces. Skipping that division is a scale error of about two orders of magnitude, not a small one.

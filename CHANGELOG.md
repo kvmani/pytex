@@ -64,6 +64,11 @@ downstream analyses depend on them.
 
 ### Fixed
 
+- Narrow von Mises–Fisher texture kernels now use the analytic random pole level.
+  Fixed-grid integration could miss the peak and greatly inflate preferred-orientation
+  factors or prevent normalization. Recompute affected pole figures and powder
+  corrections, especially for halfwidths of 0.1 degrees or less.
+
 - The full API reference again lists every constant and type alias that a split
   module declares. Autodoc documents a module constant only through the `#:`
   comment next to it, and when a module was split behind a facade that comment

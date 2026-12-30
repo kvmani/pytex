@@ -473,3 +473,16 @@ def test_odf_describe_states_the_direction_frame_and_geometry_assumption() -> No
     assert "multiples of a random distribution" in text
     assert "Bragg-Brentano" in text
     assert SPECIMEN_FRAME.name in text
+
+
+def test_narrow_vmf_cubic_fibre_has_finite_predicted_enhancement() -> None:
+    """One of six signed cube poles is on ND. The other five have negligible weight."""
+    phase = _cubic_phase()
+    support = OrientationSet.from_so2_grid("ND", 90, specimen_frame=SPECIMEN_FRAME, phase=phase)
+    kernel = KernelSpec("von_mises_fisher", 0.01)
+    odf = ODF.from_orientations(support, kernel=kernel)
+    plane = MillerPlane.from_hkl([0, 0, 2], phase=phase)
+    factor = ODFPreferredOrientationModel(odf=odf).factors([plane])[0]
+    # Small-angle Gaussian cap: mean = h²/(4 log 2), relative error O(h²).
+    h = np.deg2rad(0.01)
+    assert factor == pytest.approx(4 * np.log(2) / (6 * h**2), rel=1e-6)
