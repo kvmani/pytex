@@ -564,6 +564,26 @@ def _reduce_normalized_vectors_to_sector(
     return normalize_vectors(reduced)
 
 
+def _require_symmetry_operators(spec: SymmetrySpec) -> None:
+    """Validate the declared proper subgroup without reordering the supplied rotations."""
+    if not len(spec.operators):
+        raise ValueError("Symmetry operators must include at least one rotation.")
+    try:
+        proper_group = _normalized_proper_point_group(spec.point_group)
+    except ValueError:
+        # Custom sets and sampled continuous specimen symmetries have no tabulated order.
+        return
+    expected = _operators_for_proper_point_group(proper_group)
+    if spec.setting_rotation is not None:
+        expected = _turned(expected, spec.setting_rotation)
+    if not _same_operator_set(spec.operators, expected, 1e-8):
+        raise ValueError(
+            f"Symmetry operators must match the {len(expected)} proper rotations of "
+            f"{spec.point_group} in the declared setting. Use SymmetrySpec.from_point_group "
+            "to construct the complete set."
+        )
+
+
 @dataclass(frozen=True, slots=True, eq=False)
 class SymmetrySpec:
     """A crystal or specimen symmetry group, as explicit rotation operators.
@@ -587,7 +607,10 @@ class SymmetrySpec:
         Hermann-Mauguin symbol. May name a centrosymmetric or Laue group;
         the operators stored are those of the corresponding proper group.
     operators : np.ndarray
-        ``(order, 3, 3)`` rotation matrices.
+        ``(order, 3, 3)`` rotation matrices. At least one is required. For a
+        recognized crystallographic symbol these must be all the proper
+        rotations in the stated setting, in any order. Use :meth:`from_point_group`
+        to obtain the complete set from a symbol.
     specimen_symmetry : str, optional
         Name of an associated statistical specimen symmetry.
     reference_frame : ReferenceFrame, optional
@@ -653,6 +676,7 @@ class SymmetrySpec:
                 object.__setattr__(self, "setting_rotation", None)
             else:
                 object.__setattr__(self, "setting_rotation", setting)
+        _require_symmetry_operators(self)
 
     @property
     def setting(self) -> np.ndarray:

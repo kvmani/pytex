@@ -42,6 +42,8 @@ References
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import numpy as np
 from scipy.spatial import cKDTree
 
@@ -208,14 +210,7 @@ def impose_sample_symmetry(
         intensities=np.clip(averaged, 0.0, None),
         specimen_frame=pole_figure.specimen_frame,
         antipodal=pole_figure.antipodal,
-        sample_symmetry=SymmetrySpec(
-            name=spec.name,
-            point_group=spec.point_group,
-            operators=spec.operators,
-            specimen_symmetry=spec.specimen_symmetry,
-            reference_frame=pole_figure.specimen_frame,
-            provenance=spec.provenance,
-        ),
+        sample_symmetry=replace(spec, reference_frame=pole_figure.specimen_frame),
         provenance=pole_figure.provenance,
         includes_symmetry_family=pole_figure.includes_symmetry_family,
         sampling=pole_figure.sampling,

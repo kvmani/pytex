@@ -124,3 +124,39 @@ def test_batch_sector_reduction_is_independent_of_the_chunk_size() -> None:
         symmetry_module._SECTOR_REDUCTION_CHUNK = original
 
     assert_allclose(whole, chunked, atol=0.0)
+
+
+@pytest.mark.parametrize(
+    ("symbol", "operators"),
+    [
+        ("custom", np.empty((0, 3, 3))),
+        ("m-3m", [np.eye(3)]),
+        ("2", [np.eye(3), np.eye(3)]),
+        ("2", [np.eye(3), np.diag([-1, 1, -1])]),
+    ],
+)
+def test_direct_symmetry_rejects_inconsistent_rotations(symbol, operators) -> None:
+    with pytest.raises(ValueError, match="operators"):
+        SymmetrySpec("direct", symbol, operators=np.asarray(operators))
+
+
+def test_direct_symmetry_accepts_reordering_and_custom_samples() -> None:
+    from pytex import from_json_contract, to_json_contract
+
+    half_turn = np.diag([-1, -1, 1])
+    operators = np.stack([half_turn, np.eye(3)])
+    for symbol in ("2", "custom"):
+        spec = SymmetrySpec("direct", symbol, operators=operators)
+        assert_allclose(from_json_contract(to_json_contract(spec)).operators, operators)
+    axial = SymmetrySpec.specimen("axial")
+    assert from_json_contract(to_json_contract(axial)) == axial
+
+
+def test_legacy_symmetry_setting_accepts_reordered_rotations() -> None:
+    from pytex import from_json_contract, to_json_contract
+
+    payload = to_json_contract(SymmetrySpec.from_point_group("121"))
+    payload.pop("setting_rotation")
+    payload["operators"].reverse()
+    restored = from_json_contract(payload)
+    assert_allclose(abs(restored.setting[:, 2]), [0, 1, 0], atol=1e-12)

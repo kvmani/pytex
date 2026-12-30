@@ -22,6 +22,21 @@ People often say “reduce by symmetry” as if there were only one mathematical
 
 These are related, but they do not live in the same geometric space and they are not reduced by the same rule.
 
+## Constructing a consistent symmetry
+
+Use `SymmetrySpec.from_point_group("m-3m")` to generate all 24 proper cubic
+rotations. The identity alone would leave every orientation unreduced.
+Direct construction with an explicit array checks that the rotations match the
+declared crystallographic group and setting in any order. For a rotated group,
+supply its `setting_rotation` together with the rotated operators. Prefer
+`from_point_group_operations` when the full set of measured symmetry operations
+is available and the setting needs to be inferred.
+
+Every set must contain at least one rotation. Custom labels and sampled
+continuous specimen symmetries have no prescribed crystallographic order.
+Callers supplying a custom set remain responsible for its group properties.
+Averaging a pole figure preserves the setting of the supplied specimen symmetry.
+
 ## The Basic Objects
 
 Let

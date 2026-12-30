@@ -64,6 +64,12 @@ downstream analyses depend on them.
 
 ### Fixed
 
+- `SymmetrySpec` now rejects empty operators and incomplete, duplicated or
+  incorrectly oriented rotation sets for recognized crystallographic groups.
+  Use `from_point_group` to generate the full proper subgroup. Pole-figure
+  averaging preserves the specimen setting, and legacy JSON restores named
+  settings even when the same rotations appear in a different order.
+
 - `Phase` construction and JSON loading now raise `ValueError` for point operations
   incompatible with the supplied lattice. Check older manually constructed phases
   for setting errors. For example, use `12/m1` for b-unique monoclinic symmetry.

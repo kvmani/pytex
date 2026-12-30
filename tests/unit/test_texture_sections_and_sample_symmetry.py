@@ -334,3 +334,13 @@ class TestHexagonalComponentsAndVolumeFractions:
         first = odf_component_volume_fractions(odf, [HCP_BASAL], sample_count=200, seed=4)
         second = odf_component_volume_fractions(odf, [HCP_BASAL], sample_count=200, seed=4)
         assert first == second
+
+
+def test_sample_average_retains_the_rotated_twofold_setting() -> None:
+    figure = _raster_figure(lambda d: 2.0 + d[:, 0])
+    # Half-turn about y becomes a reflection across xz on the antipodal upper hemisphere.
+    spec = SymmetrySpec.from_point_group("121")
+    result = impose_sample_symmetry(figure, spec)
+    assert result.sample_symmetry.reference_frame == SPECIMEN
+    np.testing.assert_allclose(abs(result.sample_symmetry.setting[:, 2]), [0, 1, 0], atol=1e-12)
+    np.testing.assert_allclose(result.intensities, figure.intensities, atol=1e-12)

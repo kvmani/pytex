@@ -104,7 +104,7 @@ may take any open WP.
 | Q2.5 | Properties: texture (ODF normalization, pole-figure integrals, kernel and harmonic agreement) | none | Q0 | Claude | done (commit tagged `[Q2.5]`; found the von Mises-Fisher pole-figure defect, fixed; a `Phase` lattice-compatibility gap handed to Q2.7) |
 | Q2.5a | Correct narrow von Mises–Fisher ODF and pole normalization | `texture/_texture_densities.py` | Q2.5 | Codex | done (fix tagged `[Q2.5a]`) |
 | Q2.6 | Properties: EBSD (segmentation invariance under relabelling and translation, grain statistics additivity) | none | Q0 | Claude | done (commit tagged `[Q2.6]`; exploration found the half-turn hemisphere defect, fixed in the same commit) |
-| Q2.7 | Sanity-check audit: construction-time validation of every public dataclass (finite values, unit norms, shapes, frames); fuzzing shows that invalid input raises `ValueError` early. `Phase` lattice compatibility done (Q2.7 ledger), remaining dataclasses open | the dataclasses' `__post_init__` | Q0 | Codex | claimed Codex 2026-12-30 |
+| Q2.7 | Sanity-check audit: construction-time validation of every public dataclass (finite values, unit norms, shapes, frames); fuzzing shows that invalid input raises `ValueError` early. `Phase` lattice and `SymmetrySpec` rotation checks done (Q2.7 ledger), remaining dataclasses open | the dataclasses' `__post_init__` | Q0 | Codex | open |
 | Q2.8 | Mutation testing of core rotation and symmetry (mutmut or cosmic-ray), run on request and not in CI; close the surviving mutants with tests | none | Q2.1, Q2.2 | either | open |
 | Q3.1 | Complexity: `CrystalMap.__post_init__` (46), `result_to_html` (37) | `ebsd/models.py`, `app/export.py` | Q0 | Claude | done (commit tagged `[Q3.1]`) |
 | Q3.2 | Complexity: `diffraction` (12 functions above 15) | `src/pytex/diffraction/*` | Q0 | Codex | done (Claude, 2026-12-29, owner reassigned; highest of the 12 now 7) |
@@ -177,6 +177,7 @@ Update after each finished WP with the script's output.
 | 2026-12-29 | Q3.6 (10–15 band) | 0 | 0 | 0 | 100.0% | 22 | 5 | (refactor; 346,321 recorded calls identical; highest complexity 15 to 10) |
 | 2026-12-30 | Q2.5a | 0 | 0 | 0 | 100.0% | 22 | 5 | (narrow-kernel normalization, 137 focused tests passed, coverage unmeasured) |
 | 2026-12-30 | Q2.7 (Phase) | 0 | 0 | 0 | 100.0% | 22 | 5 | (773 targeted passes, coverage unmeasured) |
+| 2026-12-30 | Q2.7 (SymmetrySpec) | 0 | 0 | 0 | 100.0% | 22 | 5 | (261 focused passes, coverage unmeasured) |
 
 ## Owner decisions and actions
 

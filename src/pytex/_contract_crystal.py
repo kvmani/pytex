@@ -40,6 +40,7 @@ from pytex.core import (
     UnitCell,
     ZoneAxis,
 )
+from pytex.core.symmetry import _same_operator_set
 
 
 def _serialize_symmetry(symmetry: SymmetrySpec) -> dict[str, Any]:
@@ -74,8 +75,7 @@ def _deserialize_symmetry(payload: dict[str, Any]) -> SymmetrySpec:
         else:
             if (
                 named.setting_rotation is not None
-                and operators.shape == named.operators.shape
-                and np.allclose(operators, named.operators, rtol=0.0, atol=1e-8)
+                and _same_operator_set(operators, named.operators, 1e-8)
             ):
                 setting = named.setting_rotation
     return SymmetrySpec(

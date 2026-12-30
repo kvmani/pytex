@@ -38,6 +38,21 @@ Baseline (2026-12-29; `python scripts/quality_metrics.py`, coverage at `0415246`
   matches the prior scoreboard and `python -m pytest -q -p no:cacheprovider tests/unit/test_quality_ratchets.py`
   passed all 11.
 
+Handoff (Codex, 2026-12-30, claim `0e30be3` and following `[Q2.7]` fix):
+
+- `SymmetrySpec` step done, claim released. Named groups require complete proper
+  rotations in their stated setting, with arbitrary ordering. Empty sets are invalid.
+  Custom sets and sampled axial specimen symmetry have no tabulated order imposed.
+  Checking closure of arbitrary custom sets is outside this step. Two necessary caller
+  fixes preserve settings when applying sample symmetry and reading reordered legacy JSON.
+- `python -m pytest -o addopts='' -q tests/unit/test_{symmetry,texture_sections_and_sample_symmetry}.py -k 'direct_symmetry or legacy_symmetry or sample_average_retains'`
+  gave 6 failures and one pass before the fix. The y half-turn was recorded along z.
+  `python -m pytest -o addopts='' -q -ra tests/unit/test_{symmetry,texture_sections_and_sample_symmetry,symmetry_properties,point_group_settings,json_contracts,core_phase_and_or_validation,point_group_families}.py`
+  261 passed after. Opening gates repeated, 11 ratchets passed, metrics unchanged.
+- Q2.7 remains open for other dataclasses. Next scientific step after release preparation:
+  characterize invalid shapes and finite values in `ODFSectionData` before changing any
+  validation. No new public names, class moves or output changes in existing examples.
+
 ### Q2.7 phase lattice and symmetry compatibility (2026-12-30, Codex, phase step done)
 
 - Scope this session to `Phase.__post_init__`. Pin the incompatible monoclinic setting
