@@ -24,6 +24,22 @@ Baseline (2026-12-29; `python scripts/quality_metrics.py`, coverage at `0415246`
 - 1 property-test file;
 - full suite about 54 minutes.
 
+### Deployment candidate 0.14.0 (2026-12-30, Codex, local verification)
+
+- Owner requested a version bump for deployment. Scientific baseline `b6636bc`.
+  Latest published tag v0.13.0. Minor bump for point-group settings, public quaternion
+  operations and optional disorientation behavior. Keep the dynamic package metadata
+  and Sphinx version derived from the literal. Update CITATION and the changelog.
+- Freeze the candidate after metadata and static checks. Verify the full Python and
+  Chromium suites, strict Sphinx, clean wheel, installed documentation and workbench
+  health locally on that tree, then record exact results. No hosted job, tag, publication
+  or deployment. Measured parent validation is still open.
+
+- Candidate gates: editable package metadata, imported version and release-note extraction
+  match 0.14.0. `python -m pytest -o addopts='' -q -ra tests/unit/test_release_metadata.py tests/unit/test_app_server.py::TestApiRoutes::test_health_reports_the_version`
+  341 passed. `ruff check src tests scripts`, `mypy src`, `python scripts/check_repo_integrity.py`
+  and `git diff --check` passed. Full local acceptance pending on this commit.
+
 ### Q2.7 symmetry operator validation and 0.14.0 preparation (2026-12-30, Codex)
 
 - Claim Q2.7 for direct `SymmetrySpec` validation. Characterize custom, specimen,

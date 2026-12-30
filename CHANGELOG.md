@@ -11,6 +11,19 @@ downstream analyses depend on them.
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-30
+
+This minor version adds explicit point-group settings, public quaternion operations
+and grain-exchange reduction. Review older phase definitions before reuse. Choose
+the setting that matches the cell, then recompute affected symmetry families,
+pole densities and powder corrections from the original inputs. The fixes below
+describe which scientific results can change. Measured parent reconstruction
+and agreement with an independent MTEX parent map remain unverified.
+
+For an application rollback, reinstall the previous 0.13.0 distribution in a
+separate environment and use its original inputs. Keep the original files and
+the version that produced each result, since older readers may lose settings.
+
 ### Added
 
 - Best-in-class quality program for contributors and agents
