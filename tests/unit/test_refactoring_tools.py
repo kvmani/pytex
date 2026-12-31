@@ -72,8 +72,8 @@ class Batch:
 def toy_package(tmp_path: Path) -> Iterator[Path]:
     package = tmp_path / "toypkg"
     package.mkdir()
-    (package / "__init__.py").write_text('"""Toy package."""\n')
-    (package / "big.py").write_text(TOY_MODULE)
+    (package / "__init__.py").write_text('"""Toy package."""\n', encoding="utf-8")
+    (package / "big.py").write_text(TOY_MODULE, encoding="utf-8")
     sys.path.insert(0, str(tmp_path))
     yield tmp_path
     sys.path.remove(str(tmp_path))
@@ -82,13 +82,16 @@ def toy_package(tmp_path: Path) -> Iterator[Path]:
 
 
 def _run(module: str, *arguments: str, cwd: Path) -> str:
-    environment = {**os.environ, "PYTHONPATH": str(REPO_ROOT)}
+    # The child writes and the parent reads UTF-8 whatever the locale: on
+    # Windows both would otherwise default to the ANSI code page.
+    environment = {**os.environ, "PYTHONPATH": str(REPO_ROOT), "PYTHONIOENCODING": "utf-8"}
     completed = subprocess.run(
         [sys.executable, "-m", module, *arguments],
         cwd=cwd,
         env=environment,
         capture_output=True,
         text=True,
+        encoding="utf-8",
         check=True,
     )
     return completed.stdout
@@ -109,13 +112,13 @@ def test_a_split_keeps_the_import_path_and_breaks_the_run_time_cycle(toy_package
         },
         "facade_doc_note": "The implementation lives in private parts.",
     }
-    (toy_package / "spec.json").write_text(json.dumps(spec))
+    (toy_package / "spec.json").write_text(json.dumps(spec), encoding="utf-8")
     output = _run("scripts.refactoring.split_module", "spec.json", cwd=toy_package)
 
     assert "local import in as_batch" in output
-    facade = (toy_package / "toypkg" / "big.py").read_text()
+    facade = (toy_package / "toypkg" / "big.py").read_text(encoding="utf-8")
     assert '__all__ = [\n    "Batch",\n    "Item",\n]' in facade
-    items = (toy_package / "toypkg" / "_items.py").read_text()
+    items = (toy_package / "toypkg" / "_items.py").read_text(encoding="utf-8")
     assert "#: Scale applied by every value." in items
     assert "if TYPE_CHECKING:" in items
 
@@ -164,8 +167,10 @@ def test_a_split_service_still_registers_in_order_and_keeps_shared_names(
     toy_package: Path,
 ) -> None:
     package = toy_package / "toypkg"
-    (package / "registry.py").write_text('"""Registry."""\n\nREGISTERED: list[str] = []\n')
-    (package / "service.py").write_text(TOY_SERVICE)
+    (package / "registry.py").write_text(
+        '"""Registry."""\n\nREGISTERED: list[str] = []\n', encoding="utf-8"
+    )
+    (package / "service.py").write_text(TOY_SERVICE, encoding="utf-8")
     second = _line_of(TOY_SERVICE, "def _second_handler")
     spec = {
         "source": "toypkg/service.py",
@@ -178,22 +183,23 @@ def test_a_split_service_still_registers_in_order_and_keeps_shared_names(
         "facade_private": ["_LABEL", "_register"],
         "import_parts": True,
     }
-    (toy_package / "spec.json").write_text(json.dumps(spec))
+    (toy_package / "spec.json").write_text(json.dumps(spec), encoding="utf-8")
     _run("scripts.refactoring.split_module", "spec.json", cwd=toy_package)
 
-    facade = (package / "service.py").read_text()
+    facade = (package / "service.py").read_text(encoding="utf-8")
     assert "__all__: tuple[str, ...] = ()" in facade  # kept as declared, LIMIT left out
     assert "from toypkg._service_first import _LABEL as _LABEL\n" in facade
     assert "from toypkg._service_first import _register as _register\n" in facade
     assert "_service_second as _service_second" in facade
     for part in ("_service_first", "_service_second"):
-        assert "__all__" not in (package / f"{part}.py").read_text()
+        assert "__all__" not in (package / f"{part}.py").read_text(encoding="utf-8")
     assert "# ruff: noqa: RUF001" not in facade
-    assert "# ruff: noqa" not in (package / "_service_first.py").read_text()
-    assert (package / "_service_second.py").read_text().startswith("# ruff: noqa: RUF001\n")
+    assert "# ruff: noqa" not in (package / "_service_first.py").read_text(encoding="utf-8")
+    second_part = (package / "_service_second.py").read_text(encoding="utf-8")
+    assert second_part.startswith("# ruff: noqa: RUF001\n")
     assert "from toypkg._service_first import _LABEL, _register" in (
         package / "_service_second.py"
-    ).read_text()
+    ).read_text(encoding="utf-8")
 
     service = importlib.import_module("toypkg.service")
     assert importlib.import_module("toypkg.registry").REGISTERED == ["toy.first", "toy.second"]
@@ -213,10 +219,10 @@ def test_extracting_a_family_imports_it_back_one_way(toy_package: Path) -> None:
         cwd=toy_package,
     )
 
-    host = source.read_text()
+    host = source.read_text(encoding="utf-8")
     assert "from toypkg._scaling import _scaled" in host
     assert "_SCALE = 2.0" not in host
-    moved = (toy_package / "toypkg" / "_scaling.py").read_text()
+    moved = (toy_package / "toypkg" / "_scaling.py").read_text(encoding="utf-8")
     assert "#: Scale applied by every value." in moved
     assert importlib.import_module("toypkg.big").Item(2.0).doubled() == 4.0
 
@@ -233,7 +239,7 @@ def test_extracting_refuses_a_family_that_needs_what_stays(toy_package: Path) ->
             cwd=toy_package,
         )
     assert "names that stay: ['_SCALE']" in raised.value.stderr
-    assert source.read_text() == TOY_MODULE
+    assert source.read_text(encoding="utf-8") == TOY_MODULE
 
 
 @dataclass(frozen=True)
@@ -288,8 +294,8 @@ def test_the_canonical_form_can_mask_the_moment_a_result_was_made(
 
 def test_compare_reports_the_tests_whose_calls_differ(tmp_path: Path, capsys) -> None:  # type: ignore[no-untyped-def]
     old, new = tmp_path / "old.txt", tmp_path / "new.txt"
-    old.write_text("#pytex\told\nt1\tm.f\taaa\nt2\tm.f\tbbb\nt3\tm.f\tccc\n")
-    new.write_text("#pytex\tnew\nt1\tm.f\taaa\nt2\tm.f\tBBB\nt4\tm.f\tddd\n")
+    old.write_text("#pytex\told\nt1\tm.f\taaa\nt2\tm.f\tbbb\nt3\tm.f\tccc\n", encoding="utf-8")
+    new.write_text("#pytex\tnew\nt1\tm.f\taaa\nt2\tm.f\tBBB\nt4\tm.f\tddd\n", encoding="utf-8")
 
     assert compare(str(old), str(new)) == 1
     printed = capsys.readouterr().out
@@ -298,8 +304,8 @@ def test_compare_reports_the_tests_whose_calls_differ(tmp_path: Path, capsys) ->
     assert "ONLY NEW t4" in printed
 
     # Recorded with their texts, the first differing call shows where it departs.
-    old.write_text("t1\tm.f\taaa\tdict{'path':'/tmp/a/scan.ang','n':3}\n")
-    new.write_text("t1\tm.f\tbbb\tdict{'path':'/tmp/b/scan.ang','n':3}\n")
+    old.write_text("t1\tm.f\taaa\tdict{'path':'/tmp/a/scan.ang','n':3}\n", encoding="utf-8")
+    new.write_text("t1\tm.f\tbbb\tdict{'path':'/tmp/b/scan.ang','n':3}\n", encoding="utf-8")
     assert compare(str(old), str(new)) == 1
     printed = capsys.readouterr().out
     assert "first differing call: m.f" in printed
@@ -350,7 +356,7 @@ def width(window: Window) -> float:
 def test_the_recorder_wraps_methods_and_records_errors_and_state(
     toy_package: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    (toy_package / "toypkg" / "window.py").write_text(TOY_VALIDATOR)
+    (toy_package / "toypkg" / "window.py").write_text(TOY_VALIDATOR, encoding="utf-8")
     module = importlib.import_module("toypkg.window")
     out = tmp_path / "calls.txt"
     targets = ["Window.__post_init__", "Window.unit", "Window.around", "width"]
@@ -439,7 +445,7 @@ def double(value: float) -> float:
 def test_the_recorder_reaches_a_handler_held_by_an_operation_registry(
     toy_package: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    (toy_package / "toypkg" / "registry.py").write_text(TOY_REGISTRY)
+    (toy_package / "toypkg" / "registry.py").write_text(TOY_REGISTRY, encoding="utf-8")
     module = importlib.import_module("toypkg.registry")
     out = tmp_path / "calls.txt"
     install(["toypkg.registry:double"], str(out))

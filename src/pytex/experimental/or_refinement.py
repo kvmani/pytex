@@ -21,6 +21,7 @@ import numpy as np
 from numpy.typing import ArrayLike
 from scipy.optimize import least_squares
 
+from pytex.core._angles import rotation_angle_from_matrix_rad
 from pytex.core._arrays import grain_adjacency
 from pytex.core._or_fitting import _symmetry_reduced_angle_between_deg
 from pytex.core._orientation_kernels import _batched_fundamental_representatives
@@ -95,6 +96,12 @@ def _symmetry_operator_stacks(
     return np.asarray(parent_ops, dtype=np.float64), np.asarray(child_ops, dtype=np.float64)
 
 
+#: Levenberg-Marquardt stopping tolerance for the rotation update. Far above
+#: machine epsilon, which MINPACK requires; the update then converges well past
+#: ``convergence_tol_deg`` instead of stopping short of it.
+_SOLVER_TOLERANCE = 1e-12
+
+
 def _assign_coset_elements(
     relatives: np.ndarray,
     rotation: np.ndarray,
@@ -130,8 +137,13 @@ def _assign_coset_elements(
         maxima = traces.max(axis=1, keepdims=True)
         preference = np.where(traces >= maxima - 1e-9, order_key[None, :], np.iinfo(np.int64).max)
         best = np.argmin(preference, axis=1)
-        cosines = np.clip((traces[np.arange(best.size), best] - 1.0) * 0.5, -1.0, 1.0)
-        distances[start:stop] = np.degrees(np.arccos(cosines))
+        # The trace only ranks the elements. The reported angle comes from the
+        # skew part of M E^T, because arccos((tr - 1) / 2) reads an exact match
+        # as about 1e-6 deg of platform-dependent BLAS rounding.
+        relative = np.einsum(
+            "eij,ekj->eik", relatives[start:stop], flat[best], optimize=True
+        )
+        distances[start:stop] = np.degrees(rotation_angle_from_matrix_rad(relative))
         assignments[start:stop] = np.stack(np.unravel_index(best, shape), axis=1)
     return assignments, distances
 
@@ -142,7 +154,13 @@ def _chordal_residuals(
     symmetry_parent: np.ndarray,
     collapsed: np.ndarray,
 ) -> np.ndarray:
-    """Per-edge 2 sin(theta/2) residuals of the left-perturbed rotation."""
+    """Chordal residuals of the left-perturbed rotation, nine entries per edge.
+
+    Each edge contributes the entries of ``(A^T M B^T - R S R^T) / sqrt(2)``.
+    For rotations ``||P - Q||_F^2 = 8 sin^2(theta/2)``, so the squared entries
+    of one edge sum to its squared chordal distance ``(2 sin(theta/2))^2`` and
+    the least-squares objective is the sum of squared chordal distances.
+    """
 
     angle = float(np.linalg.norm(x))
     if angle < 1e-16:
@@ -165,13 +183,15 @@ def _chordal_residuals(
         rotation.T,
         optimize=True,
     )
-    cosines = np.clip(
-        (np.einsum("eij,eij->e", collapsed, conjugated, optimize=True) - 1.0) * 0.5,
-        -1.0,
-        1.0,
-    )
-    # 2 sin(theta/2): monotone in the angle and smooth at zero.
-    return np.asarray(np.sqrt(2.0 * np.maximum(0.0, 1.0 - cosines)), dtype=np.float64)
+    # The entries, not the per-edge norm. The former scalar residual
+    # sqrt(2 (1 - cos)) cancelled to about 1e-8 of noise on closely fitting
+    # edges, enough to move the optimum by 1e-6 deg with the stored child
+    # branches and the platform's BLAS. Any per-edge norm, however computed,
+    # is also a cone at an exact fit, so Levenberg-Marquardt stalled 2e-7 deg
+    # short of exact data. The entries are smooth there and carry full
+    # precision, with the same objective and therefore the same optimum.
+    difference = collapsed - conjugated
+    return np.asarray((difference * np.sqrt(0.5)).reshape(-1), dtype=np.float64)
 
 
 def refine_orientation_relationship_from_boundaries(
@@ -192,7 +212,7 @@ def refine_orientation_relationship_from_boundaries(
     misorientations populate the double coset ``G_c (R S_p R^T) G_c`` of the
     operative rotation ``R``; starting from the nominal rotation, the method
     alternates nearest-coset-element assignment with a bounded least-squares
-    rotation update (smooth ``2 sin(theta/2)`` chordal residuals, so exact
+    rotation update (chordal residuals given entrywise, so exact
     data is a regular point) until the assignments are stable.
 
     Inputs: child grain-mean orientations (phase must match the nominal's
@@ -261,6 +281,11 @@ def refine_orientation_relationship_from_boundaries(
             np.zeros(3),
             args=(estimate, symmetry_parent, collapsed),
             method="lm",
+            # SciPy's default 1e-8 tolerances stopped up to 3e-6 deg short of
+            # the optimum on noisy maps, above convergence_tol_deg itself.
+            xtol=_SOLVER_TOLERANCE,
+            ftol=_SOLVER_TOLERANCE,
+            gtol=_SOLVER_TOLERANCE,
         )
         step_angle_deg = float(np.degrees(np.linalg.norm(solution.x)))
         angle = float(np.linalg.norm(solution.x))

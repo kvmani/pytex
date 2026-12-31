@@ -20,10 +20,12 @@ def test_refinement_recovers_gt_rotation_from_ks_nominal() -> None:
     )
     report = refine_orientation_relationship_from_boundaries(children, edges, nominal)
     assert report.converged
-    # Exact GT boundaries: the refined rotation reproduces them exactly (to
-    # the ~1e-6 deg matrix<->quaternion round-trip noise floor).
-    assert report.refined_mean_distance_deg == pytest.approx(0.0, abs=1e-5)
-    assert float(np.max(report.edge_distances_deg)) == pytest.approx(0.0, abs=1e-5)
+    # Exact GT boundaries: the refined rotation reproduces them exactly. The
+    # distances come from the skew part of the residual rotation, not arccos of
+    # its trace (a ~1e-6 deg floor), and the entrywise residual is smooth at an
+    # exact fit, so they read about 1e-13 deg on every platform.
+    assert report.refined_mean_distance_deg == pytest.approx(0.0, abs=1e-9)
+    assert float(np.max(report.edge_distances_deg)) == pytest.approx(0.0, abs=1e-9)
     # The refined rotation IS the GT rotation (symmetry-reduced), recovered
     # from boundaries alone starting 2.4 deg away at KS.
     true_gt = OrientationRelationship.from_greninger_troiano_correspondence(
@@ -35,7 +37,7 @@ def test_refinement_recovers_gt_rotation_from_ks_nominal() -> None:
         child_operators=child_phase.symmetry.operators,
         parent_operators=parent_phase.symmetry.operators,
     )
-    assert distance_to_truth == pytest.approx(0.0, abs=1e-5)
+    assert distance_to_truth == pytest.approx(0.0, abs=1e-9)
     # The reported update matches the documented KS-GT separation.
     assert report.rotation_update_deg == pytest.approx(2.404, abs=0.01)
     assert report.initial_mean_distance_deg > 1.0
@@ -105,6 +107,12 @@ def test_refinement_does_not_depend_on_the_stored_child_branch(seed: int) -> Non
     decompositions the assignment picked, and that followed the stored
     branches: on a measured martensite map one re-branching converged 0.8
     degrees away. Boundaries are now canonicalized under child symmetry first.
+
+    Canonicalizing gives the same representative only to rounding, so the
+    refinement must also not amplify rounding: with arccos distances, a
+    cancelling residual and SciPy's default stopping tolerances, re-branching
+    moved the mean distance by 1.7e-6 deg on Ubuntu Python 3.13 and Windows CI.
+    It now agrees to about 1e-10 deg, and the bounds below hold it there.
     """
 
     from pytex.core import OrientationSet
@@ -138,7 +146,7 @@ def test_refinement_does_not_depend_on_the_stored_child_branch(seed: int) -> Non
             child_operators=operators,
             parent_operators=parent_phase.symmetry.operators,
         )
-        assert shift < 1e-4
+        assert shift < 1e-7
         assert report.refined_mean_distance_deg == pytest.approx(
-            reference.refined_mean_distance_deg, abs=1e-6
+            reference.refined_mean_distance_deg, abs=1e-8
         )

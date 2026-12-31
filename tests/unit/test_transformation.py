@@ -1954,9 +1954,10 @@ def test_boundary_fingerprint_contains_the_identity_and_is_symmetry_closed() -> 
             np.einsum("kij,jl->kil", fingerprint, operator),
         ):
             distances = boundary_fingerprint_distances_deg(transformed, fingerprint)
-            # 1e-5 deg, not 0: arccos near zero and the quaternion/matrix round
-            # trip both floor at ~1e-6 deg (see the index-correspondence notes).
-            assert float(distances.max()) < 1e-5
+            # Not exactly 0, but no arccos floor either: the angle comes from
+            # the skew part, so closure holds to about 3e-13 deg; arccos of the
+            # trace read up to 1.7e-6 deg here, depending on the platform BLAS.
+            assert float(distances.max()) < 1e-9
 
 
 def test_boundary_fingerprint_is_exact_on_same_parent_boundaries() -> None:
@@ -1964,8 +1965,8 @@ def test_boundary_fingerprint_is_exact_on_same_parent_boundaries() -> None:
 
     This is the defining property: the admissible set is exactly the
     ``V_i V_j^T`` family, so a boundary built from any two variants of a
-    common parent has zero distance to it, up to the quaternion/matrix
-    round-trip floor.
+    common parent has zero distance to it, up to the matrix round-trip floor
+    of about 2e-13 deg (arccos of the trace floored at 1.2e-6 deg instead).
     """
 
     from pytex.core import (
@@ -2002,7 +2003,7 @@ def test_boundary_fingerprint_is_exact_on_same_parent_boundaries() -> None:
         relative, intervariant_boundary_fingerprint(relationship)
     )
     assert distances.shape == (left.size,)
-    assert float(distances.max()) < 1e-5
+    assert float(distances.max()) < 1e-9
 
 
 def test_boundary_fingerprint_rejects_unrelated_boundaries_far_better_than_angles() -> None:

@@ -24,6 +24,61 @@ Baseline (2026-12-29; `python scripts/quality_metrics.py`, coverage at `0415246`
 - 1 property-test file;
 - full suite about 54 minutes.
 
+### 0.14.0 release: hosted CI and cross-platform numerical fixes (2026-12-30/31, Claude; in progress)
+
+- Owner (2026-12-30): take over from Codex, address its review comments, cut the release.
+  Plan: review Codex's commits since `f7eda52`, reproduce its open browser timeouts, run
+  the full suite locally, run hosted CI on `main` (required before tagging), then dispatch
+  `release.yml` with `version=0.14.0` on the commit CI tested.
+- Codex's commits (`b9bd014`..`ec222fe`: Q2.5a narrow vMF kernels, Q2.7 phase/lattice and
+  symmetry-operator guards, 0.14.0 metadata, wheel shell assets) reviewed: no defects. The
+  vMF pole response re-derived as the Beta(3/2, 1/2) law of sin^2(omega/2) under Haar
+  measure and matches.
+- Local evidence on `ec222fe`: full suite in four file shards, 10,555 passed, 20 skipped
+  (abTEM/ASE optional, six manifest operations needing user input, six docs routes needing
+  a built tree), no failures or warnings. Chromium with CI settings (`CI=1`, one worker,
+  default deadlines, scratch config pointing at the preinstalled browser): 85 passed in
+  10.8 min, no retries. Codex's default-deadline timeouts did not reproduce; nothing changed.
+- Hosted CI run 52816160389 on `ec222fe`: queued 18:45-23:24 UTC behind GitHub's incident
+  "Run start delays for Actions runners". browser, base ubuntu 3.11 and 3.12 passed;
+  ubuntu 3.13 and windows 3.11 failed (coverage 91.28%, ruff, mypy, integrity passed):
+  - `test_refinement_does_not_depend_on_the_stored_child_branch[2]` (both): re-branching
+    moved `refined_mean_distance_deg` by 1.7e-6 deg against a 1e-6 bound;
+  - `test_generated_group_pages_are_current` (both): the `transformation` page printed
+    the fingerprint example's error as 1.71e-06 (committed) vs 1.21e-06 (computed);
+  - `test_a_split_service_still_registers_in_order_and_keeps_shared_names` (windows):
+    `write_text` of a Greek alpha under cp1252.
+- Root cause of the first two: arccos((tr - 1) / 2) near zero. 1.207e-6 and 1.707e-6 deg
+  are exactly arccos(1 - 2 ulp) and arccos(1 - 4 ulp); the trace comes from a GEMM, so the
+  platform BLAS picked the digits. `pytex.core._angles` already existed for this defect but
+  `boundary_fingerprint_distances_deg` and the refinement's `_assign_coset_elements` never
+  adopted it. The refinement residual sqrt(2 (1 - cos)) cancelled the same way, and SciPy's
+  default 1e-8 tolerances stopped up to 3e-6 deg short of the optimum on noisy data.
+  Reproduced locally: 40 re-branchings of seed 2 moved the mean by 1.77e-6 deg.
+- Fixes: GEMM picks the nearest element, the angle comes from the skew part of M F^T
+  (`rotation_angle_from_matrix_rad`); refinement distances likewise; the residual is the
+  nine entries of (A^T M B^T - R S R^T)/sqrt(2) per edge (same objective, smooth at an
+  exact fit, where any per-edge norm is a cone that stalled LM 2e-7 deg short); explicit
+  LM tolerance 1e-12. Refactoring tools and their tests read/write UTF-8.
+- Measured after: re-branching spread over 40 trials x 3 seeds at most 2.5e-10 deg in the
+  mean and 1.8e-9 deg in rotation; exact GT data refines to the truth within 8.5e-14 deg
+  (was 1.7e-7, before the fix 2.1e-6); fingerprint closure 2.8e-13 deg (was 1.7e-6).
+  Tests tightened to match, each failing on the old source (6 of 8 failed, all pass now):
+  refinement exact-data bounds 1e-5 -> 1e-9, re-branching 1e-4/1e-6 -> 1e-7/1e-8,
+  fingerprint closure and same-parent 1e-5 -> 1e-9. The worked example's tolerance went
+  1e-5 -> 1e-9 with its reference text corrected; the page now reads `< 1e-11`.
+- Evidence: 19 targeted files (`test_or_*`, `test_transformation`, `test_parent_grain_*`,
+  `test_app_variant*`, `test_experimental_phase_transformation`, `test_benchmark_lane`,
+  `test_foundation_feature_priorities`, `test_reconstruction_robustness_study`,
+  `test_refactoring_tools`, `test_worked_examples`, documentation policy, integrity, quality
+  ratchets) 632 passed, none skipped. `test_release_metadata` and `test_ci_policy` 350
+  passed. `ruff check .`, `mypy src`, integrity and `git diff --check` passed. With
+  `PYTHONWARNDEFAULTENCODING=1` the refactoring tests raise no default-encoding warning
+  from repository code (38 before); the one left is matplotlib's. Windows itself is not
+  available here, so the hosted windows lane is the confirming run.
+- Next: rerun hosted CI on this commit; if green, dispatch `release.yml` with
+  `version=0.14.0` and verify tag and Release.
+
 ### Deployment candidate 0.14.0 (2026-12-30, Codex, local checks complete with browser retry)
 
 - Owner requested a version bump for deployment. Scientific baseline `b6636bc`.

@@ -45,7 +45,7 @@ def main() -> None:
     new_name, doc, names = sys.argv[2], sys.argv[3], set(sys.argv[4].split(","))
     module = module_name(source)
     package = module.rpartition(".")[0]
-    src = source.read_text()
+    src = source.read_text(encoding="utf-8")
     lines = src.splitlines(keepends=True)
     tree = ast.parse(src)
     h_end = header_end(tree)
@@ -111,7 +111,8 @@ def main() -> None:
         )
     new_path = source.with_name(f"{new_name}.py")
     new_path.write_text(
-        f'"""{doc.strip()}\n"""\n\n{header}\n{typing_block}\n\n' + "\n\n\n".join(moved_text) + "\n"
+        f'"""{doc.strip()}\n"""\n\n{header}\n{typing_block}\n\n' + "\n\n\n".join(moved_text) + "\n",
+        encoding="utf-8",
     )
 
     last_plain_import = max(
@@ -124,7 +125,7 @@ def main() -> None:
         + "".join(lines[last_plain_import:h_end])
     )
     body = "".join(kept_text).rstrip("\n") + "\n" + trailing.lstrip("\n")
-    source.write_text(head + body if body.strip() else head)
+    source.write_text(head + body if body.strip() else head, encoding="utf-8")
     subprocess.run(
         ["ruff", "check", "--fix", "--select", "F401,I001", "-q", str(source), str(new_path)],
         check=False,
@@ -132,7 +133,7 @@ def main() -> None:
     print(f"moved {len(moved_nodes)} statements; source imports back {sorted(needed_by_source)}")
     print(f"typing-only back references: {sorted(back_typing)}")
     for path in (source, new_path):
-        print(path, len(path.read_text().splitlines()))
+        print(path, len(path.read_text(encoding="utf-8").splitlines()))
 
 
 if __name__ == "__main__":

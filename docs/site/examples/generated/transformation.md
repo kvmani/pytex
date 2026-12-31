@@ -461,9 +461,9 @@ result = [sigma3_distance, worst_variant_pair]
 
 | Quantity | Computed (live) | Expected (reference) | Unit | Deviation | Tolerance | Status |
 | --- | --- | --- | --- | --- | --- | --- |
-| `or-ks-same-parent-boundary-fingerprint` | [0.0000, 0.0000] | [0.0000, 0.0000] | deg | 1.71e-06 | 1e-05 | ✅ pass |
+| `or-ks-same-parent-boundary-fingerprint` | [0.0000, 0.0000] | [0.0000, 0.0000] | deg | < 1e-11 | 1e-09 | ✅ pass |
 
-**Why this value**: Both values are identities, not fitted numbers. The Kurdjumov-Sachs intervariant table published by Morito et al. lists a 60 deg / <111> variant pair (V1-V20), which is exactly the Sigma3 coincidence-site relation, so the Sigma3 rotation belongs to the admissible set. The variant-pair boundaries generate the set by construction, so their distance to it is identically zero. The 1e-5 deg tolerance is the arccos and quaternion/matrix round-trip noise floor, not a physical margin.
+**Why this value**: Both values are identities, not fitted numbers. The Kurdjumov-Sachs intervariant table published by Morito et al. lists a 60 deg / <111> variant pair (V1-V20), which is exactly the Sigma3 coincidence-site relation, so the Sigma3 rotation belongs to the admissible set. The variant-pair boundaries generate the set by construction, so their distance to it is identically zero. The distance is recovered from the skew part of the relative rotation rather than from arccos of its trace, so the exact identities read about 1e-13 deg on every platform; the 1e-9 deg tolerance is that matrix round-trip noise floor with margin, not a physical margin.
 
 **Citation**: Morito, Tanaka, Konishi, Furuhara and Maki, Acta Materialia 51 (2003) 1789 (KS intervariant table); Kurdjumov and Sachs, Z. Phys. 64 (1930) 325.
 

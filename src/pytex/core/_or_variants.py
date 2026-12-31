@@ -20,6 +20,7 @@ if TYPE_CHECKING:  # pragma: no cover - import-cycle guard
     # function that needs it.
     pass
 
+from pytex.core._angles import rotation_angle_from_matrix_rad
 from pytex.core._or_characterization import (
     _crystallographic_label,
     _family_key,
@@ -176,7 +177,11 @@ def boundary_fingerprint_distances_deg(
     :math:`\min_F \angle\!\left(M F^{\mathsf{T}}\right)`, and since
     :math:`\operatorname{tr}\!\left(M F^{\mathsf{T}}\right)` is just the
     elementwise product summed, the whole comparison is one
-    ``(e, 9) @ (9, k)`` GEMM followed by a row maximum. It is evaluated in
+    ``(e, 9) @ (9, k)`` GEMM followed by a row argmax. The angle to the chosen
+    element is then recovered from the skew part of :math:`M F^{\mathsf{T}}`
+    rather than from the trace, so a boundary that lies exactly on the set
+    reads zero on every platform instead of ``arccos`` rounding noise of order
+    ``1e-6`` deg. The GEMM is evaluated in
     blocks of ``512`` edges so the transient stays bounded at map scale — the
     unblocked form allocates ``e * k`` floats, which is several gigabytes for
     50 000 edges against a cubic-cubic fingerprint.
@@ -201,12 +206,16 @@ def boundary_fingerprint_distances_deg(
     count = matrices.shape[0]
     flat_edges = np.ascontiguousarray(matrices.reshape(count, 9))
     flat_reference = np.ascontiguousarray(reference.reshape(reference.shape[0], 9).T)
-    best_traces = np.empty(count, dtype=np.float64)
+    nearest = np.empty(count, dtype=np.int64)
     for start in range(0, count, _FINGERPRINT_BLOCK_SIZE):
         stop = min(start + _FINGERPRINT_BLOCK_SIZE, count)
-        best_traces[start:stop] = (flat_edges[start:stop] @ flat_reference).max(axis=1)
-    cosines = np.clip((best_traces - 1.0) * 0.5, -1.0, 1.0)
-    distances = np.degrees(np.arccos(cosines))
+        nearest[start:stop] = (flat_edges[start:stop] @ flat_reference).argmax(axis=1)
+    # The GEMM only picks the nearest element. The angle itself is not taken
+    # from that trace: arccos((tr - 1) / 2) turns a few ulp of BLAS rounding
+    # into about 1e-6 deg near zero, so an exact identity read 1.2e-6 on one
+    # platform and 1.7e-6 on another. The skew-part form keeps every digit.
+    relative = np.einsum("eij,ekj->eik", matrices, reference[nearest], optimize=True)
+    distances = np.degrees(rotation_angle_from_matrix_rad(relative))
     distances = np.ascontiguousarray(distances)
     distances.setflags(write=False)
     return distances

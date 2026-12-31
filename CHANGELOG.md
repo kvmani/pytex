@@ -97,6 +97,20 @@ the version that produced each result, since older readers may lose settings.
   factors or prevent normalization. Recompute affected pole figures and powder
   corrections, especially for halfwidths of 0.1 degrees or less.
 
+- Same-parent boundary fingerprint distances and boundary-based OR refinement no
+  longer report rounding noise as misfit. Both took angles from `arccos` of a matrix
+  trace, which reads an exact match as about 1e-6 degrees and lets the platform's
+  BLAS decide the digits; the refinement also built its residual from the same
+  cancelling cosine and stopped at SciPy's default tolerances. Distances now come
+  from the skew part of the relative rotation and the residual from the matrix
+  entries, so exact boundaries read about 1e-13 degrees on every platform, exact
+  data refines to the true rotation within 1e-13 degrees instead of 2e-7, and
+  re-storing children on other branches moves the refined mean distance by about
+  1e-10 degrees instead of 1.7e-6.
+
+- The module-splitting tools in `scripts/refactoring` read and write source files
+  as UTF-8, so they no longer fail or corrupt non-ASCII source on Windows.
+
 - The full API reference again lists every constant and type alias that a split
   module declares. Autodoc documents a module constant only through the `#:`
   comment next to it, and when a module was split behind a facade that comment

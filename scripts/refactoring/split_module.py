@@ -158,9 +158,9 @@ def import_block(
 
 
 def main() -> None:
-    spec = json.loads(Path(sys.argv[1]).read_text())
+    spec = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
     source_path = Path(spec["source"])
-    src = source_path.read_text()
+    src = source_path.read_text(encoding="utf-8")
     lines = src.splitlines(keepends=True)
     tree = ast.parse(src)
     docstring = ast.get_docstring(tree, clean=False) or ""
@@ -265,7 +265,7 @@ def main() -> None:
         typing_line = "from typing import TYPE_CHECKING\n" if needs_typing else ""
         text = f'"""{doc}\n"""\n\n{header.rstrip()}\n{typing_line}{intra}\n\n{body}\n'
         path = package_dir / f"{part}.py"
-        path.write_text(text)
+        path.write_text(text, encoding="utf-8")
         written.append(str(path))
 
     def by_part(names: list[str]) -> dict[str, list[str]]:
@@ -305,7 +305,7 @@ def main() -> None:
         f'"""{docstring.strip()}\n\n{note}\n"""\n\nfrom __future__ import annotations\n\n'
         f"{facade_imports}\n{declared}"
     )
-    source_path.write_text(facade)
+    source_path.write_text(facade, encoding="utf-8")
     written.append(str(source_path))
     subprocess.run(
         ["ruff", "check", "--fix", "--select", "F401,I001,RUF022", "-q", *written], check=False
@@ -320,9 +320,11 @@ def main() -> None:
             ).returncode
             if flagged:
                 target = Path(written_path)
-                target.write_text(directive + target.read_text())
+                target.write_text(
+                    directive + target.read_text(encoding="utf-8"), encoding="utf-8"
+                )
     for written_path in written:
-        print(written_path, len(Path(written_path).read_text().splitlines()))
+        print(written_path, len(Path(written_path).read_text(encoding="utf-8").splitlines()))
 
 
 if __name__ == "__main__":
