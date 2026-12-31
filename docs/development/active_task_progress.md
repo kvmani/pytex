@@ -24,7 +24,7 @@ Baseline (2026-12-29; `python scripts/quality_metrics.py`, coverage at `0415246`
 - 1 property-test file;
 - full suite about 54 minutes.
 
-### 0.14.0 release: hosted CI and cross-platform numerical fixes (2026-12-30/31, Claude; in progress)
+### 0.14.0 release: hosted CI and cross-platform numerical fixes (2026-12-30/31, Claude; done, v0.14.0 published)
 
 - Owner (2026-12-30): take over from Codex, address its review comments, cut the release.
   Plan: review Codex's commits since `f7eda52`, reproduce its open browser timeouts, run
@@ -76,8 +76,17 @@ Baseline (2026-12-29; `python scripts/quality_metrics.py`, coverage at `0415246`
   `PYTHONWARNDEFAULTENCODING=1` the refactoring tests raise no default-encoding warning
   from repository code (38 before); the one left is matplotlib's. Windows itself is not
   available here, so the hosted windows lane is the confirming run.
-- Next: rerun hosted CI on this commit; if green, dispatch `release.yml` with
-  `version=0.14.0` and verify tag and Release.
+- Fixes landed as `4081190`. Hosted CI run 52873555655 on `4081190`: all five jobs passed
+  (browser; base ubuntu 3.11, 3.12, 3.13 and windows 3.11), coverage 91.28% (91.32% on
+  ubuntu 3.11, which also builds the docs and runs the docs routes). Jobs started within
+  seconds; the GitHub incident had cleared.
+- Release: `release.yml` dispatched on `main` at `4081190` with `version=0.14.0`, run
+  52881532092. `verify-distribution` (docs bundle, wheel, clean install, installed-docs
+  check) and `publish` passed. Annotated tag `v0.14.0` (`a785b98`) peels to `4081190`;
+  GitHub Release "PyTex v0.14.0" published 2026-12-31T01:57Z from the CHANGELOG section
+  (notes only, no assets, as the workflow is designed). No deployment performed.
+- Open follow-ups: none from this task. Q9.2 (measured parent validation) remains blocked
+  on registered measured inputs, as Codex recorded.
 
 ### Deployment candidate 0.14.0 (2026-12-30, Codex, local checks complete with browser retry)
 
